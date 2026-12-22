@@ -84,10 +84,16 @@ foreach ($tool in 'node', 'npm', 'cargo') {
 }
 if (-not $DryRun) {
   if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail "GitHub CLI 'gh' is not installed. Install it from https://cli.github.com/ or use -DryRun." }
+  # Windows PowerShell 5.1 turns any native stderr output into an exception under 'Stop'
+  # ("release not found" is the expected answer here), so relax it for these two probes.
+  $ErrorActionPreference = 'Continue'
   & gh auth status *> $null
-  if ($LASTEXITCODE -ne 0) { Fail "'gh' is not signed in. Run: gh auth login" }
+  $ghAuth = $LASTEXITCODE
   & gh release view $tag --repo $Repo *> $null
-  if ($LASTEXITCODE -eq 0) { Fail "Release $tag already exists in $Repo." }
+  $ghRelease = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($ghAuth -ne 0) { Fail "'gh' is not signed in. Run: gh auth login" }
+  if ($ghRelease -eq 0) { Fail "Release $tag already exists in $Repo." }
 }
 
 # --- 1. version bump --------------------------------------------------------
