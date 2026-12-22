@@ -1,5 +1,7 @@
-import { authenticate, changePassword, deleteAccount, login, logout, register } from "./auth";
+import * as admin from "./admin";
+import { authenticate, changePassword, deleteAccount, login, logout, register, updateEmail } from "./auth";
 import * as friends from "./friends";
+import * as skins from "./skins";
 import { ApiError, type Env, json } from "./util";
 
 async function route(req: Request, env: Env): Promise<Response> {
@@ -12,11 +14,25 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/login" && m === "POST") return login(req, env);
   if (pathname === "/v1/logout" && m === "POST") return logout(req, env);
 
+  const sk = /^\/skins\/([0-9a-f]{64})\.png$/.exec(pathname);
+  if (sk && m === "GET") return skins.serve(env, sk[1]!);
+
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
   const user = await authenticate(req, env);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
   if (pathname === "/v1/me/password" && m === "POST") return changePassword(req, env, user);
+  if (pathname === "/v1/me" && m === "PATCH") return updateEmail(req, env, user);
+  if (pathname === "/v1/skin" && m === "PUT") return skins.upload(req, env, user);
+  if (pathname === "/v1/skin" && m === "GET") return skins.mine(env, user);
+  if (pathname === "/v1/skin" && m === "DELETE") return skins.remove(env, user);
+  if (pathname === "/v1/admin/invites" && m === "POST") return admin.createInvites(req, env, user);
+  if (pathname === "/v1/admin/invites" && m === "GET") return admin.listInvites(env, user);
+  if (pathname === "/v1/admin/users" && m === "GET") return admin.listUsers(env, user);
+  let a = /^\/v1\/admin\/invites\/([A-Za-z0-9-]{5,20})$/.exec(pathname);
+  if (a && m === "DELETE") return admin.deleteInvite(env, user, a[1]!);
+  a = /^\/v1\/admin\/users\/([A-Za-z0-9_]{3,16})\/reset-password$/.exec(pathname);
+  if (a && m === "POST") return admin.resetPassword(env, user, a[1]!);
   if (pathname === "/v1/me" && m === "DELETE") return deleteAccount(req, env, user);
   if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user);
   if (pathname === "/v1/friends" && m === "GET") return friends.list(env, user);

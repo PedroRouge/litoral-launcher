@@ -12,8 +12,15 @@ async function api(method: string, path: string, opts: { token?: string; body?: 
   return { status: res.status, body: (await res.json()) as any };
 }
 
+let inviteCounter = 0;
+export async function mkInvite(): Promise<string> {
+  const code = `TEST${String(inviteCounter++).padStart(6, "0")}`;
+  await env.DB.prepare("INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?, 0, 1, 9999999999)").bind(code).run();
+  return code;
+}
+
 async function signup(username: string, password = "correct-horse") {
-  const r = await api("POST", "/v1/register", { body: { username, password } });
+  const r = await api("POST", "/v1/register", { body: { username, password, invite: await mkInvite() } });
   expect(r.status).toBe(201);
   return r.body.token as string;
 }
@@ -21,15 +28,19 @@ async function signup(username: string, password = "correct-horse") {
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM friendships"),
+    env.DB.prepare("DELETE FROM skins"),
+    env.DB.prepare("DELETE FROM invites"),
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM users"),
     env.DB.prepare("DELETE FROM rate_limits"),
+    // Registration is invite-only once anyone exists; the first-account bootstrap has its own tests.
+    env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, is_admin) VALUES ('seedadmin', 'seedadmin', 'x', 1, 1)"),
   ]);
 });
 
 describe("accounts", () => {
   it("registers, returns a token and never exposes the hash", async () => {
-    const r = await api("POST", "/v1/register", { body: { username: "Steve_01", password: "correct-horse" } });
+    const r = await api("POST", "/v1/register", { body: { username: "Steve_01", password: "correct-horse", invite: await mkInvite() } });
     expect(r.status).toBe(201);
     expect(r.body.user.username).toBe("Steve_01");
     expect(JSON.stringify(r.body)).not.toContain("pbkdf2");
@@ -47,14 +58,14 @@ describe("accounts", () => {
 
   it("rejects bad usernames and short passwords", async () => {
     for (const username of ["ab", "has space", "waytoolongusername1", "emoji😀", "a-b"]) {
-      expect((await api("POST", "/v1/register", { body: { username, password: "correct-horse" } })).body.error.code).toBe("bad_username");
+      expect((await api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: await mkInvite() } })).body.error.code).toBe("bad_username");
     }
-    expect((await api("POST", "/v1/register", { body: { username: "okname", password: "short" } })).body.error.code).toBe("bad_password");
+    expect((await api("POST", "/v1/register", { body: { username: "okname", password: "short", invite: await mkInvite() } })).body.error.code).toBe("bad_password");
   });
 
   it("treats usernames as case-insensitive and unique", async () => {
     await signup("Alice");
-    const r = await api("POST", "/v1/register", { body: { username: "aLiCe", password: "correct-horse" } });
+    const r = await api("POST", "/v1/register", { body: { username: "aLiCe", password: "correct-horse", invite: await mkInvite() } });
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe("username_taken");
   });
@@ -78,8 +89,8 @@ describe("accounts", () => {
 
   it("rate limits registrations per IP", async () => {
     const ip = "203.0.113.50";
-    for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/register", { ip, body: { username: `user${i}abc`, password: "correct-horse" } })).status).toBe(201);
-    expect((await api("POST", "/v1/register", { ip, body: { username: "user_six", password: "correct-horse" } })).status).toBe(429);
+    for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/register", { ip, body: { username: `user${i}abc`, password: "correct-horse", invite: await mkInvite() } })).status).toBe(201);
+    expect((await api("POST", "/v1/register", { ip, body: { username: "user_six", password: "correct-horse", invite: await mkInvite() } })).status).toBe(429);
   });
 
   it("requires a valid, unexpired token", async () => {
@@ -119,7 +130,7 @@ describe("accounts", () => {
     expect((await api("DELETE", "/v1/me", { token: a, body: { password: "correct-horse" } })).status).toBe(200);
     expect((await api("GET", "/v1/me", { token: a })).status).toBe(401);
     expect((await api("GET", "/v1/friends", { token: b })).body.incoming).toEqual([]);
-    expect((await api("POST", "/v1/register", { body: { username: "alice", password: "correct-horse" } })).status).toBe(201);
+    expect((await api("POST", "/v1/register", { body: { username: "alice", password: "correct-horse", invite: await mkInvite() } })).status).toBe(201);
   });
 
   it("rejects malformed JSON and unknown routes", async () => {
