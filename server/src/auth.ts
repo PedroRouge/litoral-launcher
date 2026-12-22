@@ -45,8 +45,8 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const hash = await hashPassword(password);
   let id: number;
   try {
-    const r = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, email, is_admin) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(username, lower, hash, now(), email, first ? 1 : 0)
+    const r = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, email, is_admin, uuid) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(username, lower, hash, now(), email, first ? 1 : 0, crypto.randomUUID().replaceAll("-", ""))
       .run();
     id = Number(r.meta.last_row_id);
   } catch {

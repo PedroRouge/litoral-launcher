@@ -9,6 +9,7 @@
     "migrate:local": "wrangler d1 migrations apply litoral --local",
     "migrate:remote": "wrangler d1 migrations apply litoral --remote",
     "typecheck": "tsc --noEmit",
+    "gen-keys": "node scripts/gen-keys.mjs",
     "test": "vitest run"
   },
   "devDependencies": {

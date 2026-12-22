@@ -1,5 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { chunk, encodePng } from "../src/png";
 
 let ip = 0;
 async function api(method: string, path: string, o: { token?: string; body?: unknown; raw?: Uint8Array; ip?: string } = {}) {
@@ -13,13 +14,12 @@ async function api(method: string, path: string, o: { token?: string; body?: unk
   return { status: res.status, res, body: type.includes("json") ? ((await res.json()) as any) : null };
 }
 
-function png(w: number, h: number, extra = 0): Uint8Array {
-  const b = new Uint8Array(33 + extra);
-  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
-  const v = new DataView(b.buffer);
-  v.setUint32(16, w); v.setUint32(20, h);
-  return b;
-}
+const SKIN_RGBA = (w: number, h: number) => {
+  const px = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) px.set([(i * 7) % 256, (i * 13) % 256, 90, 255], i * 4);
+  return px;
+};
+const png = (w: number, h: number, extra: Uint8Array[] = []) => encodePng(w, h, SKIN_RGBA(w, h), extra);
 
 beforeEach(async () => {
   await env.DB.batch(["friendships", "skins", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
@@ -126,38 +126,79 @@ describe("email", () => {
 describe("skins", () => {
   it("uploads, serves publicly by hash with long caching, and reports its own skin", async () => {
     const t = await bootstrapAdmin();
-    const sent = png(64, 64, 100);
-    sent[40] = 0xab;
-    const up = await api("PUT", "/v1/skin?model=slim", { token: t, raw: sent });
+    const up = await api("PUT", "/v1/skin?model=slim", { token: t, raw: await png(64, 64) });
     expect(up.status).toBe(200);
     expect(up.body.hash).toMatch(/^[0-9a-f]{64}$/);
-    const pub = await api("GET", up.body.url);
-    expect(pub.status).toBe(200);
-    expect(pub.res.headers.get("content-type")).toBe("image/png");
-    expect(pub.res.headers.get("cache-control")).toContain("immutable");
-    expect([...new Uint8Array(await pub.res.arrayBuffer())]).toEqual([...sent]);
+    expect(up.body.url).toBe(`/textures/${up.body.hash}`);
+    for (const path of [up.body.url, `/skins/${up.body.hash}.png`]) {
+      const pub = await api("GET", path);
+      expect(pub.status).toBe(200);
+      expect(pub.res.headers.get("content-type")).toBe("image/png");
+      expect(pub.res.headers.get("cache-control")).toContain("immutable");
+    }
     expect((await api("GET", "/v1/skin", { token: t })).body.skin).toMatchObject({ model: "slim", hash: up.body.hash });
-    // the same user replaces it
-    const up2 = await api("PUT", "/v1/skin?model=classic", { token: t, raw: png(64, 32) });
+    const up2 = await api("PUT", "/v1/skin?model=classic", { token: t, raw: await png(64, 32) });
     expect(up2.body.hash).not.toBe(up.body.hash);
     expect((await api("GET", up.body.url)).status).toBe(404);
   });
 
-  it("rejects non-PNG, wrong sizes, oversized files and bad models", async () => {
+  it("serves a re-encoded copy without metadata chunks or trailing bytes", async () => {
     const t = await bootstrapAdmin();
-    expect((await api("PUT", "/v1/skin", { token: t, raw: new TextEncoder().encode("GIF89a not a png at all, definitely") })).body.error.code).toBe("bad_skin");
-    expect((await api("PUT", "/v1/skin", { token: t, raw: png(128, 128) })).body.error.code).toBe("bad_skin_size");
-    expect((await api("PUT", "/v1/skin", { token: t, raw: png(64, 64, 20_000) })).status).toBe(413);
-    expect((await api("PUT", "/v1/skin?model=robot", { token: t, raw: png(64, 64) })).body.error.code).toBe("bad_model");
-    expect((await api("PUT", "/v1/skin", { raw: png(64, 64) })).status).toBe(401);
+    const evil = await png(64, 64, [chunk("tEXt", new TextEncoder().encode("Comment\0hidden payload")), chunk("zTXt", new Uint8Array([1, 2, 3]))]);
+    const withTail = new Uint8Array(evil.length + 6);
+    withTail.set(evil);
+    withTail.set(new TextEncoder().encode("PK\x03\x04!!"), evil.length);
+    const up = await api("PUT", "/v1/skin", { token: t, raw: withTail });
+    expect(up.status).toBe(200);
+    const served = new Uint8Array(await (await api("GET", up.body.url)).res.arrayBuffer());
+    const text = new TextDecoder("latin1").decode(served);
+    expect(text).not.toContain("hidden payload");
+    expect(text).not.toContain("tEXt");
+    expect(text).not.toContain("PK");
+    expect(served.length).toBeLessThan(withTail.length);
+    // and it is still a valid PNG that survives the same checks
+    expect((await api("PUT", "/v1/skin", { token: t, raw: served })).status).toBe(200);
+  });
+
+  it("rejects non-PNG, wrong sizes, corrupt data, PNG bombs, interlacing and bad models", async () => {
+    const t = await bootstrapAdmin();
+    const code = async (raw: Uint8Array, q = "") => (await api("PUT", `/v1/skin${q}`, { token: t, raw })).body?.error?.code;
+    expect(await code(new TextEncoder().encode("GIF89a not a png at all, definitely not one, no way"))).toBe("bad_skin");
+    expect(await code(await png(128, 128))).toBe("bad_skin_size");
+    expect(await code(await png(64, 64), "?model=robot")).toBe("bad_model");
+    // flipped byte in the pixel data breaks the CRC
+    const corrupt = await png(64, 64);
+    corrupt[corrupt.length - 20] ^= 0xff;
+    expect(await code(corrupt)).toBe("bad_skin");
+    // Structurally valid PNGs (correct CRCs) whose pixel data does not match the header.
+    const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = (interlace = 0) => {
+      const d = new Uint8Array(13);
+      const v = new DataView(d.buffer);
+      v.setUint32(0, 64); v.setUint32(4, 64); d[8] = 8; d[9] = 6; d[12] = interlace;
+      return chunk("IHDR", d);
+    };
+    const deflate = async (n: number) => new Uint8Array(await new Response(new Blob([new Uint8Array(n)]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+    const build = (...parts: Uint8Array[]) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+    const end = chunk("IEND", new Uint8Array(0));
+    const expected = 64 * (1 + 64 * 4);
+    expect(await code(build(sig, ihdr(), chunk("IDAT", await deflate(100)), end))).toBe("bad_skin"); // too little data
+    const bomb = await deflate(12 * 1024 * 1024); // 12 MB of zeros squeezed into a few KB
+    expect(bomb.length).toBeLessThan(16 * 1024);
+    expect(await code(build(sig, ihdr(), chunk("IDAT", bomb), end))).toBe("bad_skin");
+    expect(await code(build(sig, ihdr(1), chunk("IDAT", await deflate(expected)), end))).toBe("bad_skin"); // interlaced
+    // Positive control: the exact expected amount of data (all-zero rows are valid) is accepted, so the rejections above are about the mismatch.
+    expect((await api("PUT", "/v1/skin", { token: t, raw: build(sig, ihdr(), chunk("IDAT", await deflate(expected)), end) })).status).toBe(200);
+    expect((await api("PUT", "/v1/skin", { token: t, raw: new Uint8Array(20_000) })).status).toBe(413);
+    expect((await api("PUT", "/v1/skin", { raw: await png(64, 64) })).status).toBe(401);
   });
 
   it("can be removed, and goes away with the account", async () => {
     const t = await bootstrapAdmin();
-    const up = await api("PUT", "/v1/skin", { token: t, raw: png(64, 64) });
+    const up = await api("PUT", "/v1/skin", { token: t, raw: await png(64, 64) });
     await api("DELETE", "/v1/skin", { token: t });
     expect((await api("GET", up.body.url)).status).toBe(404);
-    await api("PUT", "/v1/skin", { token: t, raw: png(64, 64) });
+    await api("PUT", "/v1/skin", { token: t, raw: await png(64, 64) });
     await api("DELETE", "/v1/me", { token: t, body: { password: "correct-horse" } });
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM skins").first<{ n: number }>())!.n).toBe(0);
   });

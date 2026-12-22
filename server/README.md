@@ -8,7 +8,7 @@ The launcher still works fully offline without it; this only powers the friends 
 ```bash
 cd server
 npm install
-npm test            # 31 tests against a real local D1 (miniflare)
+npm test            # 46 tests against a real local D1 (miniflare)
 npm run migrate:local
 npm run dev         # http://localhost:8787/v1/health
 ```
@@ -22,11 +22,16 @@ npm run migrate:remote
 npm run deploy                           # prints https://litoral-launcher-api.<you>.workers.dev
 ```
 
-Then set the one secret and create your own account:
+Then set the secrets and create your own account:
 
 ```bash
 npx wrangler secret put SETUP_CODE      # any long random string; only works while there are no users
+npm run gen-keys                        # prints an RSA key pair; paste each block into the two commands below
+npx wrangler secret put YGG_PRIVATE_KEY
+npx wrangler secret put YGG_PUBLIC_KEY
 ```
+
+Keep the private key somewhere safe and never change it: it signs the skins that Minecraft verifies.
 
 Open the site, choose "Crear cuenta" and use that string as the invitation code. That first account is the admin.
 From then on registration is **invite only**: the admin panel on the site creates single-use codes (valid 1-90 days) to hand to friends.
@@ -68,5 +73,17 @@ Errors look like `{"error": {"code": "username_taken", "message": "..."}}`.
   If this ever matters, move presence to a Durable Object or KV.
 - **Passwords** use PBKDF2-SHA256 at 100,000 iterations, the maximum Workers allows. Use a long password.
 - **Email is stored, not used.** Nothing is sent. A forgotten password is reset by the admin from the site. Real emails need a domain and a sending service.
-- **Skins are not shown in Minecraft yet.** This stores and serves them. Showing them in game needs the Yggdrasil endpoints and `authlib-injector` in the launcher, which is the next step and is untested.
+
 - Usernames are public and searchable by exact name only. There is no user directory.
+
+## Skins in the game (Yggdrasil)
+
+The same Worker is a Yggdrasil authentication server, mounted at `/yggdrasil/`, so Minecraft can sign in with a Litoral account through
+[authlib-injector](https://github.com/yushijinhun/authlib-injector) and show skins. Players do not install any mod.
+
+- API root for authlib-injector: `https://<your-worker>/yggdrasil/`. The site root also sends `X-Authlib-Injector-API-Location`, so typing just the domain works.
+- Sign in with the **username** (not an email). One profile per account; its UUID is random and permanent.
+- Profile properties are signed with SHA1withRSA (checked against `openssl` in development).
+- Uploaded skins are re-encoded before being stored: size and every checksum are verified, only the chunks needed to draw the image are kept, and the pixel data must inflate to exactly the size the header declares. This is required by the spec, because a PNG can hide other data.
+- Only servers that also use authlib-injector (for example a friend's server) will accept these accounts. Official Mojang servers in online mode will not.
+- Tested with the protocol suite and by hand, **not yet with a real Minecraft client**.

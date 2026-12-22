@@ -2,6 +2,7 @@ import * as admin from "./admin";
 import { authenticate, changePassword, deleteAccount, login, logout, register, updateEmail } from "./auth";
 import * as friends from "./friends";
 import * as skins from "./skins";
+import * as yggdrasil from "./yggdrasil";
 import { ApiError, type Env, json } from "./util";
 
 async function route(req: Request, env: Env): Promise<Response> {
@@ -10,11 +11,14 @@ async function route(req: Request, env: Env): Promise<Response> {
   const m = req.method;
 
   if (pathname === "/v1/health" && m === "GET") return json({ ok: true });
+  const yg = /^\/yggdrasil(\/.*)?$/.exec(pathname);
+  if (yg) return yggdrasil.handle(req, env, yg[1] ?? "");
+
   if (pathname === "/v1/register" && m === "POST") return register(req, env);
   if (pathname === "/v1/login" && m === "POST") return login(req, env);
   if (pathname === "/v1/logout" && m === "POST") return logout(req, env);
 
-  const sk = /^\/skins\/([0-9a-f]{64})\.png$/.exec(pathname);
+  const sk = /^\/(?:skins|textures)\/([0-9a-f]{64})(?:\.png)?$/.exec(pathname);
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
