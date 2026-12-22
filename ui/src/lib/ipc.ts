@@ -19,6 +19,7 @@ import type {
   InstancePatch,
   JvmPreset,
   LaunchProgress,
+  LitoralAccount,
   Loader,
   LoaderVersion,
   ManualImportResult,
@@ -329,7 +330,7 @@ const mockBackend = {
     return structuredClone(updated);
   },
   systemRamMb: async (): Promise<number> => 16 * 1024,
-  play: async (instanceId: string, username: string): Promise<void> => {
+  play: async (instanceId: string, username: string, _online?: boolean): Promise<void> => {
     if (mockRunning) throw new Error("A game is already running");
     devFail("play");
     const inst = mockInstances.find((i) => i.id === instanceId);
@@ -396,6 +397,35 @@ const mockBackend = {
   },
   pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
     window.prompt(`Browser preview: type a ${kind} path`, current),
+  litoralStatus: async (): Promise<LitoralAccount | null> => {
+    try {
+      const raw = window.sessionStorage.getItem("mockLitoral");
+      return raw ? (JSON.parse(raw) as LitoralAccount) : null;
+    } catch {
+      return null;
+    }
+  },
+  litoralLogin: async (server: string, username: string, password: string): Promise<LitoralAccount> => {
+    await new Promise((r) => window.setTimeout(r, 700));
+    devFail("litoral_login");
+    if (!server.trim()) throw new Error("invalid: enter the account server address");
+    if (/^http:\/\/(?!localhost|127\.)/i.test(server.trim())) throw new Error("invalid: the account server must use https");
+    if (password.length < 8 || username.trim().toLowerCase() === "wrong") throw new Error("auth_bad_credentials: wrong username or password");
+    const account = { name: username.trim(), uuid: "710d7094d857474cb966a12fd9f760e0", server: server.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "") };
+    try {
+      window.sessionStorage.setItem("mockLitoral", JSON.stringify(account));
+    } catch {
+      /* ignore */
+    }
+    return account;
+  },
+  litoralLogout: async (): Promise<void> => {
+    try {
+      window.sessionStorage.removeItem("mockLitoral");
+    } catch {
+      /* ignore */
+    }
+  },
   cfKeyStatus: mockCf.keyStatus,
   cfSetKey: mockCf.setKey,
   cfSearch: mockCf.search,
@@ -431,8 +461,8 @@ const real = {
   updateInstance: (id: string, patch: InstancePatch) =>
     tauriInvoke<Instance>("update_instance", { id, patch }),
   systemRamMb: () => tauriInvoke<number>("system_ram_mb"),
-  play: (instanceId: string, username: string) =>
-    tauriInvoke<void>("play", { instanceId, username }),
+  play: (instanceId: string, username: string, online?: boolean) =>
+    tauriInvoke<void>("play", { instanceId, username, online: online ?? false }),
   killGame: () => tauriInvoke<void>("kill_game"),
   setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
   listVersions: () => tauriInvoke<string[]>("list_versions"),
@@ -451,6 +481,10 @@ const real = {
     return typeof r === "string" ? r : null;
   },
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
+  litoralStatus: () => tauriInvoke<LitoralAccount | null>("litoral_status"),
+  litoralLogin: (server: string, username: string, password: string) =>
+    tauriInvoke<LitoralAccount>("litoral_login", { server, username, password }),
+  litoralLogout: () => tauriInvoke<void>("litoral_logout"),
   cfSetKey: (key: string) => tauriInvoke<void>("cf_set_key", { key }),
   cfSearch: (p: CfSearchParams) => tauriInvoke<CfSearchResult>("cf_search", { ...p }),
   cfListFiles: (projectId: number, mcVersion?: string, loader?: Loader) =>
@@ -504,7 +538,7 @@ export const ipc = {
   deleteInstance: wrap((id: string) => backend().deleteInstance(id)),
   updateInstance: wrap((id: string, patch: InstancePatch) => backend().updateInstance(id, patch)),
   systemRamMb: wrap(() => backend().systemRamMb()),
-  play: wrap((instanceId: string, username: string) => backend().play(instanceId, username)),
+  play: wrap((instanceId: string, username: string, online?: boolean) => backend().play(instanceId, username, online)),
   killGame: wrap(() => backend().killGame()),
   setLowPower: wrap((enabled: boolean) => backend().setLowPower(enabled)),
   /** Release ids, newest first; falls back to a static list if the manifest is unreachable. */
@@ -523,6 +557,10 @@ export const ipc = {
   /** Native folder/file picker; null when cancelled. */
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
     backend().pick(kind, current, extensions)),
+  litoralStatus: wrap(() => backend().litoralStatus()),
+  /** `server` can be just a domain. The password is sent once and never stored. */
+  litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
+  litoralLogout: wrap(() => backend().litoralLogout()),
   cfKeyStatus: wrap(() => backend().cfKeyStatus()),
   /** Validates online and stores the key in the backend. The key never touches web storage. */
   cfSetKey: wrap((key: string) => backend().cfSetKey(key)),
@@ -565,6 +603,8 @@ export const ipc = {
 
 const SETTINGS_KEY = "mcl.settings.v1";
 const ACCOUNTS_KEY = "mcl.accounts.v1";
+const USE_LITORAL_KEY = "mcl.useLitoral.v1";
+const LITORAL_SERVER_KEY = "mcl.litoralServer.v1";
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -585,6 +625,23 @@ export const prefs = {
     }
   },
   loadAccounts: (): Accounts => readJson<Accounts>(ACCOUNTS_KEY, { active: "Pedvisuals__", list: ["Pedvisuals__"] }),
+  loadUseLitoral: (): boolean => window.localStorage.getItem(USE_LITORAL_KEY) === "1",
+  saveUseLitoral: (on: boolean): void => {
+    try {
+      window.localStorage.setItem(USE_LITORAL_KEY, on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  },
+  /** The server address is not a secret; remembering it saves retyping after a sign-out. */
+  loadLitoralServer: (): string => window.localStorage.getItem(LITORAL_SERVER_KEY) ?? "",
+  saveLitoralServer: (v: string): void => {
+    try {
+      window.localStorage.setItem(LITORAL_SERVER_KEY, v);
+    } catch {
+      /* ignore */
+    }
+  },
   saveAccounts: (a: Accounts): void => {
     try {
       window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(a));

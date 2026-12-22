@@ -13,4 +13,4 @@ migrations_dir = "migrations"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/v1/*", "/skins/*"]
+run_worker_first = ["/v1/*", "/skins/*", "/textures/*", "/yggdrasil/*"]

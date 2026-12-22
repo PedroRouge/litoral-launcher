@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use launcher_core::{
-    AuthProvider, Instance as CoreInstance, JvmPreset as CoreJvmPreset, LauncherCore, LogLine,
+    yggdrasil, AuthProvider, Instance as CoreInstance, JvmPreset as CoreJvmPreset, LauncherCore, LogLine,
     LogStream, OfflineAuth, Progress, Session,
 };
 use tauri::{AppHandle, Manager};
@@ -20,7 +20,7 @@ use crate::events;
 use crate::model::{
     BlockedFile, CfDependency, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, GameLog,
     GameSettings, Instance, InstallProgress, InstalledMod, InstancePatch, JvmPreset, LaunchPhase,
-    LaunchProgress, Loader, LoaderVersion, LogLevel, ManualImportResult, ModInstallResult,
+    LaunchProgress, LitoralAccount, Loader, LoaderVersion, LogLevel, ManualImportResult, ModInstallResult,
     ModpackInstallResult, NewInstance, SceneId,
 };
 use crate::state::{lock, AppState};
@@ -173,23 +173,34 @@ async fn apply_settings(core: &LauncherCore, mut inst: CoreInstance, s: &GameSet
     core.update_instance(inst).await.map_err(err)
 }
 
-pub async fn play(app: AppHandle, instance_id: String, username: String) -> Result<(), String> {
+/// Which account starts the game.
+pub enum Who {
+    /// An offline name typed by the player.
+    Offline(String),
+    /// The signed-in Litoral account (skins, online-mode servers that use authlib-injector).
+    Litoral,
+}
+
+pub async fn play(app: AppHandle, instance_id: String, who: Who) -> Result<(), String> {
     let core = core(&app);
     let inst = core.get_instance(&instance_id).await.map_err(err)?;
-    let session = OfflineAuth::new(username).map_err(err)?.authenticate().await.map_err(err)?;
+    if let Who::Offline(name) = &who {
+        // Fail fast on a bad name, before the launch task exists.
+        OfflineAuth::new(name.clone()).map_err(err)?;
+    }
 
     let state = app.state::<AppState>();
     state.killed.store(false, Ordering::SeqCst);
     let a = app.clone();
     let mut task = lock(&state.task);
-    *task = Some(tauri::async_runtime::spawn(async move { run(a, core, inst, session).await }));
+    *task = Some(tauri::async_runtime::spawn(async move { run(a, core, inst, who).await }));
     Ok(())
 }
 
-async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, session: Session) {
+async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who) {
     let id = inst.id.clone();
-    tracing::info!(instance = %id, user = %session.username, "launch requested");
-    let code = match run_inner(&app, &core, inst, session).await {
+    tracing::info!(instance = %id, "launch requested");
+    let code = match run_inner(&app, &core, inst, who).await {
         Ok(code) => code,
         Err(e) => {
             tracing::error!(instance = %id, "launch failed: {e}");
@@ -229,9 +240,10 @@ async fn run_inner(
     app: &AppHandle,
     core: &LauncherCore,
     inst: CoreInstance,
-    session: Session,
+    who: Who,
 ) -> Result<Option<i32>, String> {
     let id = inst.id.clone();
+    let session = resolve_session(app, core, &id, who).await?;
     let settings = lock(&app.state::<AppState>().settings).clone();
     let inst = apply_settings(core, inst, &settings).await?;
 
@@ -269,6 +281,64 @@ async fn run_inner(
     let exit = exit?;
     tracing::info!(code = ?exit.code, secs = exit.playtime_secs, "game exited");
     Ok(exit.code)
+}
+
+/// Turns the chosen account into a launch session. For a Litoral account this refreshes the tokens
+/// if needed and makes sure authlib-injector is on disk; any failure stops the launch with a clear message.
+async fn resolve_session(app: &AppHandle, core: &LauncherCore, id: &str, who: Who) -> Result<Session, String> {
+    match who {
+        Who::Offline(name) => OfflineAuth::new(name).map_err(err)?.authenticate().await.map_err(err),
+        Who::Litoral => {
+            progress(app, id, LaunchPhase::Verifying, 0.0, "Signing in");
+            let store = yggdrasil::AccountStore::new(core.paths());
+            let mut account = store
+                .load()
+                .await
+                .map_err(err)?
+                .ok_or_else(|| "Sign in to your Litoral account first (account menu, bottom left).".to_string())?;
+            let http = yggdrasil::http_client().map_err(err)?;
+            if yggdrasil::ensure_valid(&http, &mut account).await.map_err(err)? {
+                store.save(&account).await.map_err(err)?;
+            }
+            let (metadata, _) = yggdrasil::fetch_metadata(&http, &account.api_root).await.map_err(err)?;
+            let jar = yggdrasil::ensure_injector(core.paths(), &http, yggdrasil::INJECTOR_SOURCES).await.map_err(err)?;
+            events::emit_log(app, format!("[launcher] Signed in as {} (Litoral account)", account.name), LogLevel::Info);
+            Ok(yggdrasil::session_for(&account, jar, &metadata))
+        }
+    }
+}
+
+pub async fn litoral_status(app: &AppHandle) -> Result<Option<LitoralAccount>, String> {
+    let core = core(app);
+    let account = yggdrasil::AccountStore::new(core.paths()).load().await.map_err(err)?;
+    Ok(account.map(|a| to_litoral(&a)))
+}
+
+fn to_litoral(a: &yggdrasil::Account) -> LitoralAccount {
+    let server = yggdrasil::host_of(&a.api_root);
+    LitoralAccount { name: a.name.clone(), uuid: a.uuid.clone(), server }
+}
+
+pub async fn litoral_login(app: &AppHandle, server: String, username: String, password: String) -> Result<LitoralAccount, String> {
+    let core = core(app);
+    let http = yggdrasil::http_client().map_err(err)?;
+    let root = yggdrasil::resolve_api_root(&http, &server).await.map_err(err)?;
+    // Proves the address is an authentication server before a password is sent to it.
+    yggdrasil::fetch_metadata(&http, &root).await.map_err(err)?;
+    let account = yggdrasil::login(&http, &root, &username, &password).await.map_err(err)?;
+    yggdrasil::AccountStore::new(core.paths()).save(&account).await.map_err(err)?;
+    Ok(to_litoral(&account))
+}
+
+pub async fn litoral_logout(app: &AppHandle) -> Result<(), String> {
+    let core = core(app);
+    let store = yggdrasil::AccountStore::new(core.paths());
+    if let Some(account) = store.load().await.map_err(err)? {
+        if let Ok(http) = yggdrasil::http_client() {
+            yggdrasil::revoke(&http, &account).await;
+        }
+    }
+    store.clear().await.map_err(err)
 }
 
 /// Maps core stage progress onto a single monotonic 0..1 bar.

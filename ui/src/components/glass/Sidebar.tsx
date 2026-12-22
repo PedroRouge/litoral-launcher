@@ -4,6 +4,20 @@ import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
 import { ChevronUpDown, ConsoleIcon, CubeIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
+import { prefs } from "../../lib/ipc";
+
+/** Turns a backend `code: detail` error into a sentence in the player's language. */
+function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  const code = raw.split(":")[0]?.trim();
+  const detail = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
+  switch (code) {
+    case "auth_bad_credentials": return tx(language, "Wrong username or password.", "Usuario o contraseña incorrectos.");
+    case "auth_rate_limited": return tx(language, "Too many attempts. Wait a minute and try again.", "Demasiados intentos. Esperá un minuto y probá de nuevo.");
+    case "auth_session_expired": return tx(language, "Your session expired. Sign in again.", "Tu sesión venció. Iniciá sesión de nuevo.");
+    default: return detail || tx(language, "Could not sign in.", "No se pudo iniciar sesión.");
+  }
+}
 
 /** Arrow-key navigation for the account list (roving tabindex). */
 function radioArrows(e: ReactKeyEvent<HTMLElement>) {
@@ -54,9 +68,15 @@ export function SkinHead({ name, size = 36 }: { name: string; size?: number }) {
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
-  const { accounts, setAccount, addAccount } = useLauncher();
+  const { accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
   const { language } = useLanguage();
   const [draft, setDraft] = useState("");
+  const [signing, setSigning] = useState(false);
+  const [server, setServer] = useState(() => prefs.loadLitoralServer());
+  const [user, setUser] = useState("");
+  const [pass, setPass] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loginErr, setLoginErr] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -81,6 +101,27 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const showErr = (touched || draft.length > 0) && !valid;
   const message = draft.trim() === "" ? tx(language, "Enter a username.", "Ingresá un nombre de usuario.") : tx(language, "Use 3-16 letters, numbers or underscore.", "Usá de 3 a 16 letras, números o guion bajo.");
 
+  const doSignIn = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!server.trim() || !user.trim() || !pass) {
+      setLoginErr(tx(language, "Fill in the server, username and password.", "Completá servidor, usuario y contraseña."));
+      return;
+    }
+    setBusy(true);
+    setLoginErr(null);
+    try {
+      await signInLitoral(server, user, pass);
+      setPass("");
+      setSigning(false);
+      onClose();
+    } catch (err) {
+      setLoginErr(litoralMessage(language, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
@@ -94,7 +135,48 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   };
 
   return (
-    <div ref={ref} className="account-menu glass" role="dialog" aria-label={tx(language, "Offline accounts", "Cuentas sin conexión")}>
+    <div ref={ref} className="account-menu glass" role="dialog" aria-label={tx(language, "Accounts", "Cuentas")}>
+      <p className="menu-cap">{tx(language, "Litoral account", "Cuenta Litoral")}</p>
+      {litoral ? (
+        <div className="menu-litoral">
+          <button
+            type="button"
+            className="menu-row"
+            data-on={useLitoral}
+            aria-pressed={useLitoral}
+            onClick={() => { chooseLitoral(true); onClose(); }}
+          >
+            <SkinHead name={litoral.name} size={22} />
+            <span className="menu-litoral-text">
+              <span>{litoral.name}</span>
+              <small>{litoral.server}</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="menu-link"
+            onClick={() => { void signOutLitoral(); }}
+          >
+            {tx(language, "Sign out", "Cerrar sesión")}
+          </button>
+        </div>
+      ) : signing ? (
+        <form onSubmit={doSignIn} className="menu-login" noValidate>
+          <input value={server} onChange={(e) => setServer(e.target.value)} placeholder={tx(language, "Server address", "Dirección del servidor")} aria-label={tx(language, "Account server", "Servidor de cuentas")} spellCheck={false} autoComplete="off" autoFocus />
+          <input value={user} onChange={(e) => setUser(e.target.value)} placeholder={tx(language, "Username", "Usuario")} aria-label={tx(language, "Username", "Usuario")} spellCheck={false} autoComplete="username" />
+          <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder={tx(language, "Password", "Contraseña")} aria-label={tx(language, "Password", "Contraseña")} autoComplete="current-password" />
+          {loginErr && <p className="field-hint field-hint-err" role="alert">{loginErr}</p>}
+          <div className="menu-login-actions">
+            <button type="button" className="menu-link" onClick={() => { setSigning(false); setLoginErr(null); }}>{tx(language, "Cancel", "Cancelar")}</button>
+            <button type="submit" className="menu-primary" disabled={busy}>{busy ? tx(language, "Signing in…", "Entrando…") : tx(language, "Sign in", "Entrar")}</button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="menu-row" onClick={() => setSigning(true)}>
+          <PlusIcon width={16} height={16} />
+          <span>{tx(language, "Sign in with a Litoral account", "Iniciar sesión con cuenta Litoral")}</span>
+        </button>
+      )}
       <p className="menu-cap" id={errId + "-cap"}>{tx(language, "Offline accounts", "Cuentas sin conexión")}</p>
       <div role="radiogroup" aria-labelledby={errId + "-cap"} onKeyDown={radioArrows}>
         {accounts.list.map((n) => (
@@ -102,11 +184,11 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
             key={n}
             type="button"
             role="radio"
-            aria-checked={n === accounts.active}
+            aria-checked={n === accounts.active && !useLitoral}
             tabIndex={n === accounts.active ? 0 : -1}
             className="menu-row"
-            data-on={n === accounts.active}
-            onClick={() => { setAccount(n); onClose(); }}
+            data-on={n === accounts.active && !useLitoral}
+            onClick={() => { chooseLitoral(false); setAccount(n); onClose(); }}
           >
             <SkinHead name={n} size={22} />
             <span>{n}</span>
@@ -140,7 +222,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, accounts, launch } = useLauncher();
+  const { view, setView, accounts, launch, litoral, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const profileBtn = useRef<HTMLButtonElement>(null);
@@ -183,10 +265,10 @@ export function Sidebar() {
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
-          <SkinHead name={accounts.active} />
+          <SkinHead name={useLitoral && litoral ? litoral.name : accounts.active} />
           <span className="profile-text">
-            <strong>{accounts.active}</strong>
-            <span className="profile-state"><i /> {tx(language, "Offline", "Sin conexión")}</span>
+            <strong>{useLitoral && litoral ? litoral.name : accounts.active}</strong>
+            <span className="profile-state"><i data-online={useLitoral && litoral ? "true" : undefined} /> {useLitoral && litoral ? "Litoral" : tx(language, "Offline", "Sin conexión")}</span>
           </span>
           <ChevronUpDown className="profile-chev" />
         </button>

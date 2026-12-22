@@ -78,6 +78,9 @@ pub fn run() {
             commands::cf_install_modpack,
             commands::cf_import_manual_files,
             commands::import_mrpack,
+            commands::litoral_status,
+            commands::litoral_login,
+            commands::litoral_logout,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the launcher");

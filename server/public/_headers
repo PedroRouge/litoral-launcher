@@ -1,3 +1,5 @@
+/
+  X-Authlib-Injector-API-Location: /yggdrasil/
 /*
   Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff

@@ -57,9 +57,12 @@ pub async fn play(
     state: State<'_, AppState>,
     instance_id: String,
     username: String,
+    // True when the player picked their signed-in Litoral account instead of an offline name.
+    online: Option<bool>,
 ) -> CmdResult<()> {
     let name = username.trim();
-    if !(3..=16).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    let online = online.unwrap_or(false);
+    if !online && (!(3..=16).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
         return Err("Username must be 3-16 letters, numbers or underscores".into());
     }
     {
@@ -69,7 +72,8 @@ pub async fn play(
         }
         *running = Some(instance_id.clone());
     }
-    if let Err(e) = bridge::play(app, instance_id, name.to_string()).await {
+    let who = if online { bridge::Who::Litoral } else { bridge::Who::Offline(name.to_string()) };
+    if let Err(e) = bridge::play(app, instance_id, who).await {
         *lock(&state.running) = None;
         return Err(e);
     }
@@ -237,4 +241,21 @@ pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -
         return Err("Pick a .mrpack file".into());
     }
     bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
+}
+
+/// The signed-in Litoral account, if any. Tokens never leave the Rust side.
+#[tauri::command]
+pub async fn litoral_status(app: AppHandle) -> CmdResult<Option<crate::model::LitoralAccount>> {
+    bridge::litoral_status(&app).await
+}
+
+/// Signs in with an account name and password. `server` is what the player typed (a domain is enough).
+#[tauri::command]
+pub async fn litoral_login(app: AppHandle, server: String, username: String, password: String) -> CmdResult<crate::model::LitoralAccount> {
+    bridge::litoral_login(&app, server, username, password).await
+}
+
+#[tauri::command]
+pub async fn litoral_logout(app: AppHandle) -> CmdResult<()> {
+    bridge::litoral_logout(&app).await
 }

@@ -282,6 +282,9 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
     // JVM args: our flags first, then the version's own (they carry -cp / natives path).
     let custom = instance.jvm_args.as_deref().map(parse_custom).unwrap_or_default();
     let mut args = build_flags(instance.ram_mb, java_major, instance.jvm_preset, &custom);
+    if let Some(a) = &session.authlib {
+        args.extend(a.jvm_args());
+    }
     match version.arguments.as_ref() {
         Some(a) if !a.jvm.is_empty() => args.extend(expand_args(&a.jvm, &vars)),
         _ => {

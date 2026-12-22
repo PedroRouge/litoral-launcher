@@ -4,12 +4,41 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
     pub username: String,
     pub uuid: String,
     pub access_token: String,
     pub user_type: String,
+    /// Set for Litoral accounts: the game is started with authlib-injector so it signs in
+    /// against our Yggdrasil server (and shows skins). `None` for offline accounts.
+    pub authlib: Option<AuthlibLaunch>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session").field("username", &self.username).field("uuid", &self.uuid).field("access_token", &"<hidden>").field("user_type", &self.user_type).field("authlib", &self.authlib.as_ref().map(|a| &a.api_root)).finish()
+    }
+}
+
+/// Everything `launch_game` needs to attach authlib-injector.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthlibLaunch {
+    pub jar: std::path::PathBuf,
+    /// Yggdrasil API root, with a trailing slash.
+    pub api_root: String,
+    /// Base64 of the server metadata, so the game does not have to fetch it while starting.
+    pub prefetched: String,
+}
+
+impl AuthlibLaunch {
+    /// JVM arguments that attach the agent. Must come before the main class.
+    pub fn jvm_args(&self) -> Vec<String> {
+        vec![
+            format!("-javaagent:{}={}", self.jar.display(), self.api_root),
+            format!("-Dauthlibinjector.yggdrasil.prefetched={}", self.prefetched),
+        ]
+    }
 }
 
 /// Design note (future): Microsoft (OAuth device code -> XBL -> XSTS -> Minecraft services)
@@ -49,6 +78,7 @@ impl AuthProvider for OfflineAuth {
             username: self.username.clone(),
             access_token: "0".into(),
             user_type: "legacy".into(),
+            authlib: None,
         })
     }
 }
