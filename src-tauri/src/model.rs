@@ -1,0 +1,282 @@
+//! Wire types shared with the UI (camelCase JSON, mirrors `ui/src/lib/types.ts`).
+//! They are intentionally independent from `launcher-core` types: `bridge.rs`
+//! is the only place that converts between the two.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Loader {
+    Vanilla,
+    Fabric,
+    Forge,
+    Neoforge,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneId {
+    Atm,
+    Forest,
+    Castle,
+    Gear,
+    Plain,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Instance {
+    pub id: String,
+    pub name: String,
+    pub full_name: String,
+    pub mc_version: String,
+    pub loader: Loader,
+    /// Pinned loader build; `None` = newest stable (resolved at first launch).
+    pub loader_version: Option<String>,
+    pub mod_count: u32,
+    pub playtime_min: u64,
+    /// Epoch milliseconds.
+    pub last_played_at: Option<u64>,
+    pub ram_mb: u32,
+    pub scene: SceneId,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewInstance {
+    pub name: String,
+    pub mc_version: String,
+    pub loader: Loader,
+    #[serde(default)]
+    pub loader_version: Option<String>,
+    pub ram_mb: u32,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstancePatch {
+    pub name: Option<String>,
+    pub mc_version: Option<String>,
+    pub loader: Option<Loader>,
+    /// `Some("")` clears the pin (Latest stable); absent keeps the current one.
+    pub loader_version: Option<String>,
+    pub ram_mb: Option<u32>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LoaderVersion {
+    pub version: String,
+    pub stable: bool,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchPhase {
+    Verifying,
+    Downloading,
+    Launching,
+    Running,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchProgress {
+    pub instance_id: String,
+    pub phase: LaunchPhase,
+    /// 0.0 ..= 1.0
+    pub progress: f32,
+    pub message: String,
+    /// Core stage (`loader`, `libraries`, `assets`, `java`) while downloading; empty otherwise.
+    pub stage: String,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Info,
+    Warn,
+    #[allow(dead_code)] // emitted once ridge.rs forwards real stderr lines
+    Error,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLog {
+    pub line: String,
+    pub level: LogLevel,
+    /// Epoch milliseconds.
+    pub ts: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GameExit {
+    pub instance_id: String,
+    pub code: Option<i32>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum JvmPreset {
+    #[default]
+    Aikar,
+    Zgc,
+    Custom,
+}
+
+/// Global Java settings from the Settings view. Applied to the instance on `play`.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GameSettings {
+    /// Empty = automatic (managed Java 17 / 21).
+    pub java_path: String,
+    pub jvm_preset: JvmPreset,
+    /// Only used when `jvm_preset` is `custom`.
+    pub jvm_flags: String,
+}
+
+// ---------------------------------------------------------------------------
+// CurseForge (Fase 5). camelCase wire types; `bridge.rs` converts from core.
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum CfKind {
+    Mods,
+    Modpacks,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CfSort {
+    Featured,
+    #[default]
+    Popularity,
+    Updated,
+    Name,
+    Downloads,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfProject {
+    pub id: u32,
+    pub name: String,
+    pub slug: String,
+    pub summary: String,
+    pub logo_url: Option<String>,
+    pub download_count: u64,
+    pub author: String,
+    pub website_url: String,
+    pub categories: Vec<String>,
+    pub class_id: Option<u32>,
+    /// `false`: third-party launchers cannot download it; the UI should link to `websiteUrl`.
+    pub allow_mod_distribution: Option<bool>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfSearchResult {
+    pub projects: Vec<CfProject>,
+    pub total: u32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfDependency {
+    pub project_id: u32,
+    /// `required` | `optional` | `embedded` | `tool` | `incompatible` | `include` | `unknown`
+    pub relation: launcher_core::curseforge::Relation,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfFile {
+    pub id: u32,
+    pub project_id: u32,
+    pub display_name: String,
+    pub file_name: String,
+    /// `release` | `beta` | `alpha`
+    pub release_type: launcher_core::curseforge::ReleaseType,
+    pub game_versions: Vec<String>,
+    /// False when the author blocks third-party downloads (manual download needed).
+    pub downloadable: bool,
+    pub date: String,
+    pub dependencies: Vec<CfDependency>,
+    pub file_length: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledMod {
+    pub project_id: u32,
+    pub file_id: u32,
+    pub file_name: String,
+    pub project_name: String,
+    pub auto_dependency: bool,
+    /// `mods` | `resourcepacks` | `shaderpacks`
+    pub folder: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedFile {
+    pub project_id: u32,
+    pub file_id: u32,
+    /// Project name.
+    pub name: String,
+    pub file_name: String,
+    /// CurseForge page where the user downloads it manually.
+    pub website_url: String,
+    pub folder: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedFile {
+    pub project_id: u32,
+    pub file_id: u32,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModInstallResult {
+    pub installed: Vec<InstalledMod>,
+    pub blocked_files: Vec<BlockedFile>,
+    pub failed_files: Vec<FailedFile>,
+    pub unresolved_dependencies: Vec<u32>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModpackInstallResult {
+    pub instance: Instance,
+    pub pack_name: String,
+    pub pack_version: String,
+    pub installed: u32,
+    pub total: u32,
+    pub blocked_files: Vec<BlockedFile>,
+    pub failed_files: Vec<FailedFile>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualImportResult {
+    pub imported: Vec<InstalledMod>,
+    pub remaining: Vec<BlockedFile>,
+}
+
+/// Event `install-progress`. `instanceId` is null until a modpack's instance exists.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub instance_id: Option<String>,
+    /// `pack` | `instance` | `mods` | `overrides` | `done`
+    pub stage: String,
+    /// 0.0 ..= 1.0, monotonic per operation.
+    pub progress: f32,
+    pub message: String,
+}

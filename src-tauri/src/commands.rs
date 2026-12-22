@@ -1,0 +1,240 @@
+//! Tauri commands exposed to the UI. Thin: validate, then delegate to `bridge`.
+
+use std::sync::atomic::Ordering;
+
+use tauri::{AppHandle, State};
+
+use crate::model::{
+    CfFile, CfKind, CfSearchResult, CfSort, GameLog, GameSettings, Instance, InstancePatch,
+    InstalledMod, Loader, LoaderVersion, ManualImportResult, ModInstallResult, ModpackInstallResult, NewInstance,
+};
+use crate::state::{lock, AppState};
+use crate::bridge;
+
+type CmdResult<T> = Result<T, String>;
+
+#[tauri::command]
+pub async fn list_instances(app: AppHandle) -> CmdResult<Vec<Instance>> {
+    bridge::list_instances(&app).await
+}
+
+#[tauri::command]
+pub async fn create_instance(app: AppHandle, data: NewInstance) -> CmdResult<Instance> {
+    if data.name.trim().len() < 2 {
+        return Err("Instance name must have at least 2 characters".into());
+    }
+    if !(1024..=262_144).contains(&data.ram_mb) {
+        return Err("RAM must be between 1 GB and 256 GB".into());
+    }
+    bridge::create_instance(&app, data).await
+}
+
+#[tauri::command]
+pub async fn delete_instance(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    if lock(&state.running).as_deref() == Some(id.as_str()) {
+        return Err("Stop the game before deleting this instance".into());
+    }
+    bridge::delete_instance(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn update_instance(app: AppHandle, id: String, patch: InstancePatch) -> CmdResult<Instance> {
+    bridge::update_instance(&app, &id, patch).await
+}
+
+#[tauri::command]
+pub fn system_ram_mb() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    sys.total_memory() / (1024 * 1024)
+}
+
+/// Starts the launch; progress arrives as `launch-progress`, output as `game-log`,
+/// and the end as `game-exit`. Returns as soon as the launch task is spawned.
+#[tauri::command]
+pub async fn play(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    username: String,
+) -> CmdResult<()> {
+    let name = username.trim();
+    if !(3..=16).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Username must be 3-16 letters, numbers or underscores".into());
+    }
+    {
+        let mut running = lock(&state.running);
+        if running.is_some() {
+            return Err("A game is already running".into());
+        }
+        *running = Some(instance_id.clone());
+    }
+    if let Err(e) = bridge::play(app, instance_id, name.to_string()).await {
+        *lock(&state.running) = None;
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn kill_game(app: AppHandle) -> CmdResult<()> {
+    bridge::kill(&app).await
+}
+
+#[tauri::command]
+pub fn set_low_power(state: State<'_, AppState>, enabled: bool) {
+    state.low_power.store(enabled, Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub fn get_logs(state: State<'_, AppState>) -> Vec<GameLog> {
+    lock(&state.logs).iter().cloned().collect()
+}
+
+/// Id of the instance currently starting/running, so a re-opened window can resync.
+#[tauri::command]
+pub fn running_instance(state: State<'_, AppState>) -> Option<String> {
+    lock(&state.running).clone()
+}
+
+/// Stable Minecraft release ids (newest first) for the create-instance dialog.
+#[tauri::command]
+pub async fn list_versions(app: AppHandle) -> CmdResult<Vec<String>> {
+    bridge::list_versions(&app).await
+}
+
+/// Loader builds available for a Minecraft version (empty for Vanilla).
+#[tauri::command]
+pub async fn list_loader_versions(app: AppHandle, loader: Loader, mc_version: String) -> CmdResult<Vec<LoaderVersion>> {
+    bridge::list_loader_versions(&app, loader, mc_version.trim()).await
+}
+
+/// Global Java path / JVM flags; applied to the instance when a game starts.
+#[tauri::command]
+pub fn set_game_settings(app: AppHandle, settings: GameSettings) {
+    bridge::set_settings(&app, settings);
+}
+
+/// Checks a Java executable path typed in Settings. Empty = automatic, always valid.
+#[tauri::command]
+pub fn validate_java(path: String) -> CmdResult<()> {
+    let p = path.trim();
+    if p.is_empty() {
+        return Ok(());
+    }
+    if std::path::Path::new(p).is_file() {
+        Ok(())
+    } else {
+        Err("java_not_found: Java executable not found".into())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CurseForge (Fase 5). Errors carry a machine code prefix, e.g.
+// `curseforge_key_missing: ...` / `curseforge_key_invalid: ...`: the UI should then
+// send the user to https://console.curseforge.com/ to get a key.
+// ---------------------------------------------------------------------------
+
+/// Validates (online) and stores the key locally. The key is never returned or logged.
+#[tauri::command]
+pub async fn cf_set_key(app: AppHandle, key: String) -> CmdResult<()> {
+    let k = key.trim();
+    if k.is_empty() || k.len() > 200 {
+        return Err("curseforge_key_invalid: the key is empty or too long".into());
+    }
+    bridge::cf_set_key(&app, k).await
+}
+
+/// `true` when a key is configured (stored or `CURSEFORGE_API_KEY`). Never the key.
+#[tauri::command]
+pub fn cf_key_status(app: AppHandle) -> bool {
+    bridge::cf_key_status(&app)
+}
+
+#[tauri::command]
+pub async fn cf_search(
+    app: AppHandle,
+    kind: CfKind,
+    query: String,
+    mc_version: Option<String>,
+    loader: Option<Loader>,
+    sort: Option<CfSort>,
+    page: Option<u32>,
+) -> CmdResult<CfSearchResult> {
+    let mc = mc_version.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    bridge::cf_search(&app, kind, query.trim(), mc, loader, sort.unwrap_or_default(), page.unwrap_or(0)).await
+}
+
+#[tauri::command]
+pub async fn cf_list_files(
+    app: AppHandle,
+    project_id: u32,
+    mc_version: Option<String>,
+    loader: Option<Loader>,
+) -> CmdResult<Vec<CfFile>> {
+    let mc = mc_version.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    bridge::cf_list_files(&app, project_id, mc, loader).await
+}
+
+/// Installs a mod plus its required dependencies; progress as `install-progress`.
+#[tauri::command]
+pub async fn cf_install_mod(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    project_id: u32,
+    file_id: Option<u32>,
+) -> CmdResult<ModInstallResult> {
+    if lock(&state.running).as_deref() == Some(instance_id.as_str()) {
+        return Err("Stop the game before changing its mods".into());
+    }
+    bridge::cf_install_mod(&app, &instance_id, project_id, file_id).await
+}
+
+#[tauri::command]
+pub async fn cf_remove_mod(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    project_id: u32,
+) -> CmdResult<()> {
+    if lock(&state.running).as_deref() == Some(instance_id.as_str()) {
+        return Err("Stop the game before changing its mods".into());
+    }
+    bridge::cf_remove_mod(&app, &instance_id, project_id).await
+}
+
+#[tauri::command]
+pub async fn cf_list_installed_mods(app: AppHandle, instance_id: String) -> CmdResult<Vec<InstalledMod>> {
+    bridge::cf_list_installed_mods(&app, &instance_id).await
+}
+
+/// Creates a new instance from a CurseForge modpack. `blockedFiles` lists files the
+/// authors do not allow launchers to download: show them and call `cf_import_manual_files`.
+#[tauri::command]
+pub async fn cf_install_modpack(
+    app: AppHandle,
+    project_id: u32,
+    file_id: Option<u32>,
+    name: Option<String>,
+) -> CmdResult<ModpackInstallResult> {
+    bridge::cf_install_modpack(&app, project_id, file_id, name.filter(|n| !n.trim().is_empty())).await
+}
+
+/// Copies files the user downloaded by hand (matched by SHA-1 / name) into the instance.
+#[tauri::command]
+pub async fn cf_import_manual_files(app: AppHandle, instance_id: String, dir: String) -> CmdResult<ManualImportResult> {
+    if dir.trim().is_empty() {
+        return Err("Pick the folder where you downloaded the files".into());
+    }
+    bridge::cf_import_manual_files(&app, &instance_id, dir.trim()).await
+}
+
+/// Modrinth `.mrpack` import (no API key needed).
+#[tauri::command]
+pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -> CmdResult<ModpackInstallResult> {
+    if !path.trim().to_ascii_lowercase().ends_with(".mrpack") {
+        return Err("Pick a .mrpack file".into());
+    }
+    bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
+}

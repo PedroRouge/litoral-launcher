@@ -1,0 +1,638 @@
+//! Bridge between the Tauri commands and `launcher-core`.
+//!
+//! The commands layer never touches `launcher_core` directly. This module owns
+//! the conversion between core and wire types and drives prepare -> launch ->
+//! wait, translating core channels (`Progress`, `LogLine`) into the UI events
+//! `launch-progress`, `game-log` and `game-exit`.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use launcher_core::{
+    AuthProvider, Instance as CoreInstance, JvmPreset as CoreJvmPreset, LauncherCore, LogLine,
+    LogStream, OfflineAuth, Progress, Session,
+};
+use tauri::{AppHandle, Manager};
+use tokio::sync::mpsc;
+use tokio::time::MissedTickBehavior;
+
+use crate::events;
+use crate::model::{
+    BlockedFile, CfDependency, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, GameLog,
+    GameSettings, Instance, InstallProgress, InstalledMod, InstancePatch, JvmPreset, LaunchPhase,
+    LaunchProgress, Loader, LoaderVersion, LogLevel, ManualImportResult, ModInstallResult,
+    ModpackInstallResult, NewInstance, SceneId,
+};
+use crate::state::{lock, AppState};
+
+/// Log lines forwarded to the webview per flush window; the rest only reach the replay buffer.
+const LIVE_LINES_PER_FLUSH: usize = 120;
+const LOG_FLUSH: Duration = Duration::from_millis(50);
+
+fn core(app: &AppHandle) -> LauncherCore {
+    app.state::<LauncherCore>().inner().clone()
+}
+
+fn err(e: launcher_core::Error) -> String {
+    e.to_string()
+}
+
+fn scene_for(loader: Loader) -> SceneId {
+    match loader {
+        Loader::Vanilla => SceneId::Forest,
+        Loader::Fabric => SceneId::Castle,
+        Loader::Forge => SceneId::Gear,
+        Loader::Neoforge => SceneId::Atm,
+    }
+}
+
+fn loader_from_core(l: launcher_core::Loader) -> Loader {
+    match l {
+        launcher_core::Loader::Vanilla => Loader::Vanilla,
+        launcher_core::Loader::Fabric => Loader::Fabric,
+        launcher_core::Loader::Forge => Loader::Forge,
+        launcher_core::Loader::NeoForge => Loader::Neoforge,
+    }
+}
+
+fn loader_to_core(l: Loader) -> launcher_core::Loader {
+    match l {
+        Loader::Vanilla => launcher_core::Loader::Vanilla,
+        Loader::Fabric => launcher_core::Loader::Fabric,
+        Loader::Forge => launcher_core::Loader::Forge,
+        Loader::Neoforge => launcher_core::Loader::NeoForge,
+    }
+}
+
+fn to_model(i: &CoreInstance) -> Instance {
+    let loader = loader_from_core(i.loader);
+    Instance {
+        id: i.id.clone(),
+        name: i.name.clone(),
+        full_name: i.name.clone(),
+        mc_version: i.mc_version.clone(),
+        loader,
+        loader_version: i.loader_version.clone(),
+        mod_count: i.mod_count,
+        playtime_min: i.playtime_secs / 60,
+        last_played_at: i.last_played.map(|s| s.saturating_mul(1000)),
+        ram_mb: i.ram_mb,
+        scene: scene_for(loader),
+    }
+}
+
+pub async fn list_instances(app: &AppHandle) -> Result<Vec<Instance>, String> {
+    let list = core(app).list_instances().await.map_err(err)?;
+    Ok(list.iter().map(to_model).collect())
+}
+
+pub async fn create_instance(app: &AppHandle, data: NewInstance) -> Result<Instance, String> {
+    let pin = data.loader_version.filter(|v| !v.trim().is_empty() && data.loader != Loader::Vanilla);
+    let inst = core(app)
+        .create_instance_with(data.name.trim(), &data.mc_version, loader_to_core(data.loader), pin, Some(data.ram_mb))
+        .await
+        .map_err(err)?;
+    Ok(to_model(&inst))
+}
+
+pub async fn delete_instance(app: &AppHandle, id: &str) -> Result<(), String> {
+    core(app).delete_instance(id).await.map_err(err)
+}
+
+pub async fn update_instance(app: &AppHandle, id: &str, patch: InstancePatch) -> Result<Instance, String> {
+    let core = core(app);
+    let mut inst = core.get_instance(id).await.map_err(err)?;
+    if let Some(name) = patch.name {
+        inst.name = name.trim().to_string();
+    }
+    if let Some(v) = patch.mc_version {
+        inst.mc_version = v;
+    }
+    if let Some(l) = patch.loader {
+        inst.loader = loader_to_core(l);
+    }
+    if let Some(v) = patch.loader_version {
+        let v = v.trim();
+        inst.loader_version = (!v.is_empty()).then(|| v.to_string());
+    }
+    if inst.loader == launcher_core::Loader::Vanilla {
+        inst.loader_version = None;
+    }
+    if let Some(r) = patch.ram_mb {
+        inst.ram_mb = r;
+    }
+    let out = core.update_instance(inst).await.map_err(err)?;
+    Ok(to_model(&out))
+}
+
+/// Release ids only, newest first.
+pub async fn list_versions(app: &AppHandle) -> Result<Vec<String>, String> {
+    let all = core(app).list_versions().await.map_err(err)?;
+    Ok(all.into_iter().filter(|v| v.kind == "release").map(|v| v.id).collect())
+}
+
+/// Selectable loader builds for a Minecraft version, newest first.
+pub async fn list_loader_versions(app: &AppHandle, loader: Loader, mc_version: &str) -> Result<Vec<LoaderVersion>, String> {
+    if loader == Loader::Vanilla {
+        return Ok(Vec::new());
+    }
+    let list = core(app).list_loader_versions(loader_to_core(loader), mc_version).await.map_err(err)?;
+    Ok(list.into_iter().map(|v| LoaderVersion { version: v.version, stable: v.stable }).collect())
+}
+
+pub fn set_settings(app: &AppHandle, settings: GameSettings) {
+    *lock(&app.state::<AppState>().settings) = settings;
+}
+
+/// Pushes the global Java settings into the instance file when they differ.
+async fn apply_settings(core: &LauncherCore, mut inst: CoreInstance, s: &GameSettings) -> Result<CoreInstance, String> {
+    let java_path = match s.java_path.trim() {
+        "" => None,
+        p => {
+            let path = std::path::PathBuf::from(p);
+            if !path.is_file() {
+                return Err(format!("Java executable not found: {p}"));
+            }
+            Some(path)
+        }
+    };
+    let (preset, args) = match s.jvm_preset {
+        JvmPreset::Aikar => (CoreJvmPreset::Aikar, None),
+        JvmPreset::Zgc => (CoreJvmPreset::Zgc, None),
+        JvmPreset::Custom => {
+            let flags = s.jvm_flags.trim();
+            (CoreJvmPreset::None, (!flags.is_empty()).then(|| flags.to_string()))
+        }
+    };
+    if inst.java_path == java_path && inst.jvm_preset == preset && inst.jvm_args == args {
+        return Ok(inst);
+    }
+    inst.java_path = java_path;
+    inst.jvm_preset = preset;
+    inst.jvm_args = args;
+    core.update_instance(inst).await.map_err(err)
+}
+
+pub async fn play(app: AppHandle, instance_id: String, username: String) -> Result<(), String> {
+    let core = core(&app);
+    let inst = core.get_instance(&instance_id).await.map_err(err)?;
+    let session = OfflineAuth::new(username).map_err(err)?.authenticate().await.map_err(err)?;
+
+    let state = app.state::<AppState>();
+    state.killed.store(false, Ordering::SeqCst);
+    let a = app.clone();
+    let mut task = lock(&state.task);
+    *task = Some(tauri::async_runtime::spawn(async move { run(a, core, inst, session).await }));
+    Ok(())
+}
+
+async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, session: Session) {
+    let id = inst.id.clone();
+    tracing::info!(instance = %id, user = %session.username, "launch requested");
+    let code = match run_inner(&app, &core, inst, session).await {
+        Ok(code) => code,
+        Err(e) => {
+            tracing::error!(instance = %id, "launch failed: {e}");
+            events::emit_log(&app, format!("[launcher] Launch failed: {e}"), LogLevel::Error);
+            Some(-1)
+        }
+    };
+    let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
+    events::emit_exit(&app, id, if killed { None } else { code });
+}
+
+fn progress(app: &AppHandle, id: &str, phase: LaunchPhase, progress: f32, message: impl Into<String>) {
+    progress_in(app, id, phase, progress, message, "");
+}
+
+fn progress_in(
+    app: &AppHandle,
+    id: &str,
+    phase: LaunchPhase,
+    progress: f32,
+    message: impl Into<String>,
+    stage: &str,
+) {
+    events::emit_progress(
+        app,
+        LaunchProgress {
+            instance_id: id.to_string(),
+            phase,
+            progress,
+            message: message.into(),
+            stage: stage.to_string(),
+        },
+    );
+}
+
+async fn run_inner(
+    app: &AppHandle,
+    core: &LauncherCore,
+    inst: CoreInstance,
+    session: Session,
+) -> Result<Option<i32>, String> {
+    let id = inst.id.clone();
+    let settings = lock(&app.state::<AppState>().settings).clone();
+    let inst = apply_settings(core, inst, &settings).await?;
+
+    events::emit_log(
+        app,
+        format!("[launcher] Preparing {} ({}) as {}", inst.name, inst.mc_version, session.username),
+        LogLevel::Info,
+    );
+    progress(app, &id, LaunchPhase::Verifying, 0.0, "Verifying files");
+
+    let (ptx, prx) = mpsc::unbounded_channel::<Progress>();
+    let forward = tauri::async_runtime::spawn(forward_progress(app.clone(), id.clone(), prx));
+    let prepared = core.prepare(&id, ptx).await;
+    // The sender is dropped with `prepare`; give the forwarder a moment to drain, never hang on it.
+    if tokio::time::timeout(Duration::from_secs(2), forward).await.is_err() {
+        tracing::warn!("progress forwarder did not finish in time");
+    }
+    let prepared = prepared.map_err(err)?;
+    tracing::info!(java = %prepared.java_path.display(), major = prepared.java_major, "prepared");
+
+    progress(app, &id, LaunchPhase::Launching, 1.0, "Starting Java");
+    let (ltx, lrx) = mpsc::unbounded_channel::<LogLine>();
+    let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
+    let game = core.launch(&id, session, ltx).await.map_err(err)?;
+    tracing::info!(pid = game.pid(), "game spawned");
+    *lock(&app.state::<AppState>().game) = Some(game.clone());
+    if app.state::<AppState>().killed.load(Ordering::SeqCst) {
+        let _ = game.kill();
+    }
+    progress(app, &id, LaunchPhase::Running, 1.0, "Running");
+
+    let exit = game.wait().await.map_err(err);
+    // All senders are gone once the process pipes close; let the last lines flush first.
+    let _ = tokio::time::timeout(Duration::from_secs(3), pump).await;
+    let exit = exit?;
+    tracing::info!(code = ?exit.code, secs = exit.playtime_secs, "game exited");
+    Ok(exit.code)
+}
+
+/// Maps core stage progress onto a single monotonic 0..1 bar.
+async fn forward_progress(app: AppHandle, id: String, mut rx: mpsc::UnboundedReceiver<Progress>) {
+    let mut best = 0.0f32;
+    while let Some(p) = rx.recv().await {
+        let frac = if p.bytes_total > 0 {
+            p.bytes_done as f32 / p.bytes_total as f32
+        } else if p.files_total > 0 {
+            p.files_done as f32 / p.files_total as f32
+        } else {
+            1.0
+        }
+        .clamp(0.0, 1.0);
+        let (lo, hi, label) = match p.stage.as_str() {
+            "loader" => (0.0, 0.05, "loader"),
+            "libraries" => (0.05, 0.35, "libraries"),
+            "assets" => (0.35, 0.85, "assets"),
+            "java" => (0.85, 1.0, "Java runtime"),
+            _ => (0.0, 1.0, "files"),
+        };
+        best = best.max(lo + (hi - lo) * frac);
+        let message = if let Some(m) = &p.message {
+            m.clone()
+        } else if p.files_total == 0 {
+            format!("Verifying {label}")
+        } else {
+            format!("Downloading {label} {}/{}", p.files_done, p.files_total)
+        };
+        progress_in(&app, &id, LaunchPhase::Downloading, best, message, &p.stage);
+    }
+}
+
+fn classify(l: &LogLine) -> LogLevel {
+    let up = l.line.to_ascii_uppercase();
+    if up.contains("/ERROR]") || up.contains("[ERROR]") || up.contains("EXCEPTION") || up.contains("FATAL") {
+        LogLevel::Error
+    } else if up.contains("/WARN]") || up.contains("[WARN]") {
+        LogLevel::Warn
+    } else if l.stream == LogStream::Stderr {
+        LogLevel::Warn
+    } else {
+        LogLevel::Info
+    }
+}
+
+/// Batches game output: every line is kept in the replay buffer, but at most
+/// `LIVE_LINES_PER_FLUSH` per 50 ms window reach the webview.
+async fn pump_logs(app: AppHandle, mut rx: mpsc::UnboundedReceiver<LogLine>) {
+    let mut tick = tokio::time::interval(LOG_FLUSH);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut batch: Vec<LogLine> = Vec::new();
+    loop {
+        tokio::select! {
+            line = rx.recv() => match line {
+                Some(l) => batch.push(l),
+                None => {
+                    flush(&app, &mut batch);
+                    break;
+                }
+            },
+            _ = tick.tick() => flush(&app, &mut batch),
+        }
+    }
+}
+
+fn flush(app: &AppHandle, batch: &mut Vec<LogLine>) {
+    if batch.is_empty() {
+        return;
+    }
+    let skipped = batch.len().saturating_sub(LIVE_LINES_PER_FLUSH);
+    for (n, l) in batch.drain(..).enumerate() {
+        let entry = GameLog { level: classify(&l), line: l.line, ts: l.ts_ms };
+        events::store_log(app, &entry);
+        if n < LIVE_LINES_PER_FLUSH {
+            events::emit_stored_log(app, &entry);
+        }
+    }
+    if skipped > 0 {
+        events::emit_log(app, format!("[launcher] {skipped} log lines skipped in the live view"), LogLevel::Warn);
+    }
+}
+
+pub async fn kill(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.killed.store(true, Ordering::SeqCst);
+    let game = lock(&state.game).clone();
+    if let Some(game) = game {
+        // The supervisor reports the exit; `run` then emits game-exit with code null.
+        events::emit_log(app, "[launcher] Stopping game", LogLevel::Warn);
+        return game.kill().map_err(err);
+    }
+    // Still preparing: no process yet, cancel the task and report the exit ourselves.
+    let id = lock(&state.running).clone();
+    if let Some(task) = lock(&state.task).take() {
+        task.abort();
+    }
+    if let Some(id) = id {
+        events::emit_log(app, "[launcher] Launch cancelled", LogLevel::Warn);
+        events::emit_exit(app, id, None);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// CurseForge (Fase 5)
+// ---------------------------------------------------------------------------
+
+fn cf_project(p: launcher_core::CfProject) -> CfProject {
+    CfProject {
+        id: p.id,
+        name: p.name,
+        slug: p.slug,
+        summary: p.summary,
+        logo_url: p.logo_url,
+        download_count: p.download_count,
+        author: p.author,
+        website_url: p.website_url,
+        categories: p.categories,
+        class_id: p.class_id,
+        allow_mod_distribution: p.allow_mod_distribution,
+    }
+}
+
+fn cf_file(f: launcher_core::CfFile) -> CfFile {
+    CfFile {
+        id: f.id,
+        project_id: f.project_id,
+        display_name: f.display_name,
+        file_name: f.file_name,
+        release_type: f.release_type,
+        game_versions: f.game_versions,
+        downloadable: f.download_url.is_some(),
+        date: f.date,
+        dependencies: f
+            .dependencies
+            .into_iter()
+            .map(|d| CfDependency { project_id: d.project_id, relation: d.relation })
+            .collect(),
+        file_length: f.file_length,
+    }
+}
+
+fn cf_installed(m: launcher_core::InstalledMod) -> InstalledMod {
+    InstalledMod {
+        project_id: m.project_id,
+        file_id: m.file_id,
+        file_name: m.file_name,
+        project_name: m.project_name,
+        auto_dependency: m.auto_dependency,
+        folder: m.folder,
+    }
+}
+
+fn cf_blocked(b: launcher_core::BlockedFile) -> BlockedFile {
+    BlockedFile {
+        project_id: b.project_id,
+        file_id: b.file_id,
+        name: b.name,
+        file_name: b.file_name,
+        website_url: b.website_url,
+        folder: b.folder,
+    }
+}
+
+fn cf_failed(f: launcher_core::FailedFile) -> FailedFile {
+    FailedFile { project_id: f.project_id, file_id: f.file_id, name: f.name, reason: f.reason }
+}
+
+fn core_loader_opt(l: Option<Loader>) -> Option<launcher_core::Loader> {
+    l.filter(|l| *l != Loader::Vanilla).map(loader_to_core)
+}
+
+pub async fn cf_set_key(app: &AppHandle, key: &str) -> Result<(), String> {
+    core(app).cf_set_key(key).await.map_err(err)
+}
+
+/// Whether a key is available. The key itself never crosses the IPC boundary.
+pub fn cf_key_status(app: &AppHandle) -> bool {
+    core(app).cf_has_key()
+}
+
+pub async fn cf_search(
+    app: &AppHandle,
+    kind: CfKind,
+    query: &str,
+    mc_version: Option<&str>,
+    loader: Option<Loader>,
+    sort: CfSort,
+    page: u32,
+) -> Result<CfSearchResult, String> {
+    let kind = match kind {
+        CfKind::Mods => launcher_core::CfKind::Mods,
+        CfKind::Modpacks => launcher_core::CfKind::Modpacks,
+    };
+    let sort = match sort {
+        CfSort::Featured => launcher_core::CfSort::Featured,
+        CfSort::Popularity => launcher_core::CfSort::Popularity,
+        CfSort::Updated => launcher_core::CfSort::Updated,
+        CfSort::Name => launcher_core::CfSort::Name,
+        CfSort::Downloads => launcher_core::CfSort::Downloads,
+    };
+    let r = core(app)
+        .cf_search(kind, query, mc_version, core_loader_opt(loader), sort, page)
+        .await
+        .map_err(err)?;
+    Ok(CfSearchResult { total: r.total, projects: r.projects.into_iter().map(cf_project).collect() })
+}
+
+pub async fn cf_list_files(
+    app: &AppHandle,
+    project_id: u32,
+    mc_version: Option<&str>,
+    loader: Option<Loader>,
+) -> Result<Vec<CfFile>, String> {
+    let files = core(app)
+        .cf_list_files(project_id, mc_version, core_loader_opt(loader))
+        .await
+        .map_err(err)?;
+    Ok(files.into_iter().map(cf_file).collect())
+}
+
+pub async fn cf_list_installed_mods(app: &AppHandle, instance_id: &str) -> Result<Vec<InstalledMod>, String> {
+    let l = core(app).cf_list_installed_mods(instance_id).await.map_err(err)?;
+    Ok(l.into_iter().map(cf_installed).collect())
+}
+
+pub async fn cf_remove_mod(app: &AppHandle, instance_id: &str, project_id: u32) -> Result<(), String> {
+    core(app).cf_remove_mod(instance_id, project_id).await.map(|_| ()).map_err(err)
+}
+
+/// Streams core install progress as `install-progress`. `instance` (message = new id)
+/// binds the instance id; ranges per stage keep one monotonic 0..1 bar.
+async fn forward_install(
+    app: AppHandle,
+    mut instance_id: Option<String>,
+    pack: bool,
+    mut rx: mpsc::UnboundedReceiver<Progress>,
+) {
+    let mut best = 0.0f32;
+    while let Some(p) = rx.recv().await {
+        if p.stage == "instance" {
+            instance_id = p.message;
+            continue;
+        }
+        let frac = if p.bytes_total > 0 {
+            p.bytes_done as f32 / p.bytes_total as f32
+        } else if p.files_total > 0 {
+            p.files_done as f32 / p.files_total as f32
+        } else {
+            0.0
+        }
+        .clamp(0.0, 1.0);
+        let (lo, hi, label) = match (p.stage.as_str(), pack) {
+            ("pack", _) => (0.0, 0.05, "modpack"),
+            ("mods", true) => (0.05, 0.95, "mods"),
+            ("mods", false) => (0.0, 1.0, "mods"),
+            ("overrides", _) => (0.95, 1.0, "pack files"),
+            _ => (0.0, 1.0, "files"),
+        };
+        best = best.max(lo + (hi - lo) * frac);
+        let message = match &p.message {
+            Some(m) => m.clone(),
+            None if p.files_total == 0 => format!("Verifying {label}"),
+            None => format!("Downloading {label} {}/{}", p.files_done, p.files_total),
+        };
+        events::emit_install_progress(
+            &app,
+            InstallProgress { instance_id: instance_id.clone(), stage: p.stage, progress: best, message },
+        );
+    }
+}
+
+async fn with_install_progress<T, F, Fut>(
+    app: &AppHandle,
+    instance_id: Option<String>,
+    pack: bool,
+    run: F,
+) -> Result<T, String>
+where
+    F: FnOnce(mpsc::UnboundedSender<Progress>) -> Fut,
+    Fut: std::future::Future<Output = launcher_core::Result<T>>,
+{
+    let (tx, rx) = mpsc::unbounded_channel::<Progress>();
+    let fwd = tauri::async_runtime::spawn(forward_install(app.clone(), instance_id.clone(), pack, rx));
+    let res = run(tx).await;
+    if tokio::time::timeout(Duration::from_secs(2), fwd).await.is_err() {
+        tracing::warn!("install progress forwarder did not finish in time");
+    }
+    res.map_err(err)
+}
+
+fn emit_done(app: &AppHandle, instance_id: Option<String>, message: &str) {
+    events::emit_install_progress(
+        app,
+        InstallProgress { instance_id, stage: "done".into(), progress: 1.0, message: message.into() },
+    );
+}
+
+pub async fn cf_install_mod(
+    app: &AppHandle,
+    instance_id: &str,
+    project_id: u32,
+    file_id: Option<u32>,
+) -> Result<ModInstallResult, String> {
+    let c = core(app);
+    let id = instance_id.to_string();
+    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+        c.cf_install_mod(&id, project_id, file_id, Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(instance_id.to_string()), "Mod installed");
+    Ok(ModInstallResult {
+        installed: r.installed.into_iter().map(cf_installed).collect(),
+        blocked_files: r.blocked_files.into_iter().map(cf_blocked).collect(),
+        failed_files: r.failed_files.into_iter().map(cf_failed).collect(),
+        unresolved_dependencies: r.unresolved_dependencies,
+    })
+}
+
+fn modpack_result(r: launcher_core::ModpackInstallResult) -> ModpackInstallResult {
+    ModpackInstallResult {
+        instance: to_model(&r.instance),
+        pack_name: r.pack_name,
+        pack_version: r.pack_version,
+        installed: r.installed,
+        total: r.total,
+        blocked_files: r.blocked_files.into_iter().map(cf_blocked).collect(),
+        failed_files: r.failed_files.into_iter().map(cf_failed).collect(),
+    }
+}
+
+pub async fn cf_install_modpack(
+    app: &AppHandle,
+    project_id: u32,
+    file_id: Option<u32>,
+    name: Option<String>,
+) -> Result<ModpackInstallResult, String> {
+    let c = core(app);
+    let r = with_install_progress(app, None, true, |tx| async move {
+        c.cf_install_modpack(project_id, file_id, name.as_deref(), Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(r.instance.id.clone()), "Modpack installed");
+    Ok(modpack_result(r))
+}
+
+pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) -> Result<ModpackInstallResult, String> {
+    let c = core(app);
+    let r = with_install_progress(app, None, true, |tx| async move {
+        c.install_mrpack(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(r.instance.id.clone()), "Modpack imported");
+    Ok(modpack_result(r))
+}
+
+pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &str) -> Result<ManualImportResult, String> {
+    let r = core(app)
+        .cf_import_manual_files(instance_id, std::path::Path::new(dir))
+        .await
+        .map_err(err)?;
+    Ok(ManualImportResult {
+        imported: r.imported.into_iter().map(cf_installed).collect(),
+        remaining: r.remaining.into_iter().map(cf_blocked).collect(),
+    })
+}

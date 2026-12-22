@@ -1,0 +1,586 @@
+//! Mod loaders: Fabric (meta API profile JSON) and Forge/NeoForge (official
+//! installer run headless against the shared data dir, which already uses the
+//! vanilla launcher layout: `libraries/` + `versions/<id>/<id>.json`).
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::sync::mpsc;
+
+use crate::download::{DownloadTask, Downloader, Progress, ProgressTx, Tracker};
+use crate::error::{Error, Result};
+use crate::instance::Loader;
+use crate::manifest::RawVersion;
+use crate::paths::Paths;
+use crate::util::{no_window, write_atomic};
+
+const FABRIC_META: &str = "https://meta.fabricmc.net/v2/versions/loader";
+const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged";
+const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
+const LIST_TTL: Duration = Duration::from_secs(3600);
+const INSTALLER_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const TAIL_LINES: usize = 25;
+
+/// One selectable loader build. `stable` is false for beta/alpha tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoaderVersion {
+    pub version: String,
+    pub stable: bool,
+}
+
+/// What `ensure_loader` resolved and installed.
+#[derive(Debug, Clone)]
+pub struct Installed {
+    pub version_id: String,
+    pub loader_version: String,
+}
+
+/// Versions and mc ids end up in URLs and file names: allow a tight charset only.
+pub fn validate_token(s: &str) -> Result<()> {
+    let ok = !s.is_empty()
+        && s.len() <= 64
+        && s != "."
+        && s != ".."
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!("bad version string: {s}")))
+    }
+}
+
+// ---------- pure helpers (unit tested) ----------
+
+/// NeoForge versions follow the MC version: 1.21.1 -> `21.1.`, 1.21 -> `21.0.`.
+pub fn neoforge_prefix(mc: &str) -> Option<String> {
+    let rest = mc.strip_prefix("1.")?;
+    let mut parts = rest.split('.');
+    let major = parts.next()?;
+    let minor = parts.next().unwrap_or("0");
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    (digits(major) && digits(minor)).then(|| format!("{major}.{minor}."))
+}
+
+/// MC 1.20.1 predates the NeoForge rename: it ships as the legacy `forge` artifact.
+pub fn neoforge_is_legacy(mc: &str) -> bool {
+    mc == "1.20.1"
+}
+
+/// `<version>` entries of a maven-metadata.xml `<versions>` block, in file order.
+pub fn parse_maven_versions(xml: &str) -> Vec<String> {
+    let body = match (xml.find("<versions>"), xml.find("</versions>")) {
+        (Some(a), Some(b)) if b > a => &xml[a + "<versions>".len()..b],
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(i) = rest.find("<version>") {
+        let after = &rest[i + "<version>".len()..];
+        let Some(j) = after.find("</version>") else { break };
+        let v = after[..j].trim();
+        if !v.is_empty() {
+            out.push(v.to_string());
+        }
+        rest = &after[j + "</version>".len()..];
+    }
+    out
+}
+
+fn numeric_key(v: &str) -> Vec<u64> {
+    let head = v.split('-').next().unwrap_or(v);
+    // forge style `1.20.1-47.3.0`: compare the whole numeric tail too
+    let tail = v.split_once('-').map(|(_, t)| t).unwrap_or("");
+    let nums = |s: &str| -> Vec<u64> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse().ok())
+            .collect()
+    };
+    let mut k = nums(head);
+    k.extend(nums(tail));
+    k
+}
+
+fn sort_newest_first(list: &mut [LoaderVersion]) {
+    list.sort_by(|a, b| {
+        (numeric_key(&b.version), b.stable).cmp(&(numeric_key(&a.version), a.stable))
+    });
+}
+
+fn to_versions(raw: Vec<String>, keep: impl Fn(&str) -> bool) -> Vec<LoaderVersion> {
+    let mut out: Vec<LoaderVersion> = raw
+        .into_iter()
+        .filter(|v| keep(v))
+        .map(|v| LoaderVersion {
+            stable: !v.contains('-') || v.starts_with("1."),
+            version: v,
+        })
+        .collect();
+    sort_newest_first(&mut out);
+    out
+}
+
+/// NeoForge builds for an MC version (newest first).
+pub fn neoforge_versions(mc: &str, metadata_xml: &str) -> Vec<LoaderVersion> {
+    let all = parse_maven_versions(metadata_xml);
+    if neoforge_is_legacy(mc) {
+        let prefix = format!("{mc}-");
+        return to_versions(all, |v| v.starts_with(&prefix));
+    }
+    let Some(prefix) = neoforge_prefix(mc) else {
+        return Vec::new();
+    };
+    let mut out: Vec<LoaderVersion> = all
+        .into_iter()
+        .filter(|v| v.starts_with(&prefix))
+        .map(|v| LoaderVersion {
+            stable: !v.contains('-'),
+            version: v,
+        })
+        .collect();
+    sort_newest_first(&mut out);
+    out
+}
+
+/// Forge builds (`<mc>-<build>`) for an MC version (newest first).
+pub fn forge_versions(mc: &str, metadata_xml: &str) -> Vec<LoaderVersion> {
+    let prefix = format!("{mc}-");
+    to_versions(parse_maven_versions(metadata_xml), |v| v.starts_with(&prefix))
+}
+
+#[derive(Deserialize)]
+struct FabricEntry {
+    loader: FabricLoader,
+}
+
+#[derive(Deserialize)]
+struct FabricLoader {
+    version: String,
+    #[serde(default)]
+    stable: bool,
+}
+
+pub fn parse_fabric_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
+    let entries: Vec<FabricEntry> = serde_json::from_slice(bytes)?;
+    Ok(entries
+        .into_iter()
+        .map(|e| LoaderVersion {
+            version: e.loader.version,
+            stable: e.loader.stable,
+        })
+        .collect())
+}
+
+/// Forge-style pins may omit the MC prefix (`47.3.0` -> `1.20.1-47.3.0`).
+pub fn normalize_pin(loader: Loader, mc: &str, pin: &str) -> String {
+    let needs_prefix = loader == Loader::Forge || (loader == Loader::NeoForge && neoforge_is_legacy(mc));
+    if needs_prefix && !pin.starts_with(&format!("{mc}-")) {
+        format!("{mc}-{pin}")
+    } else {
+        pin.to_string()
+    }
+}
+
+/// (installer url, installer file name)
+pub fn installer_spec(loader: Loader, mc: &str, lv: &str) -> Result<(String, String)> {
+    match loader {
+        Loader::NeoForge if neoforge_is_legacy(mc) => Ok((
+            format!("{NEOFORGE_MAVEN}/forge/{lv}/forge-{lv}-installer.jar"),
+            format!("neoforged-forge-{lv}-installer.jar"),
+        )),
+        Loader::NeoForge => Ok((
+            format!("{NEOFORGE_MAVEN}/neoforge/{lv}/neoforge-{lv}-installer.jar"),
+            format!("neoforge-{lv}-installer.jar"),
+        )),
+        Loader::Forge => Ok((
+            format!("{FORGE_MAVEN}/{lv}/forge-{lv}-installer.jar"),
+            format!("forge-{lv}-installer.jar"),
+        )),
+        _ => Err(Error::Invalid(format!("{loader} has no installer"))),
+    }
+}
+
+// ---------- version lists (cached) ----------
+
+/// Fresh cache hit (< TTL) -> disk; otherwise network, refreshing the cache;
+/// network failure falls back to a stale cache.
+async fn cached_fetch(dl: &Downloader, paths: &Paths, name: &str, url: &str) -> Result<Vec<u8>> {
+    let file = paths.cache().join(name);
+    if let Ok(meta) = tokio::fs::metadata(&file).await {
+        let fresh = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age < LIST_TTL);
+        if fresh {
+            if let Ok(b) = tokio::fs::read(&file).await {
+                return Ok(b);
+            }
+        }
+    }
+    match dl.fetch_bytes(url).await {
+        Ok(b) => {
+            if let Err(e) = write_atomic(&file, &b).await {
+                tracing::warn!("could not cache {name}: {e}");
+            }
+            Ok(b)
+        }
+        Err(net) => tokio::fs::read(&file).await.map_err(|_| net),
+    }
+}
+
+/// Loader builds available for an MC version, newest first. Vanilla -> empty.
+pub async fn list_versions(dl: &Downloader, paths: &Paths, loader: Loader, mc: &str) -> Result<Vec<LoaderVersion>> {
+    validate_token(mc)?;
+    match loader {
+        Loader::Vanilla => Ok(Vec::new()),
+        Loader::Fabric => {
+            let b = cached_fetch(dl, paths, &format!("fabric-{mc}.json"), &format!("{FABRIC_META}/{mc}")).await?;
+            parse_fabric_loaders(&b)
+        }
+        Loader::NeoForge => {
+            let (art, name) = if neoforge_is_legacy(mc) {
+                ("forge", "neoforged-forge-metadata.xml")
+            } else {
+                ("neoforge", "neoforge-metadata.xml")
+            };
+            let b = cached_fetch(dl, paths, name, &format!("{NEOFORGE_MAVEN}/{art}/maven-metadata.xml")).await?;
+            Ok(neoforge_versions(mc, &String::from_utf8_lossy(&b)))
+        }
+        Loader::Forge => {
+            let b = cached_fetch(dl, paths, "forge-metadata.xml", &format!("{FORGE_MAVEN}/maven-metadata.xml")).await?;
+            Ok(forge_versions(mc, &String::from_utf8_lossy(&b)))
+        }
+    }
+}
+
+/// The pinned version, or the newest stable (falling back to newest of any kind).
+async fn pick_version(
+    dl: &Downloader,
+    paths: &Paths,
+    loader: Loader,
+    mc: &str,
+    pinned: Option<&str>,
+) -> Result<String> {
+    if let Some(p) = pinned {
+        validate_token(p)?;
+        return Ok(normalize_pin(loader, mc, p));
+    }
+    let list = list_versions(dl, paths, loader, mc).await?;
+    list.iter()
+        .find(|v| v.stable)
+        .or_else(|| list.first())
+        .map(|v| v.version.clone())
+        .ok_or_else(|| Error::NotFound(format!("{loader} build for Minecraft {mc}")))
+}
+
+// ---------- install ----------
+
+fn emit(tx: Option<&ProgressTx>, msg: impl Into<String>) {
+    if let Some(tx) = tx {
+        let _ = tx.send(Progress {
+            stage: "loader".into(),
+            message: Some(msg.into()),
+            ..Progress::default()
+        });
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Marker {
+    version_id: String,
+}
+
+/// Version JSON exists and every installer-generated library (empty url) is on disk.
+async fn installed_ok(paths: &Paths, version_id: &str) -> bool {
+    let Ok(json) = paths.version_json(version_id) else { return false };
+    let Ok(bytes) = tokio::fs::read(&json).await else { return false };
+    let Ok(raw) = serde_json::from_slice::<RawVersion>(&bytes) else { return false };
+    for lib in &raw.libraries {
+        if let Some(f) = lib.artifact() {
+            if f.url.is_empty() {
+                match Paths::join_safe(&paths.libraries(), &f.path) {
+                    Ok(p) if p.is_file() => {}
+                    _ => return false,
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Make sure the loader profile for `mc` is installed and return its version id.
+/// `java` runs the Forge/NeoForge installer (the instance's managed Java).
+pub async fn ensure_loader(
+    dl: &Downloader,
+    paths: &Paths,
+    loader: Loader,
+    mc: &str,
+    pinned: Option<&str>,
+    java: &Path,
+    tx: Option<&ProgressTx>,
+) -> Result<Installed> {
+    validate_token(mc)?;
+    let lv = pick_version(dl, paths, loader, mc, pinned).await?;
+    match loader {
+        Loader::Vanilla => Err(Error::Invalid("vanilla has no loader".into())),
+        Loader::Fabric => ensure_fabric(dl, paths, mc, lv, tx).await,
+        Loader::Forge | Loader::NeoForge => ensure_installer(dl, paths, loader, mc, lv, java, tx).await,
+    }
+}
+
+async fn ensure_fabric(
+    dl: &Downloader,
+    paths: &Paths,
+    mc: &str,
+    lv: String,
+    tx: Option<&ProgressTx>,
+) -> Result<Installed> {
+    let version_id = format!("fabric-loader-{lv}-{mc}");
+    let json = paths.version_json(&version_id)?;
+    if !tokio::fs::try_exists(&json).await? {
+        emit(tx, format!("Fetching Fabric loader {lv} profile"));
+        let bytes = dl
+            .fetch_bytes(&format!("{FABRIC_META}/{mc}/{lv}/profile/json"))
+            .await?;
+        let raw: RawVersion = serde_json::from_slice(&bytes)?;
+        if raw.id != version_id {
+            return Err(Error::Invalid(format!(
+                "fabric profile id mismatch: expected {version_id}, got {}",
+                raw.id
+            )));
+        }
+        write_atomic(&json, &bytes).await?;
+    }
+    Ok(Installed { version_id, loader_version: lv })
+}
+
+async fn ensure_installer(
+    dl: &Downloader,
+    paths: &Paths,
+    loader: Loader,
+    mc: &str,
+    lv: String,
+    java: &Path,
+    tx: Option<&ProgressTx>,
+) -> Result<Installed> {
+    let marker_path = paths.loaders().join(format!("{loader}-{lv}.json"));
+    if let Ok(bytes) = tokio::fs::read(&marker_path).await {
+        if let Ok(m) = serde_json::from_slice::<Marker>(&bytes) {
+            if installed_ok(paths, &m.version_id).await {
+                return Ok(Installed { version_id: m.version_id, loader_version: lv });
+            }
+        }
+    }
+
+    let (url, file) = installer_spec(loader, mc, &lv)?;
+    let jar = paths.loaders().join(&file);
+    emit(tx, format!("Downloading {loader} installer {lv}"));
+    // Maven publishes `<file>.sha1`: verify when reachable (best effort).
+    let sha1 = dl
+        .fetch_bytes(&format!("{url}.sha1"))
+        .await
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|t| t.split_whitespace().next().map(str::to_string))
+        .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()));
+    dl.download_all(
+        vec![DownloadTask { url, path: jar.clone(), sha1, size: None }],
+        Tracker::new("loader", None),
+    )
+    .await?;
+
+    let version_id = installer_version_id(&jar).await?;
+    // Validates the id as a path component before anything is written under it.
+    paths.version_json(&version_id)?;
+
+    let root = paths.root();
+    let profiles = root.join("launcher_profiles.json");
+    if !tokio::fs::try_exists(&profiles).await? {
+        write_atomic(&profiles, br#"{"profiles":{},"settings":{},"version":3}"#).await?;
+    }
+
+    emit(tx, format!("Installing {loader} {lv} (this can take a few minutes)"));
+    run_installer(java, &jar, root, tx).await?;
+
+    if !installed_ok(paths, &version_id).await {
+        return Err(Error::Invalid(format!(
+            "{loader} installer finished but {version_id} is incomplete on disk"
+        )));
+    }
+    let marker = serde_json::to_vec(&Marker { version_id: version_id.clone() })?;
+    write_atomic(&marker_path, &marker).await?;
+    Ok(Installed { version_id, loader_version: lv })
+}
+
+/// `id` of the profile the installer will create (`version.json` inside the jar).
+async fn installer_version_id(jar: &Path) -> Result<String> {
+    let jar = jar.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<String> {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&jar)?)?;
+        let entry = zip.by_name("version.json")?;
+        let v: serde_json::Value = serde_json::from_reader(entry)?;
+        v.get("id")
+            .and_then(|i| i.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| Error::Invalid(format!("{} has no version id", jar.display())))
+    })
+    .await
+    .map_err(|e| Error::Task(e.to_string()))?
+}
+
+async fn lines<R: AsyncRead + Unpin>(r: R, tx: mpsc::UnboundedSender<String>) {
+    let mut r = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let l = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
+                if !l.trim().is_empty() && tx.send(l).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+async fn run_installer(java: &Path, jar: &Path, root: &Path, tx: Option<&ProgressTx>) -> Result<()> {
+    let mut cmd = tokio::process::Command::new(java);
+    cmd.arg("-jar")
+        .arg(jar)
+        .arg("--installClient")
+        .arg(root)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    no_window(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error::Java(format!("failed to run installer with {}: {e}", java.display())))?;
+
+    let (ltx, mut lrx) = mpsc::unbounded_channel::<String>();
+    if let Some(o) = child.stdout.take() {
+        tokio::spawn(lines(o, ltx.clone()));
+    }
+    if let Some(e) = child.stderr.take() {
+        tokio::spawn(lines(e, ltx.clone()));
+    }
+    drop(ltx);
+
+    let mut tail: VecDeque<String> = VecDeque::with_capacity(TAIL_LINES);
+    let outcome = {
+        let run = async {
+            while let Some(l) = lrx.recv().await {
+                tracing::debug!(target: "loader-installer", "{l}");
+                emit(tx, l.clone());
+                if tail.len() == TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(l);
+            }
+            child.wait().await
+        };
+        tokio::time::timeout(INSTALLER_TIMEOUT, run).await
+    };
+    let tail_text = || tail.iter().cloned().collect::<Vec<_>>().join("\n");
+    match outcome {
+        Err(_) => Err(Error::Invalid(format!(
+            "loader installer timed out after {} min. Last output:\n{}",
+            INSTALLER_TIMEOUT.as_secs() / 60,
+            tail_text()
+        ))),
+        Ok(Err(e)) => Err(Error::Io(e)),
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(Error::Invalid(format!(
+            "loader installer failed ({status}). Last output:\n{}",
+            tail_text()
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NEO_XML: &str = r#"<?xml version="1.0"?><metadata><groupId>net.neoforged</groupId>
+      <artifactId>neoforge</artifactId><versioning><latest>21.4.5</latest><release>21.4.5</release>
+      <versions><version>20.4.237</version><version>21.0.167</version><version>21.1.9</version>
+      <version>21.1.172</version><version>21.1.173-beta</version><version>21.1.65</version>
+      <version>21.4.5</version></versions></versioning></metadata>"#;
+
+    #[test]
+    fn maps_mc_to_neoforge_prefix() {
+        assert_eq!(neoforge_prefix("1.21.1").as_deref(), Some("21.1."));
+        assert_eq!(neoforge_prefix("1.21").as_deref(), Some("21.0."));
+        assert_eq!(neoforge_prefix("1.20.4").as_deref(), Some("20.4."));
+        assert_eq!(neoforge_prefix("24w14a"), None);
+        assert!(neoforge_is_legacy("1.20.1"));
+        assert!(!neoforge_is_legacy("1.21.1"));
+    }
+
+    #[test]
+    fn parses_maven_metadata_and_picks_newest() {
+        let all = parse_maven_versions(NEO_XML);
+        assert_eq!(all.len(), 7);
+        let v = neoforge_versions("1.21.1", NEO_XML);
+        let names: Vec<&str> = v.iter().map(|x| x.version.as_str()).collect();
+        assert_eq!(names, ["21.1.173-beta", "21.1.172", "21.1.65", "21.1.9"]);
+        assert!(!v[0].stable);
+        // newest stable is 21.1.172 even though a beta sorts first
+        assert_eq!(v.iter().find(|x| x.stable).map(|x| x.version.as_str()), Some("21.1.172"));
+        assert!(neoforge_versions("1.19", NEO_XML).is_empty());
+        assert!(parse_maven_versions("<metadata/>").is_empty());
+    }
+
+    #[test]
+    fn forge_and_legacy_neoforge_lists() {
+        let xml = "<versions><version>1.20.1-47.2.0</version><version>1.20.1-47.10.1</version>\
+                   <version>1.20.4-49.0.1</version></versions>";
+        let f = forge_versions("1.20.1", xml);
+        assert_eq!(f[0].version, "1.20.1-47.10.1");
+        assert_eq!(f.len(), 2);
+        assert!(f.iter().all(|v| v.stable));
+        let n = neoforge_versions("1.20.1", xml);
+        assert_eq!(n.len(), 2);
+    }
+
+    #[test]
+    fn parses_fabric_listing() {
+        let j = br#"[{"loader":{"version":"0.17.0-beta.1","stable":false}},{"loader":{"version":"0.16.10","stable":true}}]"#;
+        let v = parse_fabric_loaders(j).expect("parse");
+        assert_eq!(v[1], LoaderVersion { version: "0.16.10".into(), stable: true });
+        assert!(!v[0].stable);
+    }
+
+    #[test]
+    fn pins_and_installer_urls() {
+        assert_eq!(normalize_pin(Loader::Forge, "1.20.1", "47.3.0"), "1.20.1-47.3.0");
+        assert_eq!(normalize_pin(Loader::Forge, "1.20.1", "1.20.1-47.3.0"), "1.20.1-47.3.0");
+        assert_eq!(normalize_pin(Loader::NeoForge, "1.21.1", "21.1.172"), "21.1.172");
+        assert_eq!(normalize_pin(Loader::NeoForge, "1.20.1", "47.1.106"), "1.20.1-47.1.106");
+        let (u, _) = installer_spec(Loader::NeoForge, "1.21.1", "21.1.172").expect("spec");
+        assert_eq!(
+            u,
+            "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.172/neoforge-21.1.172-installer.jar"
+        );
+        let (u, _) = installer_spec(Loader::Forge, "1.20.1", "1.20.1-47.3.0").expect("spec");
+        assert!(u.ends_with("/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar"));
+        assert!(installer_spec(Loader::Fabric, "1.21.1", "x").is_err());
+    }
+
+    #[test]
+    fn rejects_hostile_tokens() {
+        assert!(validate_token("21.1.172").is_ok());
+        assert!(validate_token("../x").is_err());
+        assert!(validate_token("a/b").is_err());
+        assert!(validate_token("").is_err());
+    }
+}

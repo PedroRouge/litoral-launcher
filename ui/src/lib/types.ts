@@ -1,0 +1,190 @@
+export type Loader = "vanilla" | "fabric" | "forge" | "neoforge";
+export type SceneId = "atm" | "forest" | "castle" | "gear" | "plain";
+
+export interface Instance {
+  id: string;
+  name: string;
+  /** Long name shown as the hero eyebrow, e.g. "All the Mods 10". */
+  fullName: string;
+  mcVersion: string;
+  loader: Loader;
+  /** Pinned loader build; null = newest stable. */
+  loaderVersion: string | null;
+  modCount: number;
+  playtimeMin: number;
+  /** Epoch ms or null when never played. */
+  lastPlayedAt: number | null;
+  ramMb: number;
+  scene: SceneId;
+}
+
+export interface NewInstance {
+  name: string;
+  mcVersion: string;
+  loader: Loader;
+  /** Omit or "" = Latest stable. */
+  loaderVersion?: string;
+  ramMb: number;
+}
+
+export type InstancePatch = Partial<Pick<Instance, "name" | "mcVersion" | "loader" | "ramMb">> & {
+  /** "" clears the pin (Latest stable); omit to keep it. */
+  loaderVersion?: string;
+};
+
+export interface LoaderVersion {
+  version: string;
+  stable: boolean;
+}
+
+export type LaunchPhase = "verifying" | "downloading" | "launching" | "running";
+
+export interface LaunchProgress {
+  instanceId: string;
+  phase: LaunchPhase;
+  /** 0..1 */
+  progress: number;
+  message: string;
+  /** Backend stage while downloading: loader, libraries, assets, java. */
+  stage?: string;
+}
+
+export type LogLevel = "info" | "warn" | "error";
+
+export interface GameLog {
+  line: string;
+  level: LogLevel;
+  ts: number;
+}
+
+export interface GameExit {
+  instanceId: string;
+  code: number | null;
+}
+
+export type JvmPreset = "aikar" | "zgc" | "custom";
+
+export interface AppSettings {
+  instancesDir: string;
+  javaPath: string;
+  jvmPreset: JvmPreset;
+  jvmFlags: string;
+  /** backdrop blur radius in px */
+  blur: number;
+  lowPower: boolean;
+  /** Download new versions in the background as soon as they are found. */
+  autoUpdate: boolean;
+}
+
+export interface Accounts {
+  active: string;
+  list: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* CurseForge                                                          */
+/* ------------------------------------------------------------------ */
+
+export type CfKind = "mods" | "modpacks";
+export type CfSort = "popularity" | "updated" | "name";
+
+export interface CfProject {
+  id: number;
+  name: string;
+  slug: string;
+  summary: string;
+  logoUrl: string | null;
+  downloadCount: number;
+  author: string;
+  websiteUrl: string;
+  categories: string[];
+  classId: number | null;
+  /** false: third-party launchers may not download it. */
+  allowModDistribution: boolean | null;
+}
+
+export interface CfSearchParams {
+  kind: CfKind;
+  query: string;
+  mcVersion?: string;
+  loader?: Loader;
+  sort?: CfSort;
+  page?: number;
+}
+
+export interface CfSearchResult {
+  projects: CfProject[];
+  total: number;
+}
+
+export type CfReleaseType = "release" | "beta" | "alpha";
+
+export interface CfFile {
+  id: number;
+  projectId: number;
+  displayName: string;
+  fileName: string;
+  releaseType: CfReleaseType;
+  gameVersions: string[];
+  downloadable: boolean;
+  date: string;
+  dependencies: Array<{ projectId: number; relation: string }>;
+  fileLength: number;
+}
+
+export interface InstalledMod {
+  projectId: number;
+  fileId: number;
+  fileName: string;
+  projectName: string;
+  autoDependency: boolean;
+  folder: string;
+}
+
+export interface BlockedFile {
+  projectId: number;
+  fileId: number;
+  name: string;
+  fileName: string;
+  websiteUrl: string;
+  folder: string;
+}
+
+export interface FailedFile {
+  projectId: number;
+  fileId: number;
+  name: string;
+  reason: string;
+}
+
+export interface ModInstallResult {
+  installed: InstalledMod[];
+  blockedFiles: BlockedFile[];
+  failedFiles: FailedFile[];
+  unresolvedDependencies: number[];
+}
+
+export interface ModpackInstallResult {
+  instance: Instance;
+  packName: string;
+  packVersion: string;
+  installed: number;
+  total: number;
+  blockedFiles: BlockedFile[];
+  failedFiles: FailedFile[];
+}
+
+export interface ManualImportResult {
+  imported: InstalledMod[];
+  remaining: BlockedFile[];
+}
+
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "done";
+
+export interface InstallProgress {
+  instanceId: string | null;
+  stage: InstallStage;
+  /** 0..1 */
+  progress: number;
+  message: string;
+}

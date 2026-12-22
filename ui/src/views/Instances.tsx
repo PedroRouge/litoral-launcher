@@ -1,0 +1,355 @@
+import { useEffect, useMemo, useState } from "react";
+import type { CSSProperties, FormEvent } from "react";
+import { BlockedDialog } from "../components/cf/BlockedDialog";
+import { ImportPackDialog } from "../components/cf/ImportPackDialog";
+import { InstalledModsDialog } from "../components/cf/InstalledModsDialog";
+import { Button, Dialog, Field, Segmented } from "../components/glass/Glass";
+import type { RadioOption } from "../components/glass/Glass";
+import { RamSlider } from "../components/glass/RamSlider";
+import { AlertIcon, ImportIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
+import { Scene } from "../components/glass/Scene";
+import { useLauncher } from "../hooks/useLauncher";
+import { LOADER_LABEL, formatGb, formatMods } from "../lib/format";
+import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
+import { ramCapMb } from "../lib/ram";
+import type { Instance, Loader, LoaderVersion } from "../lib/types";
+import { useLanguage, tx } from "../lib/language";
+
+const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "forge", "neoforge"];
+
+const LOADER_OPTIONS: RadioOption<Loader>[] = LOADER_ORDER.map((value) => ({ value, label: LOADER_LABEL[value] }));
+
+interface Draft {
+  name: string;
+  mcVersion: string;
+  loader: Loader;
+  /** "" = Latest stable. */
+  loaderVersion: string;
+  ramMb: number;
+}
+
+type LoaderVersions =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; list: LoaderVersion[] };
+
+/** Loads the selectable builds for a loader + MC version; stale answers are dropped. */
+function useLoaderVersions(loader: Loader, mc: string) {
+  const [state, setState] = useState<LoaderVersions>({ status: loader === "vanilla" ? "idle" : "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (loader === "vanilla") {
+      setState({ status: "idle" });
+      return;
+    }
+    let alive = true;
+    setState({ status: "loading" });
+    ipc.listLoaderVersions(loader, mc).then(
+      (list) => alive && setState({ status: "ready", list }),
+      () => alive && setState({ status: "error" }),
+    );
+    return () => { alive = false; };
+  }, [loader, mc, attempt]);
+  return { state, retry: () => setAttempt((n) => n + 1) };
+}
+
+function InstanceDialog({
+  initial, onClose, onSubmit, mode,
+}: {
+  initial: Draft;
+  mode: "create" | "edit";
+  onClose: () => void;
+  onSubmit: (d: Draft) => Promise<void>;
+}) {
+  const { totalRamMb } = useLauncher();
+  const { language } = useLanguage();
+  const [d, setD] = useState<Draft>(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [releases, setReleases] = useState<string[]>(FALLBACK_VERSIONS);
+  const versions = useMemo(
+    () => (releases.includes(d.mcVersion) ? releases : [d.mcVersion, ...releases]),
+    [releases, d.mcVersion],
+  );
+  useEffect(() => {
+    let alive = true;
+    void ipc.listVersions().then((v) => alive && setReleases(v));
+    return () => { alive = false; };
+  }, []);
+  const lv = useLoaderVersions(d.loader, d.mcVersion);
+  const noBuilds = lv.state.status === "ready" && lv.state.list.length === 0;
+  const pinOptions = useMemo(() => {
+    if (lv.state.status !== "ready") return [];
+    const list = lv.state.list;
+    return d.loaderVersion && !list.some((v) => v.version === d.loaderVersion)
+      ? [{ version: d.loaderVersion, stable: true }, ...list]
+      : list;
+  }, [lv.state, d.loaderVersion]);
+  const nameOk = d.name.trim().length >= 2;
+  const cap = ramCapMb(totalRamMb);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!nameOk || busy || noBuilds) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await onSubmit({ ...d, name: d.name.trim() });
+      onClose();
+    } catch (x) {
+      setErr(toAppError(x).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={mode === "create" ? tx(language, "New instance", "Nueva instancia") : tx(language, "Edit instance", "Editar instancia")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{tx(language, "Cancel", "Cancelar")}</Button>
+          <Button variant="primary" disabled={!nameOk || busy || noBuilds} onClick={(e) => void submit(e as unknown as FormEvent)}>
+            {mode === "create" ? tx(language, "Create instance", "Crear instancia") : tx(language, "Save changes", "Guardar cambios")}
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => void submit(e)} className="form">
+        <Field label={tx(language, "Name", "Nombre")}>
+          <input
+            className="input"
+            value={d.name}
+            onChange={(e) => setD({ ...d, name: e.target.value })}
+            placeholder={tx(language, "My modpack", "Mi modpack")}
+            aria-label={tx(language, "Instance name", "Nombre de la instancia")}
+            maxLength={32}
+            autoComplete="off"
+          />
+        </Field>
+        <Field label={tx(language, "Loader", "Cargador de mods")}>
+          <Segmented
+            label="Loader"
+            value={d.loader}
+            options={LOADER_OPTIONS}
+            onChange={(loader) => setD({ ...d, loader, loaderVersion: "" })}
+          />
+        </Field>
+        <Field label={tx(language, "Minecraft version", "Versión de Minecraft")}>
+          <select
+            className="input"
+            value={d.mcVersion}
+            aria-label={tx(language, "Minecraft version", "Versión de Minecraft")}
+            onChange={(e) => setD({ ...d, mcVersion: e.target.value, loaderVersion: "" })}
+          >
+            {versions.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </Field>
+        {d.loader !== "vanilla" && (
+          <Field label="Loader version">
+            <select
+              className="input"
+              value={lv.state.status === "ready" ? d.loaderVersion : ""}
+              aria-label="Loader version"
+              aria-busy={lv.state.status === "loading"}
+              disabled={lv.state.status !== "ready" || noBuilds}
+              onChange={(e) => setD({ ...d, loaderVersion: e.target.value })}
+            >
+              {lv.state.status === "loading" && <option value="">Loading&hellip;</option>}
+              {lv.state.status === "error" && <option value="">Couldn&apos;t load versions</option>}
+              {lv.state.status === "ready" && (
+                <>
+                  <option value="">Latest stable</option>
+                  {pinOptions.map((v) => (
+                    <option key={v.version} value={v.version}>{v.stable ? v.version : `${v.version} (beta)`}</option>
+                  ))}
+                </>
+              )}
+            </select>
+            {lv.state.status === "error" && (
+              <p className="field-hint field-hint-err" role="alert">
+                {tx(language, "Latest stable will be used if you continue.", "Se usará la última versión estable si continuás.")}{" "}
+                <button type="button" className="link" onClick={lv.retry}>{tx(language, "Retry", "Reintentar")}</button>
+              </p>
+            )}
+            {noBuilds && (
+              <p className="field-hint field-hint-err" role="alert">
+                {tx(language, `No ${LOADER_LABEL[d.loader]} builds for Minecraft ${d.mcVersion}. Pick another version.`, `No hay versiones de ${LOADER_LABEL[d.loader]} para Minecraft ${d.mcVersion}. Elegí otra versión.`)}
+              </p>
+            )}
+          </Field>
+        )}
+          <div className="field">
+            <RamSlider title={tx(language, "Memory", "Memoria")} valueMb={Math.min(d.ramMb, cap)} totalMb={totalRamMb} onChange={(ramMb) => setD({ ...d, ramMb })} />
+          </div>
+        {err && <p className="form-err" role="alert">{err}</p>}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
+  );
+}
+
+function ConfirmDelete({ inst, onClose, onConfirm }: { inst: Instance; onClose: () => void; onConfirm: () => Promise<void> }) {
+  const { language } = useLanguage();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await onConfirm();
+      onClose();
+    } catch (x) {
+      setErr(toAppError(x).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={tx(language, `Delete ${inst.name}?`, `¿Eliminar ${inst.name}?`)}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{tx(language, "Cancel", "Cancelar")}</Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => void run()}
+          >
+            {err ? tx(language, "Try again", "Reintentar") : tx(language, "Delete instance", "Eliminar instancia")}
+          </Button>
+        </>
+      }
+    >
+      <p className="dialog-text">
+        {tx(language, "This removes the instance, its worlds and its mods from disk. This cannot be undone.", "Se eliminarán del disco la instancia, sus mundos y sus mods. Esta acción no se puede deshacer.")}
+      </p>
+      {err && <p className="form-err dialog-err" role="alert">{tx(language, "Could not delete the instance.", "No se pudo eliminar la instancia.")} {err}</p>}
+    </Dialog>
+  );
+}
+
+export function InstancesView() {
+  const { instances, createInstance, updateInstance, deleteInstance, play, launch, select, setView, pending, notify } = useLauncher();
+  const { language } = useLanguage();
+  const [dialog, setDialog] = useState<
+    | { kind: "create" }
+    | { kind: "edit"; inst: Instance }
+    | { kind: "delete"; inst: Instance }
+    | { kind: "mods"; inst: Instance }
+    | { kind: "blocked"; instanceId: string }
+    | { kind: "import"; path: string }
+    | null
+  >(null);
+  const locked = launch.phase !== "idle";
+
+  const startImport = async () => {
+    try {
+      const path = await ipc.pick("file", "", ["mrpack"]);
+      if (path) setDialog({ kind: "import", path });
+    } catch (e) {
+      notify(toAppError(e).message, "err");
+    }
+  };
+
+  return (
+    <div className="page">
+      <header className="page-head enter" style={{ "--i": 0 } as CSSProperties}>
+        <div>
+          <h1 className="page-title">{tx(language, "Instances", "Instancias")}</h1>
+          <p className="page-sub">{instances.length} {tx(language, "installed", "instaladas")}</p>
+        </div>
+        <div className="page-actions">
+          <Button title={tx(language, "Import a Modrinth .mrpack file", "Importar un archivo .mrpack de Modrinth")} onClick={() => void startImport()}>
+            <ImportIcon width={16} height={16} /> {tx(language, "Import .mrpack", "Importar .mrpack")}
+          </Button>
+          <Button variant="primary" onClick={() => setDialog({ kind: "create" })}>
+            <PlusIcon width={16} height={16} /> {tx(language, "New instance", "Nueva instancia")}
+          </Button>
+        </div>
+      </header>
+
+      <div className="igrid">
+        {instances.map((i, n) => (
+          <article key={i.id} className="gcard enter" style={{ "--i": n + 1 } as CSSProperties}>
+            <button
+              type="button"
+              className="gcard-art"
+              aria-label={`Open ${i.name} on Play`}
+              onClick={() => { select(i.id); setView("play"); }}
+            >
+              <Scene scene={i.scene} />
+            </button>
+            <div className="gcard-body">
+              <div className="gcard-title">
+                <strong title={i.name}>{i.name}</strong>
+                <span>v{i.mcVersion} &middot; {LOADER_LABEL[i.loader]}</span>
+                <span>{formatMods(i.loader, i.modCount) ? `${formatMods(i.loader, i.modCount)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>
+              </div>
+              <div className="gcard-actions">
+                <button type="button" className="icon-btn" aria-label={`Edit ${i.name}`} onClick={() => setDialog({ kind: "edit", inst: i })}>
+                  <PencilIcon width={16} height={16} />
+                </button>
+                <button type="button" className="icon-btn" aria-label={`Delete ${i.name}`} disabled={launch.phase !== "idle" && launch.instanceId === i.id} onClick={() => setDialog({ kind: "delete", inst: i })}>
+                  <TrashIcon width={16} height={16} />
+                </button>
+                <button type="button" className="icon-btn icon-play" aria-label={`Play ${i.name}`} disabled={locked} onClick={() => void play(i.id)}>
+                  <PlayIcon width={14} height={14} />
+                </button>
+              </div>
+            </div>
+            {(i.loader !== "vanilla" || (pending[i.id]?.length ?? 0) > 0) && (
+              <div className="gcard-foot">
+                {i.loader !== "vanilla" && (
+                  <button type="button" className="mini-btn" aria-label={`Installed mods in ${i.name}`} onClick={() => setDialog({ kind: "mods", inst: i })}>
+                    <ModsIcon width={14} height={14} /> Installed mods
+                  </button>
+                )}
+                {(pending[i.id]?.length ?? 0) > 0 && (
+                  <button type="button" className="mini-btn mini-warn" aria-label={`${pending[i.id]?.length} files pending for ${i.name}`} onClick={() => setDialog({ kind: "blocked", instanceId: i.id })}>
+                    <AlertIcon width={14} height={14} /> {pending[i.id]?.length} {pending[i.id]?.length === 1 ? "file" : "files"} pending
+                  </button>
+                )}
+              </div>
+            )}
+          </article>
+        ))}
+        <button type="button" className="gcard gcard-new enter" style={{ "--i": instances.length + 1 } as CSSProperties} onClick={() => setDialog({ kind: "create" })}>
+          <PlusIcon width={22} height={22} />
+          <span>{tx(language, "Create a new instance", "Crear una instancia")}</span>
+        </button>
+      </div>
+
+      {dialog?.kind === "create" && (
+        <InstanceDialog
+          mode="create"
+          initial={{ name: "", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: "", ramMb: 6144 }}
+          onClose={() => setDialog(null)}
+          onSubmit={(d) => createInstance({ ...d, loaderVersion: d.loader === "vanilla" ? "" : d.loaderVersion })}
+        />
+      )}
+      {dialog?.kind === "edit" && (
+        <InstanceDialog
+          mode="edit"
+          initial={{ name: dialog.inst.name, mcVersion: dialog.inst.mcVersion, loader: dialog.inst.loader, loaderVersion: dialog.inst.loaderVersion ?? "", ramMb: dialog.inst.ramMb }}
+          onClose={() => setDialog(null)}
+          onSubmit={(d) => {
+            const { loader, loaderVersion, ...rest } = d;
+            const pin = loader === "vanilla" ? "" : loaderVersion;
+            return updateInstance(dialog.inst.id, loader === dialog.inst.loader ? { ...rest, loaderVersion: pin } : { ...rest, loader, loaderVersion: pin });
+          }}
+        />
+      )}
+      {dialog?.kind === "mods" && <InstalledModsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "blocked" && <BlockedDialog instanceId={dialog.instanceId} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "import" && (
+        <ImportPackDialog path={dialog.path} onClose={() => setDialog(null)} onBlocked={(id) => setDialog({ kind: "blocked", instanceId: id })} />
+      )}
+      {dialog?.kind === "delete" && (
+        <ConfirmDelete inst={dialog.inst} onClose={() => setDialog(null)} onConfirm={() => deleteInstance(dialog.inst.id)} />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,33 @@
+use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, MutexGuard};
+
+use launcher_core::RunningGame;
+use tauri::async_runtime::JoinHandle;
+
+use crate::model::{GameLog, GameSettings};
+
+pub const MAX_LOG_LINES: usize = 2000;
+
+#[derive(Default)]
+pub struct AppState {
+    /// Close the webview while a game runs (set from Settings).
+    pub low_power: AtomicBool,
+    /// Instance id of the game currently starting or running.
+    pub running: Mutex<Option<String>>,
+    /// Handle of the task driving the launch (aborted by `kill_game` while preparing).
+    pub task: Mutex<Option<JoinHandle<()>>>,
+    /// Live game process handle, present once Java has been spawned.
+    pub game: Mutex<Option<RunningGame>>,
+    /// Set by `kill_game` so the exit is reported as user-initiated (code null).
+    pub killed: AtomicBool,
+    /// Global Java / JVM settings pushed by the UI, applied to the instance at launch.
+    pub settings: Mutex<GameSettings>,
+    /// Ring buffer so a re-opened window can replay the log.
+    pub logs: Mutex<VecDeque<GameLog>>,
+}
+
+/// Lock without propagating poisoning: a panicked writer must not brick the app.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}

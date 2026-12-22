@@ -1,0 +1,179 @@
+import { useEffect, useId, useRef } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from "react";
+
+/** Roving-tabindex arrow navigation shared by every radio-style group. */
+function radioKeys(e: ReactKeyEvent<HTMLElement>) {
+  const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
+  if (!keys.includes(e.key)) return;
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
+  const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (cur < 0 || items.length === 0) return;
+  e.preventDefault();
+  let n = cur;
+  if (e.key === "Home") n = 0;
+  else if (e.key === "End") n = items.length - 1;
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (cur - 1 + items.length) % items.length;
+  else n = (cur + 1) % items.length;
+  const next = items[n];
+  next?.focus();
+  next?.click();
+}
+
+export interface RadioOption<T extends string> {
+  value: T;
+  label: string;
+  /** Not selectable yet; shows a visible "Soon" tag. */
+  soon?: boolean;
+}
+
+function RadioGroup<T extends string>({
+  value, options, onChange, label, className, itemClass, style,
+}: {
+  value: T | null;
+  options: ReadonlyArray<RadioOption<T>>;
+  onChange: (v: T) => void;
+  label: string;
+  className: string;
+  itemClass: string;
+  style?: CSSProperties;
+}) {
+  // One tab stop per group: the checked option, or the first enabled one when nothing is checked.
+  const stop = options.find((o) => o.value === value && !o.soon) ?? options.find((o) => !o.soon);
+  return (
+    <div className={className} role="radiogroup" aria-label={label} onKeyDown={radioKeys} style={style}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          className={itemClass}
+          data-on={o.value === value}
+          disabled={o.soon}
+          tabIndex={o === stop ? 0 : -1}
+          onClick={() => onChange(o.value)}
+        >
+          <span className="opt-label">{o.label}</span>
+          {o.soon && <span className="soon">Soon</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Segmented<T extends string>(p: {
+  value: T;
+  options: ReadonlyArray<RadioOption<T>>;
+  onChange: (v: T) => void;
+  label: string;
+}) {
+  return <RadioGroup {...p} className="seg" itemClass="seg-item" />;
+}
+
+export function ChipGroup<T extends string>(p: {
+  value: T | null;
+  options: ReadonlyArray<RadioOption<T>>;
+  onChange: (v: T) => void;
+  label: string;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return <RadioGroup {...p} className={`chips ${p.className ?? ""}`} itemClass="chip" />;
+}
+
+export function Toggle({
+  checked, onChange, label,
+}: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className="switch"
+      data-on={checked}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch-knob" />
+    </button>
+  );
+}
+
+type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "glass" | "primary" | "danger" | "ghost";
+  /** Feature not available yet: stays readable, shows a "Soon" tag, does nothing. */
+  soon?: boolean;
+};
+
+export function Button({ variant = "glass", className = "", soon, children, onClick, ...rest }: BtnProps) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      aria-disabled={soon || undefined}
+      className={`btn btn-${variant} ${soon ? "is-soon" : ""} ${className}`}
+      onClick={soon ? undefined : onClick}
+    >
+      {children}
+      {soon && <span className="soon">Soon</span>}
+    </button>
+  );
+}
+
+export function Dialog({
+  title, onClose, children, footer, wide,
+}: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean }) {
+  const titleId = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  // Keep the latest handler without re-running the focus setup when the parent re-renders
+  // (install progress re-renders dialogs many times a second).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), button:not([disabled])");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+      if (e.key !== "Tab" || !ref.current) return;
+      const f = Array.from(
+        ref.current.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]",
+        ),
+      );
+      const a = f[0];
+      const b = f[f.length - 1];
+      if (!a || !b) return;
+      if (e.shiftKey && document.activeElement === a) { e.preventDefault(); b.focus(); }
+      else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      prev?.focus();
+    };
+  }, []);
+
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
+      <div ref={ref} className={`dialog glass${wide ? " dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <h2 id={titleId} className="dialog-title">{title}</h2>
+        <div className="dialog-body">{children}</div>
+        <div className="dialog-foot">{footer}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Field({
+  label, children, hint,
+}: { label: string; children: ReactNode; hint?: string }) {
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      {children}
+      {hint && <p className="field-hint">{hint}</p>}
+    </div>
+  );
+}

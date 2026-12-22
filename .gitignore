@@ -1,0 +1,29 @@
+# Build output
+target/
+node_modules/
+ui/dist/
+dist/
+dist-installers/
+src-tauri/gen/
+
+# Secrets (never commit)
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+curseforge.json
+.tauri/
+
+# Tooling / editor / OS
+graphify-out/
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
+
+# Design reference (contains third-party game imagery)
+docs/mockup.jpg

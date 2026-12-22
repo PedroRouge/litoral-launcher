@@ -1,0 +1,95 @@
+// The real engine is reached only through ridge.rs.
+use launcher_core as _;
+
+mod bridge;
+mod commands;
+mod events;
+mod model;
+mod state;
+mod tray;
+
+use tauri::{Manager, RunEvent};
+
+/// The webview keeps `localStorage` (settings, accounts, language) under
+/// `%LOCALAPPDATA%\<identifier>`. The identifier changed with the rename, so the
+/// old folder is moved once, before the webview starts, to keep that data.
+#[cfg(windows)]
+fn migrate_webview_data() {
+    const OLD_ID: &str = "app.mclauncher.desktop";
+    const NEW_ID: &str = "app.litorallabs.launcher";
+    let Some(base) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let (old, new) = (base.join(OLD_ID), base.join(NEW_ID));
+    if old.is_dir() && !new.exists() {
+        if let Err(e) = std::fs::rename(&old, &new) {
+            tracing::warn!("could not move webview data from the previous identifier: {e}");
+        }
+    }
+}
+
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,litoral_launcher_app_lib=debug")),
+        )
+        .try_init();
+
+    #[cfg(windows)]
+    migrate_webview_data();
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    let app = builder
+        .manage(state::AppState::default())
+        .setup(|app| {
+            let core = tauri::async_runtime::block_on(launcher_core::LauncherCore::new(None))?;
+            app.manage(core);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_instances,
+            commands::create_instance,
+            commands::delete_instance,
+            commands::update_instance,
+            commands::system_ram_mb,
+            commands::play,
+            commands::kill_game,
+            commands::set_low_power,
+            commands::get_logs,
+            commands::running_instance,
+            commands::list_versions,
+            commands::list_loader_versions,
+            commands::set_game_settings,
+            commands::validate_java,
+            commands::cf_set_key,
+            commands::cf_key_status,
+            commands::cf_search,
+            commands::cf_list_files,
+            commands::cf_install_mod,
+            commands::cf_remove_mod,
+            commands::cf_list_installed_mods,
+            commands::cf_install_modpack,
+            commands::cf_import_manual_files,
+            commands::import_mrpack,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building the launcher");
+
+    app.run(|handle, event| {
+        // Closing the last window quits, except while a game runs: then the
+        // process stays alive (tray) so it can reopen the UI on game exit.
+        if let RunEvent::ExitRequested { api, code: None, .. } = event {
+            let state = handle.state::<state::AppState>();
+            if state::lock(&state.running).is_some() {
+                api.prevent_exit();
+            }
+        }
+    });
+}

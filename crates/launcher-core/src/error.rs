@@ -1,0 +1,55 @@
+use std::path::PathBuf;
+
+use serde::{Serialize, Serializer};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("http: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("zip: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("hash mismatch for {path}: expected {expected}, got {actual}")]
+    HashMismatch {
+        path: PathBuf,
+        expected: String,
+        actual: String,
+    },
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("invalid: {0}")]
+    Invalid(String),
+    #[error("java: {0}")]
+    Java(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    #[error("task: {0}")]
+    Task(String),
+    /// CurseForge failures. The text starts with a stable machine code
+    /// (`curseforge_key_missing`, `curseforge_key_invalid`, ...) followed by `: detail`.
+    #[error("{0}")]
+    Cf(String),
+}
+
+impl Error {
+    pub fn cf(code: &str, detail: impl std::fmt::Display) -> Self {
+        Error::Cf(format!("{code}: {detail}"))
+    }
+
+    /// True for a `Cf` error with the given machine code.
+    pub fn is_cf(&self, code: &str) -> bool {
+        matches!(self, Error::Cf(s) if s.split(':').next() == Some(code))
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Errors cross the IPC boundary (Tauri) as plain strings.
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}

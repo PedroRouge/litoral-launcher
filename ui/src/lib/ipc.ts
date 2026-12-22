@@ -1,0 +1,595 @@
+/**
+ * IPC adapter.
+ * Inside Tauri every call goes through `invoke` / `listen`.
+ * In a plain browser (`npm run dev`) the same API is served by typed mocks,
+ * so the whole UI can be reviewed without the Rust side.
+ */
+import { createMockCf } from "./mockCf";
+import type {
+  Accounts,
+  AppSettings,
+  CfFile,
+  CfSearchParams,
+  CfSearchResult,
+  GameExit,
+  GameLog,
+  InstallProgress,
+  InstalledMod,
+  Instance,
+  InstancePatch,
+  JvmPreset,
+  LaunchProgress,
+  Loader,
+  LoaderVersion,
+  ManualImportResult,
+  ModInstallResult,
+  ModpackInstallResult,
+  NewInstance,
+} from "./types";
+
+export interface GameSettingsPayload {
+  javaPath: string;
+  jvmPreset: JvmPreset;
+  jvmFlags: string;
+}
+
+export type Unlisten = () => void;
+
+/** Backend errors arrive as `<code>: <message>`; the code is stable, the message is for humans. */
+export class AppError extends Error {
+  constructor(message: string, readonly code: string | null) {
+    super(message);
+    this.name = "AppError";
+  }
+}
+
+const COPY: Record<string, string> = {
+  java_not_found: "Java executable not found",
+  curseforge_key_missing: "Add your CurseForge API key in Settings to use the catalog.",
+  curseforge_key_invalid: "CurseForge rejected that API key. Check that you copied all of it.",
+  curseforge_unavailable: "CurseForge is not reachable right now. Check your connection and try again.",
+  curseforge_no_compatible_file: "No file matches this instance's Minecraft version and loader.",
+  curseforge_no_files: "This project has no downloadable files.",
+  curseforge_pack_blocked: "The author does not allow third-party launchers to install this pack. Get it from its CurseForge page instead.",
+  curseforge_vanilla_instance: "Vanilla instances have no mod loader. Edit the instance and choose Fabric, Forge or NeoForge first.",
+};
+
+export function toAppError(e: unknown): AppError {
+  if (e instanceof AppError) return e;
+  const raw = e instanceof Error ? e.message : String(e);
+  const m = /^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(raw);
+  if (m) {
+    const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
+    if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
+    return new AppError(COPY[m[1]!] ?? m[2]!, m[1]!);
+  }
+  return new AppError(raw, null);
+}
+
+export const isTauri = (): boolean =>
+  typeof window !== "undefined" &&
+  ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+
+/* ------------------------------------------------------------------ */
+/* Presets                                                             */
+/* ------------------------------------------------------------------ */
+
+export const JVM_PRESETS: Record<Exclude<JvmPreset, "custom">, string> = {
+  aikar: [
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=200",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:+DisableExplicitGC",
+    "-XX:+AlwaysPreTouch",
+    "-XX:G1NewSizePercent=30",
+    "-XX:G1MaxNewSizePercent=40",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:G1ReservePercent=20",
+    "-XX:G1HeapWastePercent=5",
+    "-XX:G1MixedGCCountTarget=4",
+    "-XX:InitiatingHeapOccupancyPercent=15",
+    "-XX:G1MixedGCLiveThresholdPercent=90",
+    "-XX:G1RSetUpdatingPauseTimePercent=5",
+    "-XX:SurvivorRatio=32",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:MaxTenuringThreshold=1",
+  ].join(" "),
+  zgc: [
+    "-XX:+UseZGC",
+    "-XX:+ZGenerational",
+    "-XX:+DisableExplicitGC",
+    "-XX:+AlwaysPreTouch",
+    "-XX:+PerfDisableSharedMem",
+  ].join(" "),
+};
+
+export const FALLBACK_VERSIONS = ["1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  instancesDir: "C:\\Users\\Player\\AppData\\Roaming\\LitoralLauncher\\instances",
+  javaPath: "",
+  jvmPreset: "aikar",
+  jvmFlags: JVM_PRESETS.aikar,
+  blur: 28,
+  lowPower: true,
+  autoUpdate: true,
+};
+
+/* ------------------------------------------------------------------ */
+/* Tiny emitter used by the mock backend                               */
+/* ------------------------------------------------------------------ */
+
+type Handler<T> = (payload: T) => void;
+class Emitter {
+  private map = new Map<string, Set<Handler<never>>>();
+  on<T>(event: string, cb: Handler<T>): Unlisten {
+    const set = this.map.get(event) ?? new Set();
+    set.add(cb as Handler<never>);
+    this.map.set(event, set);
+    return () => set.delete(cb as Handler<never>);
+  }
+  emit<T>(event: string, payload: T): void {
+    this.map.get(event)?.forEach((cb) => (cb as Handler<T>)(payload));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Mock backend                                                        */
+/* ------------------------------------------------------------------ */
+
+const DAY = 86_400_000;
+const mockBus = new Emitter();
+
+let mockInstances: Instance[] = [
+  {
+    id: "atm10",
+    name: "ATM10",
+    fullName: "All the Mods 10",
+    mcVersion: "1.21.1",
+    loader: "neoforge",
+    loaderVersion: null,
+    modCount: 458,
+    playtimeMin: 142 * 60 + 18,
+    lastPlayedAt: Date.now() - DAY,
+    ramMb: 12 * 1024,
+    scene: "atm",
+  },
+  {
+    id: "bmc5",
+    name: "BMC5",
+    fullName: "Better Minecraft 5",
+    mcVersion: "1.21.1",
+    loader: "neoforge",
+    loaderVersion: null,
+    modCount: 240,
+    playtimeMin: 38 * 60,
+    lastPlayedAt: Date.now() - 4 * DAY,
+    ramMb: 8 * 1024,
+    scene: "forest",
+  },
+  {
+    id: "prominence2",
+    name: "Prominence II",
+    fullName: "Prominence II RPG",
+    mcVersion: "1.20.1",
+    loader: "fabric",
+    loaderVersion: "0.16.10",
+    modCount: 312,
+    playtimeMin: 61 * 60 + 40,
+    lastPlayedAt: Date.now() - 9 * DAY,
+    ramMb: 8 * 1024,
+    scene: "castle",
+  },
+  {
+    id: "createplus",
+    name: "Create+",
+    fullName: "Create Plus",
+    mcVersion: "1.20.1",
+    loader: "forge",
+    loaderVersion: null,
+    modCount: 185,
+    playtimeMin: 12 * 60 + 5,
+    lastPlayedAt: null,
+    ramMb: 6 * 1024,
+    scene: "gear",
+  },
+];
+
+let mockTimers: number[] = [];
+let mockRunning: string | null = null;
+let mockLogs: GameLog[] = [
+  { line: "[launcher] Core ready. Offline profile active.", level: "info", ts: Date.now() },
+];
+
+const clearMockTimers = () => {
+  mockTimers.forEach((t) => window.clearTimeout(t));
+  mockTimers = [];
+};
+
+const pushLog = (line: string, level: GameLog["level"] = "info") => {
+  const entry: GameLog = { line, level, ts: Date.now() };
+  mockLogs = [...mockLogs.slice(-1999), entry];
+  mockBus.emit("game-log", entry);
+};
+
+const MOCK_GAME_LINES: Array<[string, GameLog["level"]]> = [
+  ["[main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--launchTarget, forgeclient]", "info"],
+  ["[main/INFO] [net.neoforged.fml.loading.FileUtils/]: Found 458 mod files", "info"],
+  ["[main/WARN] [net.neoforged.fml.loading.moddiscovery.ModDiscoverer/SCAN]: Mod file jei-1.21.1.jar has a non-standard version", "warn"],
+  ["[main/INFO] [net.neoforged.fml.loading.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow", "info"],
+  ["[Render thread/INFO] [net.minecraft.client.Minecraft/]: Setting user: Pedvisuals__", "info"],
+  ["[Render thread/INFO] [com.mojang.blaze3d.systems.RenderSystem/]: Backend library: LWJGL version 3.3.3", "info"],
+  ["[Worker-Main-3/WARN] [net.minecraft.server.packs.resources.ResourceManager/]: Missing sound for event: minecraft:item.goat_horn.play", "warn"],
+  ["[modloading-worker-0/ERROR] [mixin/]: Mixin apply failed examplemod.mixins.json:ClientMixin -> net.minecraft.client.Gui", "error"],
+  ["[Render thread/INFO] [net.minecraft.client.sounds.SoundEngine/SOUNDS]: OpenAL initialized on device Default", "info"],
+  ["[Render thread/INFO] [net.minecraft.client.Minecraft/]: Reloading ResourceManager", "info"],
+  ["[Render thread/INFO] [net.minecraft.client.gui.screens.TitleScreen/]: Title screen ready", "info"],
+];
+
+/** Dev-only: `window.__mockFail = { play: "msg" }` makes a mock call reject, to review error states. */
+function devFail(cmd: string): void {
+  if (!import.meta.env.DEV) return;
+  const w = window as unknown as { __mockFail?: Record<string, string> };
+  let m = w.__mockFail?.[cmd];
+  if (!m) {
+    try {
+      m = (JSON.parse(window.sessionStorage.getItem("mockFail") ?? "{}") as Record<string, string>)[cmd];
+    } catch {
+      /* ignore */
+    }
+  }
+  if (m) throw new Error(m);
+}
+
+const mockDelay = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+/** Plausible loader builds per loader + MC version; empty = not supported for that MC. */
+function mockLoaderVersions(loader: Loader, mc: string): LoaderVersion[] {
+  const [, minor = "0", patch = "0"] = /^1\.(\d+)(?:\.(\d+))?/.exec(mc) ?? [];
+  const m = Number(minor);
+  const p = Number(patch || 0);
+  if (loader === "fabric") {
+    return ["0.16.14", "0.16.10", "0.16.9", "0.15.11", "0.15.7"].map((version) => ({ version, stable: true }));
+  }
+  if (loader === "neoforge") {
+    if (m < 20 || (m === 20 && p < 1)) return [];
+    if (m === 20) return ["47.1.106", "47.1.84", "47.1.3"].map((v) => ({ version: `1.20.1-${v}`, stable: true }));
+    const base = `${m}.${p}`;
+    return [
+      { version: `${base}.200-beta`, stable: false },
+      { version: `${base}.172`, stable: true },
+      { version: `${base}.171`, stable: true },
+      { version: `${base}.160`, stable: true },
+    ];
+  }
+  if (loader === "forge") {
+    if (m < 12) return [];
+    return ["52.0.40", "52.0.29", "52.0.1", "51.0.33"].map((v) => ({ version: `${mc}-${v}`, stable: true }));
+  }
+  return [];
+}
+
+const mockCf = createMockCf({
+  emit: (event, payload) => mockBus.emit<InstallProgress>(event, payload),
+  getInstances: () => mockInstances,
+  setInstances: (list) => {
+    mockInstances = list;
+  },
+  isRunning: (id) => mockRunning === id,
+  devFail,
+  delay: mockDelay,
+});
+
+const mockBackend = {
+  listLoaderVersions: async (loader: Loader, mc: string): Promise<LoaderVersion[]> => {
+    await mockDelay(700);
+    devFail("listLoaderVersions");
+    return mockLoaderVersions(loader, mc);
+  },
+  listInstances: async (): Promise<Instance[]> => {
+    devFail("listInstances");
+    return structuredClone(mockInstances);
+  },
+  createInstance: async (n: NewInstance): Promise<Instance> => {
+    await mockDelay(350);
+    devFail("createInstance");
+    const inst: Instance = {
+      id: `${n.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "instance"}-${Math.random().toString(36).slice(2, 6)}`,
+      name: n.name,
+      fullName: n.name,
+      mcVersion: n.mcVersion,
+      loader: n.loader,
+      loaderVersion: n.loader === "vanilla" ? null : n.loaderVersion || null,
+      modCount: 0,
+      playtimeMin: 0,
+      lastPlayedAt: null,
+      ramMb: n.ramMb,
+      scene: n.loader === "vanilla" ? "forest" : n.loader === "fabric" ? "castle" : n.loader === "forge" ? "gear" : "atm",
+    };
+    mockInstances = [...mockInstances, inst];
+    return structuredClone(inst);
+  },
+  deleteInstance: async (id: string): Promise<void> => {
+    devFail("deleteInstance");
+    mockInstances = mockInstances.filter((i) => i.id !== id);
+  },
+  updateInstance: async (id: string, patch: InstancePatch): Promise<Instance> => {
+    devFail("updateInstance");
+    let updated: Instance | undefined;
+    mockInstances = mockInstances.map((i) => {
+      if (i.id !== id) return i;
+      const { loaderVersion, ...rest } = patch;
+      const loader = rest.loader ?? i.loader;
+      const pin = loaderVersion !== undefined ? loaderVersion || null : rest.loader || rest.mcVersion ? null : i.loaderVersion;
+      updated = { ...i, ...rest, loaderVersion: loader === "vanilla" ? null : pin, fullName: patch.name && i.fullName === i.name ? patch.name : i.fullName };
+      return updated;
+    });
+    if (!updated) throw new Error(`Instance ${id} not found`);
+    return structuredClone(updated);
+  },
+  systemRamMb: async (): Promise<number> => 16 * 1024,
+  play: async (instanceId: string, username: string): Promise<void> => {
+    if (mockRunning) throw new Error("A game is already running");
+    devFail("play");
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) throw new Error(`Instance ${instanceId} not found`);
+    mockRunning = instanceId;
+    const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
+    const prog = (phase: LaunchProgress["phase"], progress: number, message: string) =>
+      mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message });
+
+    pushLog(`[launcher] Launching ${inst.name} (${inst.mcVersion}, ${inst.loader}) as ${username}`);
+    prog("verifying", 0, "Verifying files");
+    const installer = inst.loader === "forge" || inst.loader === "neoforge";
+    if (installer) {
+      const lines = [
+        "Downloading installer",
+        "Extracting profile",
+        "Considering minecraft client jar",
+        "Processing library net.neoforged:neoforge:21.1.172:universal",
+        "Task: DOWNLOAD_MOJMAPS - the mappings file for the 1.21.1 client",
+        "Task: MERGE_MAPPING - merging official mappings with SRG into a single TSRG2 file",
+        "Task: PATCH - applying binary patches to the Minecraft client",
+        "Done installing",
+      ];
+      lines.forEach((l, k) =>
+        at(200 + k * 380, () =>
+          mockBus.emit<LaunchProgress>("launch-progress", {
+            instanceId, phase: "downloading", progress: 0.05 * (k / lines.length), message: l, stage: "loader",
+          })));
+    }
+    const off = installer ? 3300 : 0;
+    at(off + 500, () => prog("verifying", 0.55, "Verifying libraries"));
+    at(off + 1000, () => prog("verifying", 1, "Verified"));
+    for (let i = 1; i <= 10; i++) {
+      at(off + 1100 + i * 260, () => prog("downloading", i / 10, `Downloading assets ${i * 10}%`));
+    }
+    at(off + 4000, () => {
+      prog("launching", 1, "Starting Java");
+      pushLog("[launcher] java -Xmx" + inst.ramMb + "M ... net.neoforged.fml.loading.targets.NeoForgeClientLaunchHandler");
+    });
+    at(off + 4600, () => {
+      prog("running", 1, "Running");
+      MOCK_GAME_LINES.forEach(([l, lv], idx) => at(idx * 450, () => pushLog(l, lv)));
+    });
+    at(off + 4600 + MOCK_GAME_LINES.length * 450 + 20_000, () => {
+      pushLog("[launcher] Game exited with code 0");
+      mockRunning = null;
+      mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
+    });
+  },
+  killGame: async (): Promise<void> => {
+    if (!mockRunning) return;
+    const instanceId = mockRunning;
+    clearMockTimers();
+    mockRunning = null;
+    pushLog("[launcher] Game process killed", "warn");
+    mockBus.emit<GameExit>("game-exit", { instanceId, code: null });
+  },
+  setLowPower: async (): Promise<void> => undefined,
+  listVersions: async (): Promise<string[]> => [...FALLBACK_VERSIONS],
+  setGameSettings: async (): Promise<void> => undefined,
+  validateJava: async (path: string): Promise<void> => {
+    const p = path.trim();
+    if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
+  },
+  pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
+    window.prompt(`Browser preview: type a ${kind} path`, current),
+  cfKeyStatus: mockCf.keyStatus,
+  cfSetKey: mockCf.setKey,
+  cfSearch: mockCf.search,
+  cfListFiles: mockCf.listFiles,
+  cfInstallMod: mockCf.installMod,
+  cfRemoveMod: mockCf.removeMod,
+  cfListInstalledMods: mockCf.listInstalled,
+  cfInstallModpack: mockCf.installModpack,
+  cfImportManualFiles: mockCf.importManual,
+  importMrpack: mockCf.importMrpack,
+  runningInstance: async (): Promise<string | null> => mockRunning,
+  getLogs: async (): Promise<GameLog[]> => [...mockLogs],
+};
+
+/* ------------------------------------------------------------------ */
+/* Tauri backend                                                       */
+/* ------------------------------------------------------------------ */
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+async function tauriListen<T>(event: string, cb: (p: T) => void): Promise<Unlisten> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(event, (e) => cb(e.payload));
+}
+
+const real = {
+  listInstances: () => tauriInvoke<Instance[]>("list_instances"),
+  createInstance: (n: NewInstance) => tauriInvoke<Instance>("create_instance", { data: n }),
+  deleteInstance: (id: string) => tauriInvoke<void>("delete_instance", { id }),
+  updateInstance: (id: string, patch: InstancePatch) =>
+    tauriInvoke<Instance>("update_instance", { id, patch }),
+  systemRamMb: () => tauriInvoke<number>("system_ram_mb"),
+  play: (instanceId: string, username: string) =>
+    tauriInvoke<void>("play", { instanceId, username }),
+  killGame: () => tauriInvoke<void>("kill_game"),
+  setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
+  listVersions: () => tauriInvoke<string[]>("list_versions"),
+  listLoaderVersions: (loader: Loader, mcVersion: string) =>
+    tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
+  setGameSettings: (s: GameSettingsPayload) => tauriInvoke<void>("set_game_settings", { settings: s }),
+  validateJava: (path: string) => tauriInvoke<void>("validate_java", { path }),
+  pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({
+      directory: kind === "folder",
+      multiple: false,
+      defaultPath: current || undefined,
+      filters: extensions ? [{ name: extensions.join(", "), extensions }] : undefined,
+    });
+    return typeof r === "string" ? r : null;
+  },
+  cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
+  cfSetKey: (key: string) => tauriInvoke<void>("cf_set_key", { key }),
+  cfSearch: (p: CfSearchParams) => tauriInvoke<CfSearchResult>("cf_search", { ...p }),
+  cfListFiles: (projectId: number, mcVersion?: string, loader?: Loader) =>
+    tauriInvoke<CfFile[]>("cf_list_files", { projectId, mcVersion, loader }),
+  cfInstallMod: (instanceId: string, projectId: number, fileId?: number) =>
+    tauriInvoke<ModInstallResult>("cf_install_mod", { instanceId, projectId, fileId }),
+  cfRemoveMod: (instanceId: string, projectId: number) => tauriInvoke<void>("cf_remove_mod", { instanceId, projectId }),
+  cfListInstalledMods: (instanceId: string) => tauriInvoke<InstalledMod[]>("cf_list_installed_mods", { instanceId }),
+  cfInstallModpack: (projectId: number, fileId?: number, name?: string) =>
+    tauriInvoke<ModpackInstallResult>("cf_install_modpack", { projectId, fileId, name }),
+  cfImportManualFiles: (instanceId: string, dir: string) =>
+    tauriInvoke<ManualImportResult>("cf_import_manual_files", { instanceId, dir }),
+  importMrpack: (path: string, name?: string) => tauriInvoke<ModpackInstallResult>("import_mrpack", { path, name }),
+  runningInstance: () => tauriInvoke<string | null>("running_instance"),
+  getLogs: () => tauriInvoke<GameLog[]>("get_logs"),
+};
+
+/* ------------------------------------------------------------------ */
+/* Public API                                                          */
+/* ------------------------------------------------------------------ */
+
+const backend = () => (isTauri() ? real : mockBackend);
+
+function listen<T>(event: string, cb: (p: T) => void): () => void {
+  // Returns a sync disposer even though Tauri's listen is async.
+  if (!isTauri()) return mockBus.on<T>(event, cb);
+  let off: Unlisten | null = null;
+  let disposed = false;
+  void tauriListen<T>(event, cb).then((u) => {
+    if (disposed) u();
+    else off = u;
+  });
+  return () => {
+    disposed = true;
+    off?.();
+  };
+}
+
+const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
+  async (...a: A): Promise<R> => {
+    try {
+      return await fn(...a);
+    } catch (e) {
+      throw toAppError(e);
+    }
+  };
+
+export const ipc = {
+  listInstances: wrap(() => backend().listInstances()),
+  createInstance: wrap((n: NewInstance) => backend().createInstance(n)),
+  deleteInstance: wrap((id: string) => backend().deleteInstance(id)),
+  updateInstance: wrap((id: string, patch: InstancePatch) => backend().updateInstance(id, patch)),
+  systemRamMb: wrap(() => backend().systemRamMb()),
+  play: wrap((instanceId: string, username: string) => backend().play(instanceId, username)),
+  killGame: wrap(() => backend().killGame()),
+  setLowPower: wrap((enabled: boolean) => backend().setLowPower(enabled)),
+  /** Release ids, newest first; falls back to a static list if the manifest is unreachable. */
+  listVersions: async (): Promise<string[]> => {
+    try {
+      const v = await backend().listVersions();
+      return v.length > 0 ? v : FALLBACK_VERSIONS;
+    } catch {
+      return FALLBACK_VERSIONS;
+    }
+  },
+  listLoaderVersions: wrap((loader: Loader, mcVersion: string) => backend().listLoaderVersions(loader, mcVersion)),
+  setGameSettings: wrap((s: GameSettingsPayload) => backend().setGameSettings(s)),
+  /** Resolves when the path is valid (or empty = automatic); rejects with `java_not_found`. */
+  validateJava: wrap((path: string) => backend().validateJava(path)),
+  /** Native folder/file picker; null when cancelled. */
+  pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
+    backend().pick(kind, current, extensions)),
+  cfKeyStatus: wrap(() => backend().cfKeyStatus()),
+  /** Validates online and stores the key in the backend. The key never touches web storage. */
+  cfSetKey: wrap((key: string) => backend().cfSetKey(key)),
+  cfSearch: wrap((p: CfSearchParams) => backend().cfSearch(p)),
+  cfListFiles: wrap((projectId: number, mcVersion?: string, loader?: Loader) =>
+    backend().cfListFiles(projectId, mcVersion, loader)),
+  cfInstallMod: wrap((instanceId: string, projectId: number, fileId?: number) =>
+    backend().cfInstallMod(instanceId, projectId, fileId)),
+  cfRemoveMod: wrap((instanceId: string, projectId: number) => backend().cfRemoveMod(instanceId, projectId)),
+  cfListInstalledMods: wrap((instanceId: string) => backend().cfListInstalledMods(instanceId)),
+  cfInstallModpack: wrap((projectId: number, fileId?: number, name?: string) =>
+    backend().cfInstallModpack(projectId, fileId, name)),
+  cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),
+  importMrpack: wrap((path: string, name?: string) => backend().importMrpack(path, name)),
+  /** Opens an https link in the system browser (scoped to curseforge.com by the Tauri capability). */
+  openExternal: async (url: string): Promise<void> => {
+    if (!/^https:\/\//i.test(url)) throw new AppError("Only https links can be opened", null);
+    try {
+      if (isTauri()) {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(url);
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    } catch (e) {
+      throw toAppError(e);
+    }
+  },
+  getLogs: wrap(() => backend().getLogs()),
+  runningInstance: wrap(() => backend().runningInstance()),
+  onLaunchProgress: (cb: (p: LaunchProgress) => void) => listen<LaunchProgress>("launch-progress", cb),
+  onGameLog: (cb: (l: GameLog) => void) => listen<GameLog>("game-log", cb),
+  onGameExit: (cb: (e: GameExit) => void) => listen<GameExit>("game-exit", cb),
+  onInstallProgress: (cb: (p: InstallProgress) => void) => listen<InstallProgress>("install-progress", cb),
+};
+
+/* ------------------------------------------------------------------ */
+/* Local preferences (settings + offline accounts)                     */
+/* ------------------------------------------------------------------ */
+
+const SETTINGS_KEY = "mcl.settings.v1";
+const ACCOUNTS_KEY = "mcl.accounts.v1";
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? ({ ...fallback, ...JSON.parse(raw) } as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export const prefs = {
+  loadSettings: (): AppSettings => readJson(SETTINGS_KEY, DEFAULT_SETTINGS),
+  saveSettings: (s: AppSettings): void => {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+    } catch {
+      /* storage unavailable: settings stay in memory */
+    }
+  },
+  loadAccounts: (): Accounts => readJson<Accounts>(ACCOUNTS_KEY, { active: "Pedvisuals__", list: ["Pedvisuals__"] }),
+  saveAccounts: (a: Accounts): void => {
+    try {
+      window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(a));
+    } catch {
+      /* ignore */
+    }
+  },
+};

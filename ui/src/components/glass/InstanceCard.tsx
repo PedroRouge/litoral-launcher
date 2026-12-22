@@ -1,0 +1,33 @@
+import type { CSSProperties } from "react";
+import { useLauncher } from "../../hooks/useLauncher";
+import { formatMods } from "../../lib/format";
+import type { Instance } from "../../lib/types";
+import { PlayIcon } from "./Icons";
+import { Scene } from "./Scene";
+
+export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: number }) {
+  const { select, play, launch } = useLauncher();
+  const locked = launch.phase !== "idle";
+  return (
+    <div className="icard enter" style={{ "--i": index } as CSSProperties}>
+      <button type="button" className="icard-hit" onClick={() => select(inst.id)} aria-label={`Select ${inst.name}`}>
+        <div className="icard-art">
+          <Scene scene={inst.scene} />
+        </div>
+        <div className="icard-body">
+          <strong title={inst.name}>{inst.name}</strong>
+          <span>v{inst.mcVersion}{formatMods(inst.loader, inst.modCount) && ` \u00b7 ${formatMods(inst.loader, inst.modCount)}`}</span>
+        </div>
+      </button>
+      <button
+        type="button"
+        className="icard-play"
+        disabled={locked}
+        aria-label={`Play ${inst.name}`}
+        onClick={() => void play(inst.id)}
+      >
+        <PlayIcon width={14} height={14} />
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,407 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ReactNode } from "react";
+import { ipc, prefs } from "../lib/ipc";
+import type {
+  Accounts,
+  AppSettings,
+  BlockedFile,
+  GameLog,
+  InstallProgress,
+  Instance,
+  InstancePatch,
+  LaunchPhase,
+  NewInstance,
+} from "../lib/types";
+
+export type LaunchState =
+  | { phase: "idle" }
+  | { phase: LaunchPhase; instanceId: string; progress: number; message: string; stage?: string };
+
+export interface Toast {
+  text: string;
+  tone: "ok" | "err";
+}
+
+/** Persistent launch failure shown under the PLAY button until the next attempt. */
+export interface LaunchError {
+  instanceId: string;
+  message: string;
+}
+
+export type View = "play" | "instances" | "mods" | "settings" | "console";
+
+interface LauncherCtx {
+  view: View;
+  setView: (v: View) => void;
+  instances: Instance[];
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+  selectedId: string | null;
+  selected: Instance | null;
+  select: (id: string) => void;
+  totalRamMb: number;
+  setRam: (id: string, ramMb: number) => void;
+  createInstance: (n: NewInstance) => Promise<void>;
+  updateInstance: (id: string, p: InstancePatch) => Promise<void>;
+  deleteInstance: (id: string) => Promise<void>;
+  launch: LaunchState;
+  launchError: LaunchError | null;
+  play: (id: string) => Promise<void>;
+  kill: () => Promise<void>;
+  logs: GameLog[];
+  clearLogs: () => void;
+  settings: AppSettings;
+  updateSettings: (p: Partial<AppSettings>) => void;
+  accounts: Accounts;
+  setAccount: (name: string) => void;
+  addAccount: (name: string) => void;
+  toast: Toast | null;
+  /** Surfaces a message in the global toast (errors stay longer and are announced). */
+  notify: (text: string, tone?: Toast["tone"]) => void;
+  /** Re-reads the instance list (mod counts, new instances from packs). */
+  refreshInstances: () => Promise<Instance[]>;
+  /** True while the game for this instance is starting or running (mods are locked). */
+  gameBusy: (instanceId: string) => boolean;
+  /** CurseForge key present (stored or env var); null until first checked. */
+  cfConnected: boolean | null;
+  setCfConnected: (v: boolean) => void;
+  /** Latest `install-progress` of the running install; never goes backwards. */
+  install: InstallProgress | null;
+  resetInstall: () => void;
+  /** Files that must be downloaded by hand, per instance. */
+  pending: Record<string, BlockedFile[]>;
+  setPending: (instanceId: string, files: BlockedFile[]) => void;
+  addPending: (instanceId: string, files: BlockedFile[]) => void;
+}
+
+const PENDING_KEY = "mcl.pending.v1";
+function loadPending(): Record<string, BlockedFile[]> {
+  try {
+    const raw = window.localStorage.getItem(PENDING_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, BlockedFile[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const Ctx = createContext<LauncherCtx | null>(null);
+
+export function useLauncher(): LauncherCtx {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useLauncher must be used inside <LauncherProvider>");
+  return v;
+}
+
+const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** First line, capped: multi-line installer output stays complete in the Console, not in toasts. */
+const brief = (text: string): string => {
+  const first = text.split("\n").find((l) => l.trim()) ?? text;
+  const line = first.trim();
+  return line.length > 140 ? `${line.slice(0, 139)}\u2026` : line;
+};
+const toastText = (text: string): string => {
+  const b = brief(text);
+  return b === text.trim() ? b : `${b} See the console for details.`;
+};
+
+export function LauncherProvider({ children }: { children: ReactNode }) {
+  const [view, setView] = useState<View>("play");
+  const [instances, setInstances] = useState<Instance[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [totalRamMb, setTotalRamMb] = useState(16 * 1024);
+  const [launch, setLaunch] = useState<LaunchState>({ phase: "idle" });
+  const [logs, setLogs] = useState<GameLog[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(() => prefs.loadSettings());
+  const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [launchError, setLaunchError] = useState<LaunchError | null>(null);
+  const [bootTick, setBootTick] = useState(0);
+  const [cfConnected, setCfConnected] = useState<boolean | null>(null);
+  const [install, setInstall] = useState<InstallProgress | null>(null);
+  const [pending, setPendingState] = useState<Record<string, BlockedFile[]>>(loadPending);
+
+  const toastTimer = useRef<number>(0);
+  const logBuf = useRef<GameLog[]>([]);
+  const logTimer = useRef<number>(0);
+  const ramTimer = useRef<number>(0);
+  const logsRef = useRef<GameLog[]>([]);
+  logsRef.current = logs;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
+  const flash = useCallback((text: string, tone: Toast["tone"] = "ok") => {
+    setToast({ text, tone });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), tone === "err" ? 8000 : 3200);
+  }, []);
+  const flashErr = useCallback((e: unknown) => flash(msg(e), "err"), [flash]);
+
+  /* boot (and retry) */
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const [list, ram, past, running] = await Promise.all([
+          ipc.listInstances(),
+          ipc.systemRamMb(),
+          ipc.getLogs(),
+          ipc.runningInstance(),
+        ]);
+        if (!alive) return;
+        setInstances(list);
+        setSelectedId((cur) => cur ?? list[0]?.id ?? null);
+        setTotalRamMb(ram);
+        setLogs(past);
+        if (running) {
+          setSelectedId(running);
+          setLaunch((cur) => cur.phase === "idle"
+            ? { phase: "running", instanceId: running, progress: 1, message: "Running" }
+            : cur);
+        }
+      } catch (e) {
+        if (alive) setError(msg(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [bootTick]);
+
+  const reload = useCallback(() => setBootTick((n) => n + 1), []);
+
+  /* CurseForge key status (the key itself never reaches the webview) */
+  useEffect(() => {
+    let alive = true;
+    ipc.cfKeyStatus().then(
+      (ok) => alive && setCfConnected(ok),
+      () => alive && setCfConnected(false),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const refreshInstances = useCallback(async () => {
+    const list = await ipc.listInstances();
+    setInstances(list);
+    return list;
+  }, []);
+
+  const resetInstall = useCallback(() => setInstall(null), []);
+
+  const setPending = useCallback((instanceId: string, files: BlockedFile[]) => {
+    setPendingState((prev) => {
+      const next = { ...prev };
+      if (files.length === 0) delete next[instanceId];
+      else next[instanceId] = files;
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable: pending files stay in memory */
+      }
+      return next;
+    });
+  }, []);
+
+  const addPending = useCallback((instanceId: string, files: BlockedFile[]) => {
+    if (files.length === 0) return;
+    setPendingState((prev) => {
+      const cur = prev[instanceId] ?? [];
+      const merged = [...cur, ...files.filter((f) => !cur.some((c) => c.fileId === f.fileId && c.projectId === f.projectId))];
+      const next = { ...prev, [instanceId]: merged };
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  /* backend events */
+  useEffect(() => {
+    const offProgress = ipc.onLaunchProgress((p) =>
+      setLaunch((cur) => {
+        // The bar never goes backwards while the same launch keeps downloading.
+        const keep = cur.phase === "downloading" && p.phase === "downloading" && cur.instanceId === p.instanceId;
+        const progress = keep ? Math.max(cur.progress, p.progress) : p.progress;
+        return { phase: p.phase, instanceId: p.instanceId, progress, message: p.message, stage: p.stage };
+      }),
+    );
+    const offInstall = ipc.onInstallProgress((p) =>
+      setInstall((cur) => (cur ? { ...p, progress: Math.max(cur.progress, p.progress) } : p)),
+    );
+    const offLog = ipc.onGameLog((l) => {
+      logBuf.current.push(l);
+      if (logTimer.current) return;
+      logTimer.current = window.setTimeout(() => {
+        const batch = logBuf.current;
+        logBuf.current = [];
+        logTimer.current = 0;
+        setLogs((prev) => [...prev, ...batch].slice(-2000));
+      }, 90);
+    });
+    const offExit = ipc.onGameExit((e) => {
+      setLaunch({ phase: "idle" });
+      ipc.listInstances().then(setInstances).catch(() => undefined);
+      if (e.code !== null && e.code !== 0) {
+        const fail = [...logsRef.current, ...logBuf.current]
+          .reverse()
+          .find((l) => l.line.startsWith("[launcher] Launch failed:"));
+        const message = fail
+          ? fail.line.replace("[launcher] Launch failed:", "").trim()
+          : `The game exited with code ${e.code}.`;
+        setLaunchError({ instanceId: e.instanceId, message });
+        flash(toastText(message), "err");
+      }
+    });
+    return () => {
+      offProgress();
+      offInstall();
+      offLog();
+      offExit();
+      window.clearTimeout(logTimer.current);
+    };
+  }, [flash]);
+
+  /* settings side effects */
+  useEffect(() => {
+    prefs.saveSettings(settings);
+    document.documentElement.style.setProperty("--blur", `${settings.blur}px`);
+  }, [settings]);
+
+  useEffect(() => {
+    ipc
+      .setGameSettings({ javaPath: settings.javaPath, jvmPreset: settings.jvmPreset, jvmFlags: settings.jvmFlags })
+      .catch((e) => flash(`Could not save Java settings. ${msg(e)}`, "err"));
+  }, [settings.javaPath, settings.jvmPreset, settings.jvmFlags, flash]);
+
+  useEffect(() => {
+    ipc.setLowPower(settings.lowPower).catch((e) => flash(`Could not save low power mode. ${msg(e)}`, "err"));
+  }, [settings.lowPower, flash]);
+
+  const select = useCallback((id: string) => setSelectedId(id), []);
+
+  const setRam = useCallback((id: string, ramMb: number) => {
+    setInstances((prev) => prev.map((i) => (i.id === id ? { ...i, ramMb } : i)));
+    window.clearTimeout(ramTimer.current);
+    ramTimer.current = window.setTimeout(() => {
+      ipc.updateInstance(id, { ramMb }).catch(flashErr);
+    }, 250);
+  }, [flashErr]);
+
+  const createInstance = useCallback(async (n: NewInstance) => {
+    const created = await ipc.createInstance(n);
+    setInstances((prev) => [...prev, created]);
+    setSelectedId(created.id);
+    flash(`${created.name} created`);
+  }, [flash]);
+
+  const updateInstance = useCallback(async (id: string, p: InstancePatch) => {
+    const updated = await ipc.updateInstance(id, p);
+    setInstances((prev) => prev.map((i) => (i.id === id ? updated : i)));
+  }, []);
+
+  const deleteInstance = useCallback(async (id: string) => {
+    await ipc.deleteInstance(id);
+    setPending(id, []);
+    setInstances((prev) => {
+      const next = prev.filter((i) => i.id !== id);
+      setSelectedId((cur) => (cur === id ? next[0]?.id ?? null : cur));
+      return next;
+    });
+    flash("Instance deleted");
+  }, [flash, setPending]);
+
+  const play = useCallback(async (id: string) => {
+    // Every launch entry point lands on Play so preparation progress and status stay visible.
+    setView("play");
+    setSelectedId(id);
+    setLaunchError(null);
+    setLaunch({ phase: "verifying", instanceId: id, progress: 0, message: "Verifying files" });
+    try {
+      await ipc.play(id, accountsRef.current.active);
+    } catch (e) {
+      setLaunch({ phase: "idle" });
+      const full = msg(e);
+      setLaunchError({ instanceId: id, message: full });
+      // Rejections never reach the game log on their own; keep the full text for the Console.
+      const entry: GameLog = { line: `[launcher] Launch failed: ${full}`, level: "error", ts: Date.now() };
+      setLogs((prev) => [...prev, entry].slice(-2000));
+      flash(toastText(full), "err");
+    }
+  }, [flash]);
+
+  const kill = useCallback(async () => {
+    try {
+      await ipc.killGame();
+    } catch (e) {
+      flashErr(e);
+    }
+  }, [flashErr]);
+
+  const clearLogs = useCallback(() => setLogs([]), []);
+
+  const updateSettings = useCallback((p: Partial<AppSettings>) => {
+    setSettings((s) => ({ ...s, ...p }));
+  }, []);
+
+  const setAccount = useCallback((name: string) => {
+    setAccounts((a) => {
+      const next = { ...a, active: name };
+      prefs.saveAccounts(next);
+      return next;
+    });
+  }, []);
+
+  const addAccount = useCallback((name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setAccounts((a) => {
+      const next = { active: clean, list: a.list.includes(clean) ? a.list : [...a.list, clean] };
+      prefs.saveAccounts(next);
+      return next;
+    });
+  }, []);
+
+  const gameBusy = useCallback(
+    (id: string) => launch.phase !== "idle" && launch.instanceId === id,
+    [launch],
+  );
+
+  const selected = useMemo(
+    () => instances.find((i) => i.id === selectedId) ?? null,
+    [instances, selectedId],
+  );
+
+  const value = useMemo<LauncherCtx>(
+    () => ({
+      view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
+      createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
+      settings, updateSettings, accounts, setAccount, addAccount, toast, notify: flash,
+      refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
+    }),
+    [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
+      updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
+      accounts, setAccount, addAccount, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      pending, setPending, addPending],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

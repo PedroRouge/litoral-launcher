@@ -1,0 +1,115 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Segmented } from "../components/glass/Glass";
+import { CopyIcon, TrashIcon } from "../components/glass/Icons";
+import { useLauncher } from "../hooks/useLauncher";
+import { formatClock } from "../lib/format";
+import { useLanguage, tx } from "../lib/language";
+
+type Filter = "all" | "warn" | "error";
+
+/** Fallback for webviews that block the async clipboard API. */
+function legacyCopy(text: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
+}
+
+export function ConsoleView() {
+  const { logs, clearLogs, launch } = useLauncher();
+  const { language } = useLanguage();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
+  const [stick, setStick] = useState(true);
+  const box = useRef<HTMLDivElement>(null);
+
+  const shown = useMemo(() => {
+    if (filter === "all") return logs;
+    if (filter === "warn") return logs.filter((l) => l.level === "warn" || l.level === "error");
+    return logs.filter((l) => l.level === "error");
+  }, [logs, filter]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick) el.scrollTop = el.scrollHeight;
+  }, [shown, stick]);
+
+  const copy = async () => {
+    const text = shown.map((l) => `[${formatClock(l.ts)}] ${l.line}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("ok");
+    } catch {
+      setCopied(legacyCopy(text) ? "ok" : "fail");
+    }
+    window.setTimeout(() => setCopied(null), 2200);
+  };
+
+  return (
+    <div className="page console-page">
+      <header className="page-head">
+        <div>
+          <h1 className="page-title">{tx(language, "Console", "Consola")}</h1>
+          <p className="page-sub">
+            {launch.phase === "running" ? tx(language, "Streaming live", "Transmitiendo en vivo") : `${logs.length} ${logs.length === 1 ? tx(language, "line", "línea") : tx(language, "lines", "líneas")}`}
+          </p>
+        </div>
+        <div className="page-actions">
+          <Segmented<Filter>
+            label={tx(language, "Log filter", "Filtro de registro")}
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: tx(language, "All", "Todo") },
+              { value: "warn", label: tx(language, "Warn", "Avisos") },
+              { value: "error", label: tx(language, "Error", "Errores") },
+            ]}
+          />
+          <Button data-copy={copied ?? undefined} onClick={() => void copy()} disabled={shown.length === 0}>
+            <CopyIcon width={16} height={16} /> <span role="status">{copied === "ok" ? tx(language, "Copied", "Copiado") : copied === "fail" ? tx(language, "Copy failed", "No se pudo copiar") : tx(language, "Copy", "Copiar")}</span>
+          </Button>
+          <Button onClick={clearLogs} disabled={logs.length === 0} aria-label="Clear log">
+            <TrashIcon width={16} height={16} />
+          </Button>
+        </div>
+      </header>
+
+      <div
+        ref={box}
+        className="logbox"
+        role="log"
+        aria-live="off"
+        tabIndex={0}
+        aria-label="Game log"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+        }}
+      >
+        {shown.length === 0 ? (
+          <p className="log-empty">
+            {logs.length === 0
+              ? tx(language, "No output yet. Launch an instance and its log streams here.", "Todavía no hay registros. Iniciá una instancia para ver su actividad acá.")
+              : filter === "warn" ? tx(language, "No warnings or errors in this session.", "No hay avisos ni errores en esta sesión.") : tx(language, "No errors in this session.", "No hay errores en esta sesión.")}
+          </p>
+        ) : (
+          shown.map((l, i) => (
+            <p key={i} className="log-line" data-level={l.level}>
+              <time>{formatClock(l.ts)}</time>
+              <span>{l.line}</span>
+            </p>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
