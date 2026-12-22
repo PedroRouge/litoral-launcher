@@ -1,5 +1,8 @@
 export interface Env {
   DB: D1Database;
+  ASSETS?: Fetcher;
+  /** Secret that lets the very first account (the admin) register while there are no users yet. */
+  SETUP_CODE?: string;
 }
 
 export class ApiError extends Error {
@@ -61,8 +64,8 @@ export function newToken(): string {
   return b64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export async function sha256Hex(s: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+export async function sha256Hex(s: string | Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", typeof s === "string" ? new TextEncoder().encode(s) : s);
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
@@ -76,6 +79,14 @@ export async function rateLimit(env: Env, key: string, limit: number, windowSec:
   }
   if (row.count >= limit) throw new ApiError(429, "rate_limited", "Too many attempts. Try again in a minute.");
   await env.DB.prepare("UPDATE rate_limits SET count = count + 1 WHERE key = ?").bind(key).run();
+}
+
+export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+
+export function parseEmail(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v !== "string" || v.length > 254 || !EMAIL_RE.test(v)) throw new ApiError(400, "bad_email", "That email does not look right.");
+  return v.trim();
 }
 
 export const USERNAME_RE = /^[A-Za-z0-9_]{3,16}$/;

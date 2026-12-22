@@ -10,7 +10,7 @@ export default defineWorkersConfig(async () => {
         workers: {
           singleWorker: true,
           wrangler: { configPath: "./wrangler.toml" },
-          miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+          miniflare: { bindings: { TEST_MIGRATIONS: migrations, SETUP_CODE: "setup-secret-123" } },
         },
       },
     },

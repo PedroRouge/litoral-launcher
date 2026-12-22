@@ -1,6 +1,6 @@
-# Litoral Launcher API
+# Litoral Launcher API and website
 
-Accounts and friends for the launcher. A single Cloudflare Worker + D1 (SQLite), both on the free plan.
+Accounts, friends and skins for the launcher, plus a small website (`public/`) served by the same Worker. A single Cloudflare Worker + D1 (SQLite), both on the free plan.
 The launcher still works fully offline without it; this only powers the friends list and, later, invitations.
 
 ## Run and test locally
@@ -8,7 +8,7 @@ The launcher still works fully offline without it; this only powers the friends 
 ```bash
 cd server
 npm install
-npm test            # 20 tests against a real local D1 (miniflare)
+npm test            # 31 tests against a real local D1 (miniflare)
 npm run migrate:local
 npm run dev         # http://localhost:8787/v1/health
 ```
@@ -22,18 +22,36 @@ npm run migrate:remote
 npm run deploy                           # prints https://litoral-launcher-api.<you>.workers.dev
 ```
 
-No secrets are needed: sessions are random tokens and only their SHA-256 is stored.
+Then set the one secret and create your own account:
+
+```bash
+npx wrangler secret put SETUP_CODE      # any long random string; only works while there are no users
+```
+
+Open the site, choose "Crear cuenta" and use that string as the invitation code. That first account is the admin.
+From then on registration is **invite only**: the admin panel on the site creates single-use codes (valid 1-90 days) to hand to friends.
+Locally, put `SETUP_CODE=...` in `server/.dev.vars` (git-ignored).
+
+Sessions are random tokens and only their SHA-256 is stored.
 
 ## API (all JSON, `Authorization: Bearer <token>` except register/login/health)
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| POST | `/v1/register` | `{username, password}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. 5 per hour per IP. Returns `{user, token, expiresAt}` |
+| POST | `/v1/register` | `{username, password, invite, email?}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). 5 per hour per IP |
 | POST | `/v1/login` | `{username, password}` | 10 per minute per IP. Same error for unknown user and wrong password |
 | POST | `/v1/logout` | | Ends this session |
 | GET | `/v1/me` | | |
 | POST | `/v1/me/password` | `{password, newPassword}` | Signs out every other device, returns a fresh token |
 | DELETE | `/v1/me` | `{password}` | Deletes the account, its sessions and friendships |
+| PATCH | `/v1/me` | `{email}` | Email is optional and only stored; nothing is sent to it |
+| PUT | `/v1/skin?model=classic\|slim` | raw PNG | 64x64 or 64x32, up to 16 KB. Header-only validation; Minecraft ignores a corrupt image |
+| GET / DELETE | `/v1/skin` | | Your skin metadata / remove it |
+| GET | `/skins/<sha256>.png` | | Public, immutable, cached for a year |
+| POST / GET | `/v1/admin/invites` | `{count?, days?}` | Admin only. Up to 20 codes at once |
+| DELETE | `/v1/admin/invites/:code` | | Admin only, unused codes |
+| GET | `/v1/admin/users` | | Admin only |
+| POST | `/v1/admin/users/:name/reset-password` | | Admin only. Returns a temporary password and ends that user's sessions |
 | PUT | `/v1/presence` | `{status?, activity?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat |
 | GET | `/v1/friends` | | `{friends, incoming, outgoing}` in one call |
 | POST | `/v1/friends/requests` | `{username}` | If they already asked you, this accepts |
@@ -49,5 +67,6 @@ Errors look like `{"error": {"code": "username_taken", "message": "..."}}`.
   That is roughly 140 users online around the clock before the free quota runs out; most people are online a few hours a day, so it goes much further.
   If this ever matters, move presence to a Durable Object or KV.
 - **Passwords** use PBKDF2-SHA256 at 100,000 iterations, the maximum Workers allows. Use a long password.
-- **No email.** There is no password reset: a forgotten password means a new account. Add email only if you want to run that.
+- **Email is stored, not used.** Nothing is sent. A forgotten password is reset by the admin from the site. Real emails need a domain and a sending service.
+- **Skins are not shown in Minecraft yet.** This stores and serves them. Showing them in game needs the Yggdrasil endpoints and `authlib-injector` in the launcher, which is the next step and is untested.
 - Usernames are public and searchable by exact name only. There is no user directory.

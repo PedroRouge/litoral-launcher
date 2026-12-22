@@ -1,0 +1,164 @@
+import { SELF, env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+
+let ip = 0;
+async function api(method: string, path: string, o: { token?: string; body?: unknown; raw?: Uint8Array; ip?: string } = {}) {
+  const headers: Record<string, string> = { "cf-connecting-ip": o.ip ?? `10.9.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` };
+  if (o.token) headers.authorization = `Bearer ${o.token}`;
+  let body: BodyInit | undefined;
+  if (o.raw) { headers["content-type"] = "image/png"; body = o.raw; }
+  else if (o.body !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(o.body); }
+  const res = await SELF.fetch(`https://api.test${path}`, { method, headers, body });
+  const type = res.headers.get("content-type") ?? "";
+  return { status: res.status, res, body: type.includes("json") ? ((await res.json()) as any) : null };
+}
+
+function png(w: number, h: number, extra = 0): Uint8Array {
+  const b = new Uint8Array(33 + extra);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const v = new DataView(b.buffer);
+  v.setUint32(16, w); v.setUint32(20, h);
+  return b;
+}
+
+beforeEach(async () => {
+  await env.DB.batch(["friendships", "skins", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+});
+
+async function bootstrapAdmin() {
+  const r = await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "setup-secret-123" } });
+  expect(r.status).toBe(201);
+  return r.body.token as string;
+}
+async function newInvite(admin: string, days = 7): Promise<string> {
+  const r = await api("POST", "/v1/admin/invites", { token: admin, body: { days } });
+  return r.body.codes[0];
+}
+async function joinWith(code: string, username: string, extra: object = {}) {
+  return api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: code, ...extra } });
+}
+
+describe("first account", () => {
+  it("needs the setup secret and becomes admin", async () => {
+    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse" } })).body.error.code).toBe("setup_code");
+    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "guess" } })).status).toBe(403);
+    const token = await bootstrapAdmin();
+    expect((await api("GET", "/v1/me", { token })).body.user.isAdmin).toBe(true);
+  });
+
+  it("stops accepting the setup secret once someone exists", async () => {
+    await bootstrapAdmin();
+    expect((await joinWith("setup-secret-123", "sneaky")).body.error.code).toBe("bad_invite");
+  });
+});
+
+describe("invites", () => {
+  it("are single use, case-insensitive, and the new user is not admin", async () => {
+    const admin = await bootstrapAdmin();
+    const code = await newInvite(admin);
+    expect(code).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+    const ok = await joinWith(code.toLowerCase(), "friend1");
+    expect(ok.status).toBe(201);
+    expect(ok.body.user.isAdmin).toBe(false);
+    expect((await joinWith(code, "friend2")).body.error.code).toBe("bad_invite");
+    const list = (await api("GET", "/v1/admin/invites", { token: admin })).body.invites;
+    expect(list[0]).toMatchObject({ code, usedBy: "friend1" });
+  });
+
+  it("rejects unknown and expired codes, and a taken name does not burn the code", async () => {
+    const admin = await bootstrapAdmin();
+    expect((await joinWith("NOPE-NOPE1", "friend1")).body.error.code).toBe("bad_invite");
+    const code = await newInvite(admin);
+    await env.DB.prepare("UPDATE invites SET expires_at = 5 WHERE code = ?").bind(code).run();
+    expect((await joinWith(code, "friend1")).body.error.code).toBe("bad_invite");
+    const code2 = await newInvite(admin);
+    expect((await joinWith(code2, "BOSS")).status).toBe(409);
+    expect((await joinWith(code2, "friend1")).status).toBe(201);
+  });
+
+  it("can be created, listed and revoked only by admins", async () => {
+    const admin = await bootstrapAdmin();
+    const member = (await joinWith(await newInvite(admin), "friend1")).body.token;
+    expect((await api("POST", "/v1/admin/invites", { token: member, body: {} })).status).toBe(403);
+    expect((await api("GET", "/v1/admin/invites", { token: member })).status).toBe(403);
+    expect((await api("GET", "/v1/admin/users", { token: member })).status).toBe(403);
+    expect((await api("POST", "/v1/admin/invites", { token: admin, body: { count: 99 } })).status).toBe(400);
+    const code = await newInvite(admin);
+    expect((await api("DELETE", `/v1/admin/invites/${code}`, { token: member })).status).toBe(403);
+    expect((await api("DELETE", `/v1/admin/invites/${code}`, { token: admin })).status).toBe(200);
+    expect((await joinWith(code, "friend2")).body.error.code).toBe("bad_invite");
+  });
+});
+
+describe("admin tools", () => {
+  it("resets a password: old one stops working, sessions end, temporary one works", async () => {
+    const admin = await bootstrapAdmin();
+    const j = await joinWith(await newInvite(admin), "friend1");
+    const r = await api("POST", "/v1/admin/users/friend1/reset-password", { token: admin });
+    expect(r.status).toBe(200);
+    expect((await api("GET", "/v1/me", { token: j.body.token })).status).toBe(401);
+    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: "correct-horse" } })).status).toBe(401);
+    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: r.body.temporaryPassword } })).status).toBe(200);
+    expect((await api("POST", "/v1/admin/users/ghost/reset-password", { token: admin })).status).toBe(404);
+  });
+
+  it("lists users without leaking hashes", async () => {
+    const admin = await bootstrapAdmin();
+    const r = await api("GET", "/v1/admin/users", { token: admin });
+    expect(r.body.users.map((u: any) => u.username)).toEqual(["boss"]);
+    expect(JSON.stringify(r.body)).not.toContain("pbkdf2");
+  });
+});
+
+describe("email", () => {
+  it("is optional, validated, and editable", async () => {
+    const admin = await bootstrapAdmin();
+    expect((await joinWith(await newInvite(admin), "friend1", { email: "not-an-email" })).body.error.code).toBe("bad_email");
+    const j = await joinWith(await newInvite(admin), "friend2", { email: "pal@example.com" });
+    expect(j.body.user.email).toBe("pal@example.com");
+    expect((await api("PATCH", "/v1/me", { token: j.body.token, body: { email: "new@example.org" } })).status).toBe(200);
+    expect((await api("GET", "/v1/me", { token: j.body.token })).body.user.email).toBe("new@example.org");
+    expect((await api("PATCH", "/v1/me", { token: j.body.token, body: { email: null } })).body.email).toBeNull();
+    expect((await joinWith(await newInvite(admin), "friend3")).body.user.email).toBeNull();
+  });
+});
+
+describe("skins", () => {
+  it("uploads, serves publicly by hash with long caching, and reports its own skin", async () => {
+    const t = await bootstrapAdmin();
+    const sent = png(64, 64, 100);
+    sent[40] = 0xab;
+    const up = await api("PUT", "/v1/skin?model=slim", { token: t, raw: sent });
+    expect(up.status).toBe(200);
+    expect(up.body.hash).toMatch(/^[0-9a-f]{64}$/);
+    const pub = await api("GET", up.body.url);
+    expect(pub.status).toBe(200);
+    expect(pub.res.headers.get("content-type")).toBe("image/png");
+    expect(pub.res.headers.get("cache-control")).toContain("immutable");
+    expect([...new Uint8Array(await pub.res.arrayBuffer())]).toEqual([...sent]);
+    expect((await api("GET", "/v1/skin", { token: t })).body.skin).toMatchObject({ model: "slim", hash: up.body.hash });
+    // the same user replaces it
+    const up2 = await api("PUT", "/v1/skin?model=classic", { token: t, raw: png(64, 32) });
+    expect(up2.body.hash).not.toBe(up.body.hash);
+    expect((await api("GET", up.body.url)).status).toBe(404);
+  });
+
+  it("rejects non-PNG, wrong sizes, oversized files and bad models", async () => {
+    const t = await bootstrapAdmin();
+    expect((await api("PUT", "/v1/skin", { token: t, raw: new TextEncoder().encode("GIF89a not a png at all, definitely") })).body.error.code).toBe("bad_skin");
+    expect((await api("PUT", "/v1/skin", { token: t, raw: png(128, 128) })).body.error.code).toBe("bad_skin_size");
+    expect((await api("PUT", "/v1/skin", { token: t, raw: png(64, 64, 20_000) })).status).toBe(413);
+    expect((await api("PUT", "/v1/skin?model=robot", { token: t, raw: png(64, 64) })).body.error.code).toBe("bad_model");
+    expect((await api("PUT", "/v1/skin", { raw: png(64, 64) })).status).toBe(401);
+  });
+
+  it("can be removed, and goes away with the account", async () => {
+    const t = await bootstrapAdmin();
+    const up = await api("PUT", "/v1/skin", { token: t, raw: png(64, 64) });
+    await api("DELETE", "/v1/skin", { token: t });
+    expect((await api("GET", up.body.url)).status).toBe(404);
+    await api("PUT", "/v1/skin", { token: t, raw: png(64, 64) });
+    await api("DELETE", "/v1/me", { token: t, body: { password: "correct-horse" } });
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM skins").first<{ n: number }>())!.n).toBe(0);
+  });
+});

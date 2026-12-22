@@ -8,3 +8,9 @@ binding = "DB"
 database_name = "litoral"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
+
+# The static site (public/) and the API share one Worker. API and skin URLs go to the code first.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/v1/*", "/skins/*"]
