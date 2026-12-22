@@ -635,6 +635,13 @@ export const prefs = {
   },
   /** The server address is not a secret; remembering it saves retyping after a sign-out. */
   loadLitoralServer: (): string => window.localStorage.getItem(LITORAL_SERVER_KEY) ?? "",
+  clearLitoralServer: (): void => {
+    try {
+      window.localStorage.removeItem(LITORAL_SERVER_KEY);
+    } catch {
+      /* ignore */
+    }
+  },
   saveLitoralServer: (v: string): void => {
     try {
       window.localStorage.setItem(LITORAL_SERVER_KEY, v);
