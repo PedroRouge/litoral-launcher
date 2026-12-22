@@ -2,35 +2,56 @@ import { useUpdater } from "../../hooks/useUpdater";
 import { useLanguage, tx } from "../../lib/language";
 import { Button } from "./Glass";
 
-/** Quiet glass card, bottom right: an update is ready (or waiting for a manual download). */
+/** Glass card, bottom right: an update is downloading, ready, or waiting for a manual download. */
 export function UpdateNotice() {
   const { state, noticeVisible, gameRunning, restart, download, dismissNotice } = useUpdater();
   const { language } = useLanguage();
-  if (!noticeVisible || (state.kind !== "ready" && state.kind !== "available")) return null;
+  const downloading = state.kind === "downloading";
+  if (!(downloading || (noticeVisible && (state.kind === "ready" || state.kind === "available")))) return null;
 
   const v = state.info.version;
   const ready = state.kind === "ready";
+  const pct = state.kind === "downloading" && state.progress !== null ? Math.round(state.progress * 100) : null;
+
+  const title = downloading
+    ? tx(language, `Downloading ${v}`, `Descargando ${v}`)
+    : ready
+      ? tx(language, `Version ${v} is ready`, `La versión ${v} está lista`)
+      : tx(language, `Version ${v} is available`, `La versión ${v} está disponible`);
+  const hint = downloading
+    ? pct === null ? tx(language, "Just a moment.", "Un momento.") : `${pct}%`
+    : ready
+      ? gameRunning
+        ? tx(language, "Restart after you close the game.", "Reiniciá cuando cierres el juego.")
+        : tx(language, "Restart to finish updating.", "Reiniciá para terminar de actualizar.")
+      : tx(language, "Download it now or later.", "Descargala ahora o más tarde.");
 
   return (
-    <div className="update-notice glass" role="status" aria-live="polite">
+    <div className="update-notice glass" role="status" aria-live="polite" data-state={state.kind}>
+      <span className="update-glyph" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          {ready ? <path d="m5 12.5 4.5 4.5L19 7.5" /> : <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />}
+        </svg>
+      </span>
       <div className="update-notice-text">
-        <b>{ready ? tx(language, `Update ${v} ready`, `Actualización ${v} lista`) : tx(language, `Update ${v} available`, `Actualización ${v} disponible`)}</b>
-        <span>
-          {ready
-            ? gameRunning
-              ? tx(language, "Restart after you close the game.", "Reiniciá cuando cierres el juego.")
-              : tx(language, "Restart to update.", "Reiniciá para actualizar.")
-            : tx(language, "Download it now or later.", "Descargala ahora o más tarde.")}
-        </span>
-      </div>
-      <div className="update-notice-actions">
-        <Button variant="ghost" onClick={dismissNotice}>{tx(language, "Later", "Más tarde")}</Button>
-        {ready ? (
-          <Button variant="primary" disabled={gameRunning} onClick={restart}>{tx(language, "Restart now", "Reiniciar ahora")}</Button>
-        ) : (
-          <Button variant="primary" onClick={download}>{tx(language, "Download", "Descargar")}</Button>
+        <b>{title}</b>
+        <span>{hint}</span>
+        {downloading && (
+          <span className="update-bar" role="progressbar" aria-label={tx(language, "Update download", "Descarga de la actualización")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} data-indeterminate={pct === null || undefined}>
+            <span style={{ width: `${pct ?? 100}%` }} />
+          </span>
         )}
       </div>
+      {!downloading && (
+        <div className="update-notice-actions">
+          <Button variant="ghost" onClick={dismissNotice}>{tx(language, "Later", "Más tarde")}</Button>
+          {ready ? (
+            <Button variant="primary" disabled={gameRunning} onClick={restart}>{tx(language, "Restart now", "Reiniciar ahora")}</Button>
+          ) : (
+            <Button variant="primary" onClick={download}>{tx(language, "Download", "Descargar")}</Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

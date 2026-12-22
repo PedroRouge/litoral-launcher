@@ -512,7 +512,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   .content { padding: 12px 16px 14px; }
   .play-view { gap: 12px; }
   .sidebar-logo { padding: 6px 0 12px; }
-  .sidebar-logo svg { width: 60px; height: 60px; }
+  .sidebar-logo img { width: 54px; height: 61px; }
   .hero-bar { padding-top: 10px; padding-bottom: 10px; }
 }
 .play-btn[data-tone="run"] .play-fill { display: none; }
@@ -625,3 +625,33 @@ button.pcard:active { transform: scale(0.985); }
 .fmeta { grid-template-columns: 0.8fr 1.4fr 0.8fr 1fr; gap: 6px 12px; padding: 8px 12px; }
 @media (max-height: 620px) { .dialog-wide .pd-form { gap: 10px; margin-top: 10px; } .pd-head { margin-bottom: 6px; } }
 .dialog-text + .notice, .dialog-text + .blist { margin-top: 12px; }
+
+/* ---------- updates, Litoral Labs look ---------- */
+.update-glyph { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #d4ff00; color: #0b0b0d; }
+.update-glyph svg { width: 19px; height: 19px; }
+.update-notice[data-state="downloading"] .update-glyph svg { animation: update-bob 1.2s var(--ease) infinite; }
+@keyframes update-bob { 0%, 100% { transform: translateY(-1.5px); } 50% { transform: translateY(1.5px); } }
+.update-notice { border: 1px solid rgba(212, 255, 0, 0.22); }
+.update-notice-text { flex: 1; }
+.update-notice .update-bar { width: 100%; margin-top: 6px; }
+.update-bar > span { background: #d4ff00; }
+.update-card { display: flex; align-items: center; gap: 14px; padding: 16px; margin: 4px 0 8px; border-radius: 16px; border: 1px solid var(--line-soft); background: rgba(6, 7, 8, 0.28); }
+.update-card[data-state="available"], .update-card[data-state="ready"], .update-card[data-state="downloading"], .update-card[data-state="restarting"] { border-color: rgba(212, 255, 0, 0.35); background: linear-gradient(135deg, rgba(212, 255, 0, 0.1), rgba(6, 7, 8, 0.28) 60%); }
+.update-card[data-state="error"] { border-color: rgba(255, 59, 0, 0.4); }
+.update-card[data-state="idle"] .update-glyph, .update-card[data-state="checking"] .update-glyph, .update-card[data-state="unreachable"] .update-glyph { background: rgba(255, 255, 255, 0.1); color: var(--ink-2); }
+.update-card[data-state="error"] .update-glyph { background: #ff3b00; color: #fff; }
+.update-card[data-state="checking"] .update-glyph svg { animation: update-bob 1.2s var(--ease) infinite; }
+.update-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.update-card-text b { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 14.5px; }
+.update-card-text small { color: var(--ink-2); font-size: 13px; }
+.update-arrow { color: var(--ink-3); }
+.update-new { background: #d4ff00; color: #0b0b0d; }
+@media (max-width: 560px) { .update-card { flex-wrap: wrap; } }
+.about-card { display: flex; gap: 16px; align-items: flex-start; padding: 16px; border-radius: 16px; background: #0b0b0d; border: 1px solid var(--line-soft); }
+.about-mark { flex: none; width: 34px; height: 39px; color: #f4f3ef; margin-top: 2px; }
+.about-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.about-text b { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+.about-text small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.about-links { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 13px; }
+.about-legal { margin: 10px 2px 0; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) { .update-notice[data-state="downloading"] .update-glyph svg, .update-card .update-glyph svg { animation: none; } }

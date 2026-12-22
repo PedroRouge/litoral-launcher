@@ -206,6 +206,7 @@ export function SettingsView() {
           </div>
         </section>
         <UpdatesGroup />
+        <AboutGroup />
       </div>
     </div>
   );
@@ -243,9 +244,14 @@ function UpdatesGroup() {
   return (
     <section className="group enter" style={{ "--i": 5 } as CSSProperties} aria-labelledby="g-updates">
       <h2 id="g-updates">{tx(language, "Updates", "Actualizaciones")}</h2>
-      <div className="row row-top">
-        <span className="row-text">
-          <b>Litoral Launcher <span className="cf-status mono-chip">{currentVersion ? `v${currentVersion}` : "\u2026"}</span></b>
+      <div className="update-card" data-state={state.kind}>
+        <span className="update-glyph" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {state.kind === "uptodate" || state.kind === "ready" ? <path d="m5 12.5 4.5 4.5L19 7.5" /> : state.kind === "error" || state.kind === "unreachable" ? <path d="M12 7v6m0 4h.01" /> : <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />}
+          </svg>
+        </span>
+        <span className="update-card-text">
+          <b>Litoral Launcher <span className="mono-chip">{currentVersion ? `v${currentVersion}` : "\u2026"}</span>{"info" in state && <><span className="update-arrow" aria-hidden="true">{"\u2192"}</span><span className="mono-chip update-new">v{state.info.version}</span></>}</b>
           <small id="update-status" role="status" aria-live="polite" data-tone={state.kind === "error" ? "err" : undefined}>{status}</small>
           {state.kind === "error" && <small className="form-err">{state.message}</small>}
           {state.kind === "downloading" && (
@@ -268,6 +274,31 @@ function UpdatesGroup() {
         <span className="row-text"><b>{tx(language, "Automatically download updates", "Descargar actualizaciones automáticamente")}</b><small>{tx(language, "Checks every few hours and downloads in the background. You choose when to restart.", "Busca cada unas horas y descarga en segundo plano. Vos elegís cuándo reiniciar.")}</small></span>
         <Toggle label={tx(language, "Automatically download updates", "Descargar actualizaciones automáticamente")} checked={settings.autoUpdate} onChange={(v) => updateSettings({ autoUpdate: v })} />
       </div>
+    </section>
+  );
+}
+
+function AboutGroup() {
+  const { language } = useLanguage();
+  return (
+    <section className="group enter about" style={{ "--i": 6 } as CSSProperties} aria-labelledby="g-about">
+      <h2 id="g-about">{tx(language, "About", "Acerca de")}</h2>
+      <div className="about-card">
+        <svg className="about-mark" viewBox="105 327 323 369" aria-hidden="true" fill="none">
+          <path d="M111 511.5 H156 V645.5 H245 V690.5 H111 Z" fill="currentColor" />
+          <path d="M200 422 H245 V556 H334 V601 H200 Z" fill="currentColor" />
+          <path d="M289 333 H334 V466.5 H422 V511 H289 Z" fill="#d4ff00" />
+        </svg>
+        <span className="about-text">
+          <b>{tx(language, "Made by Litoral Labs", "Hecho por Litoral Labs")}</b>
+          <small>{tx(language, "We build websites, custom systems and automations from Paraná, Entre Ríos.", "Hacemos webs, sistemas a medida y automatizaciones desde Paraná, Entre Ríos.")}</small>
+          <span className="about-links">
+            <ExternalLink href="https://litoralabs.vexy.host/">litoralabs.vexy.host</ExternalLink>
+            <ExternalLink href="https://www.instagram.com/litorallabs/">@litorallabs</ExternalLink>
+          </span>
+        </span>
+      </div>
+      <p className="about-legal">{tx(language, "Litoral Launcher is an independent project, not affiliated with Mojang or Microsoft. Minecraft is a trademark of Mojang Studios.", "Litoral Launcher es un proyecto independiente, sin relación con Mojang ni Microsoft. Minecraft es una marca de Mojang Studios.")}</p>
     </section>
   );
 }
