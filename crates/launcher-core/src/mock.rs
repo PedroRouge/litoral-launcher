@@ -28,17 +28,22 @@ impl Req {
 pub struct Resp {
     pub status: u16,
     pub body: Vec<u8>,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Resp {
     pub fn json(v: serde_json::Value) -> Self {
-        Resp { status: 200, body: v.to_string().into_bytes() }
+        Resp { status: 200, body: v.to_string().into_bytes(), headers: Vec::new() }
     }
     pub fn bytes(b: Vec<u8>) -> Self {
-        Resp { status: 200, body: b }
+        Resp { status: 200, body: b, headers: Vec::new() }
+    }
+    pub fn with_header(mut self, k: &str, v: &str) -> Self {
+        self.headers.push((k.into(), v.into()));
+        self
     }
     pub fn status(code: u16) -> Self {
-        Resp { status: code, body: b"{}".to_vec() }
+        Resp { status: code, body: b"{}".to_vec(), headers: Vec::new() }
     }
 }
 
@@ -109,8 +114,9 @@ where
                 }
                 hits.lock().unwrap().push(format!("{method} {path}"));
                 let resp = handler(&Req { method, path, headers, body });
+                let extra: String = resp.headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
                 let head = format!(
-                    "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n",
+                    "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n{extra}\r\n",
                     resp.status,
                     resp.body.len()
                 );

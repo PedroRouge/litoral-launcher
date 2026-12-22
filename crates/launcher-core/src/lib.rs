@@ -15,6 +15,7 @@ pub mod manifest;
 mod mock;
 pub mod paths;
 pub mod system;
+pub mod yggdrasil;
 mod util;
 
 use std::path::PathBuf;
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub use auth::{offline_uuid, AuthProvider, OfflineAuth, Session};
+pub use auth::{offline_uuid, AuthProvider, AuthlibLaunch, OfflineAuth, Session};
 pub use curseforge::{
     BlockedFile, CfClient, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, InstalledMod,
     ManualImportResult, ModInstallResult, ModpackInstallResult,

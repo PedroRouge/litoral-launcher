@@ -144,6 +144,17 @@ html.tauri .window { width: 100%; height: 100%; }
 .menu-row { width: 100%; display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 8px; text-align: left; font-weight: 550; }
 .menu-row:hover { background: rgba(255, 255, 255, 0.08); }
 .menu-row[data-on="true"] { background: rgba(110, 205, 150, 0.2); color: var(--green-ink); }
+.profile-state i[data-online="true"] { background: #6ecd96; }
+.menu-litoral { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.menu-litoral-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.menu-litoral-text small { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-link { align-self: flex-start; padding: 4px 8px; font-size: 12px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.menu-login { display: flex; flex-direction: column; gap: 6px; padding: 0 0 8px; }
+.menu-login input { height: 32px; border-radius: 8px; padding: 0 10px; font-size: 16px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); min-width: 0; }
+.menu-login input:focus { outline: none; border-color: rgba(120, 232, 180, 0.6); box-shadow: 0 0 0 3px rgba(63, 214, 150, 0.18); }
+.menu-login-actions { display: flex; justify-content: space-between; align-items: center; }
+.menu-primary { height: 30px; padding: 0 14px; border-radius: 8px; background: rgba(110, 205, 150, 0.25); color: var(--green-ink); font-weight: 600; }
+.menu-primary:disabled { opacity: 0.5; }
 .menu-add { display: flex; gap: 6px; margin-top: 6px; }
 .menu-add input { flex: 1; min-width: 0; height: 32px; border-radius: 8px; padding: 0 10px; font-size: 16px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); }
 .menu-add-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: rgba(110, 205, 150, 0.25); color: var(--green-ink); }

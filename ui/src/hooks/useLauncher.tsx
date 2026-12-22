@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { ipc, prefs } from "../lib/ipc";
 import type {
   Accounts,
+  LitoralAccount,
   AppSettings,
   BlockedFile,
   GameLog,
@@ -64,6 +65,13 @@ interface LauncherCtx {
   accounts: Accounts;
   setAccount: (name: string) => void;
   addAccount: (name: string) => void;
+  /** Signed-in Litoral account (null when signed out or not yet loaded). */
+  litoral: LitoralAccount | null;
+  /** True when Play should use the Litoral account instead of the offline name. */
+  useLitoral: boolean;
+  chooseLitoral: (on: boolean) => void;
+  signInLitoral: (server: string, username: string, password: string) => Promise<void>;
+  signOutLitoral: () => Promise<void>;
   toast: Toast | null;
   /** Surfaces a message in the global toast (errors stay longer and are announced). */
   notify: (text: string, tone?: Toast["tone"]) => void;
@@ -125,6 +133,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<GameLog[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => prefs.loadSettings());
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
+  const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
+  const [useLitoralPref, setUseLitoralPref] = useState<boolean>(() => prefs.loadUseLitoral());
   const [toast, setToast] = useState<Toast | null>(null);
   const [launchError, setLaunchError] = useState<LaunchError | null>(null);
   const [bootTick, setBootTick] = useState(0);
@@ -140,6 +150,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   logsRef.current = logs;
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
+  // Only honour the choice while an account is actually signed in.
+  const useLitoral = useLitoralPref && litoral !== null;
+  const useLitoralRef = useRef(useLitoral);
+  useLitoralRef.current = useLitoral;
 
   const flash = useCallback((text: string, tone: Toast["tone"] = "ok") => {
     setToast({ text, tone });
@@ -336,7 +350,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     setLaunchError(null);
     setLaunch({ phase: "verifying", instanceId: id, progress: 0, message: "Verifying files" });
     try {
-      await ipc.play(id, accountsRef.current.active);
+      await ipc.play(id, accountsRef.current.active, useLitoralRef.current);
     } catch (e) {
       setLaunch({ phase: "idle" });
       const full = msg(e);
@@ -370,6 +384,32 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const chooseLitoral = useCallback((on: boolean) => {
+    setUseLitoralPref(on);
+    prefs.saveUseLitoral(on);
+  }, []);
+
+  const signInLitoral = useCallback(async (server: string, username: string, password: string) => {
+    const account = await ipc.litoralLogin(server, username, password);
+    prefs.saveLitoralServer(server.trim());
+    setLitoral(account);
+    chooseLitoral(true);
+  }, [chooseLitoral]);
+
+  const signOutLitoral = useCallback(async () => {
+    await ipc.litoralLogout();
+    setLitoral(null);
+    chooseLitoral(false);
+  }, [chooseLitoral]);
+
+  useEffect(() => {
+    let alive = true;
+    ipc.litoralStatus().then((a) => alive && setLitoral(a)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const addAccount = useCallback((name: string) => {
     const clean = name.trim();
     if (!clean) return;
@@ -394,12 +434,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending],
   );
 

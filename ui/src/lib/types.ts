@@ -81,6 +81,14 @@ export interface Accounts {
   list: string[];
 }
 
+/** The signed-in Litoral account. Tokens stay in the Rust side and never reach the UI. */
+export interface LitoralAccount {
+  name: string;
+  uuid: string;
+  /** Host of the account server, for display. */
+  server: string;
+}
+
 /* ------------------------------------------------------------------ */
 /* CurseForge                                                          */
 /* ------------------------------------------------------------------ */

@@ -32,11 +32,24 @@ pub enum Error {
     /// (`curseforge_key_missing`, `curseforge_key_invalid`, ...) followed by `: detail`.
     #[error("{0}")]
     Cf(String),
+    /// Litoral account failures. Starts with a stable code (`auth_bad_credentials`,
+    /// `auth_session_expired`, `auth_rate_limited`, `auth_server`) followed by `: detail`.
+    #[error("{0}")]
+    Auth(String),
 }
 
 impl Error {
     pub fn cf(code: &str, detail: impl std::fmt::Display) -> Self {
         Error::Cf(format!("{code}: {detail}"))
+    }
+
+    pub fn auth(code: &str, detail: impl std::fmt::Display) -> Self {
+        Error::Auth(format!("{code}: {detail}"))
+    }
+
+    /// True for an `Auth` error with the given machine code.
+    pub fn is_auth(&self, code: &str) -> bool {
+        matches!(self, Error::Auth(s) if s.split(':').next() == Some(code))
     }
 
     /// True for a `Cf` error with the given machine code.

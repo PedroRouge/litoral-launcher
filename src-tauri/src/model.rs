@@ -280,3 +280,13 @@ pub struct InstallProgress {
     pub progress: f32,
     pub message: String,
 }
+
+/// The signed-in Litoral account, as the UI sees it. Never carries tokens.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LitoralAccount {
+    pub name: String,
+    pub uuid: String,
+    /// Host of the account server, for display.
+    pub server: String,
+}
