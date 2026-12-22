@@ -154,6 +154,7 @@ html.tauri .window { width: 100%; height: 100%; }
 .menu-login input:focus { outline: none; border-color: rgba(120, 232, 180, 0.6); box-shadow: 0 0 0 3px rgba(63, 214, 150, 0.18); }
 .menu-login-actions { display: flex; justify-content: space-between; align-items: center; }
 .menu-primary { height: 30px; padding: 0 14px; border-radius: 8px; background: rgba(110, 205, 150, 0.25); color: var(--green-ink); font-weight: 600; }
+.menu-primary-wide { width: 100%; height: 34px; }
 .menu-primary:disabled { opacity: 0.5; }
 .menu-add { display: flex; gap: 6px; margin-top: 6px; }
 .menu-add input { flex: 1; min-width: 0; height: 32px; border-radius: 8px; padding: 0 10px; font-size: 16px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); }

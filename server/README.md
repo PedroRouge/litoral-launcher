@@ -87,3 +87,11 @@ The same Worker is a Yggdrasil authentication server, mounted at `/yggdrasil/`, 
 - Uploaded skins are re-encoded before being stored: size and every checksum are verified, only the chunks needed to draw the image are kept, and the pixel data must inflate to exactly the size the header declares. This is required by the spec, because a PNG can hide other data.
 - Only servers that also use authlib-injector (for example a friend's server) will accept these accounts. Official Mojang servers in online mode will not.
 - Tested with the protocol suite and by hand, **not yet with a real Minecraft client**.
+
+
+## Production deployment (done)
+
+- Worker: `https://litoral-launcher-api.pedrorouge2022.workers.dev` (website + API + Yggdrasil).
+- `OPEN_REGISTRATION = "true"` in `wrangler.toml`: anyone can create an account on the website with a username and
+  password. Set it to `"false"` and redeploy to go back to invite-only.
+- The launcher's default server is `ui/src/lib/litoral.ts` (`DEFAULT_LITORAL_SERVER`).

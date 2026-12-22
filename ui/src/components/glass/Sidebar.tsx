@@ -4,7 +4,8 @@ import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
 import { ChevronUpDown, ConsoleIcon, CubeIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
-import { prefs } from "../../lib/ipc";
+import { ipc, prefs } from "../../lib/ipc";
+import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
 function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
@@ -71,8 +72,8 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const { accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
   const { language } = useLanguage();
   const [draft, setDraft] = useState("");
-  const [signing, setSigning] = useState(false);
-  const [server, setServer] = useState(() => prefs.loadLitoralServer());
+  const [server, setServer] = useState(() => prefs.loadLitoralServer() || DEFAULT_LITORAL_SERVER);
+  const [advanced, setAdvanced] = useState(() => { const s = prefs.loadLitoralServer(); return s !== "" && s !== DEFAULT_LITORAL_SERVER; });
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,7 +84,8 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const errId = useId();
 
   useEffect(() => {
-    input.current?.focus();
+    // Signed out: the sign-in form takes the focus (autoFocus); signed in: the offline name box does.
+    if (litoral) input.current?.focus();
     const onDown = (e: MouseEvent) => {
       const t = e.target as Element;
       if (ref.current && !ref.current.contains(t) && !t.closest(".profile")) onClose(false);
@@ -95,7 +97,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [onClose]);
+  }, [onClose, litoral]);
 
   const valid = NAME_RE.test(draft.trim());
   const showErr = (touched || draft.length > 0) && !valid;
@@ -104,16 +106,15 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const doSignIn = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!server.trim() || !user.trim() || !pass) {
-      setLoginErr(tx(language, "Fill in the server, username and password.", "Completá servidor, usuario y contraseña."));
+    if (!user.trim() || !pass) {
+      setLoginErr(tx(language, "Enter your username and password.", "Ingresá tu usuario y contraseña."));
       return;
     }
     setBusy(true);
     setLoginErr(null);
     try {
-      await signInLitoral(server, user, pass);
+      await signInLitoral(advanced && server.trim() ? server : DEFAULT_LITORAL_SERVER, user, pass);
       setPass("");
-      setSigning(false);
       onClose();
     } catch (err) {
       setLoginErr(litoralMessage(language, err));
@@ -160,22 +161,21 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
             {tx(language, "Sign out", "Cerrar sesión")}
           </button>
         </div>
-      ) : signing ? (
+      ) : (
         <form onSubmit={doSignIn} className="menu-login" noValidate>
-          <input value={server} onChange={(e) => setServer(e.target.value)} placeholder={tx(language, "Server address", "Dirección del servidor")} aria-label={tx(language, "Account server", "Servidor de cuentas")} spellCheck={false} autoComplete="off" autoFocus />
-          <input value={user} onChange={(e) => setUser(e.target.value)} placeholder={tx(language, "Username", "Usuario")} aria-label={tx(language, "Username", "Usuario")} spellCheck={false} autoComplete="username" />
+          <p className="field-hint">{tx(language, "Use the username and password you created on the Litoral website.", "Usá el usuario y la contraseña que creaste en la web de Litoral.")}</p>
+          <input value={user} onChange={(e) => setUser(e.target.value)} placeholder={tx(language, "Username", "Usuario")} aria-label={tx(language, "Username", "Usuario")} spellCheck={false} autoComplete="username" autoFocus />
           <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder={tx(language, "Password", "Contraseña")} aria-label={tx(language, "Password", "Contraseña")} autoComplete="current-password" />
+          {advanced && (
+            <input value={server} onChange={(e) => setServer(e.target.value)} placeholder={tx(language, "Server address", "Dirección del servidor")} aria-label={tx(language, "Account server", "Servidor de cuentas")} spellCheck={false} autoComplete="off" />
+          )}
           {loginErr && <p className="field-hint field-hint-err" role="alert">{loginErr}</p>}
+          <button type="submit" className="menu-primary menu-primary-wide" disabled={busy}>{busy ? tx(language, "Signing in…", "Entrando…") : tx(language, "Sign in", "Entrar")}</button>
           <div className="menu-login-actions">
-            <button type="button" className="menu-link" onClick={() => { setSigning(false); setLoginErr(null); }}>{tx(language, "Cancel", "Cancelar")}</button>
-            <button type="submit" className="menu-primary" disabled={busy}>{busy ? tx(language, "Signing in…", "Entrando…") : tx(language, "Sign in", "Entrar")}</button>
+            <button type="button" className="menu-link" onClick={() => { void ipc.openExternal(DEFAULT_LITORAL_SERVER + "/").catch(() => undefined); }}>{tx(language, "Create account", "Crear cuenta")}</button>
+            <button type="button" className="menu-link" onClick={() => setAdvanced((a) => !a)}>{advanced ? tx(language, "Hide advanced", "Ocultar avanzado") : tx(language, "Advanced", "Avanzado")}</button>
           </div>
         </form>
-      ) : (
-        <button type="button" className="menu-row" onClick={() => setSigning(true)}>
-          <PlusIcon width={16} height={16} />
-          <span>{tx(language, "Sign in with a Litoral account", "Iniciar sesión con cuenta Litoral")}</span>
-        </button>
       )}
       <p className="menu-cap" id={errId + "-cap"}>{tx(language, "Offline accounts", "Cuentas sin conexión")}</p>
       <div role="radiogroup" aria-labelledby={errId + "-cap"} onKeyDown={radioArrows}>

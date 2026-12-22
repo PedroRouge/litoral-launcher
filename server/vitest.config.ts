@@ -13,7 +13,7 @@ export default defineWorkersConfig(async () => {
         workers: {
           singleWorker: true,
           wrangler: { configPath: "./wrangler.toml" },
-          miniflare: { bindings: { TEST_MIGRATIONS: migrations, SETUP_CODE: "setup-secret-123", YGG_PRIVATE_KEY: keys.privateKey, YGG_PUBLIC_KEY: keys.publicKey } },
+          miniflare: { bindings: { TEST_MIGRATIONS: migrations, SETUP_CODE: "setup-secret-123", OPEN_REGISTRATION: "false", YGG_PRIVATE_KEY: keys.privateKey, YGG_PUBLIC_KEY: keys.publicKey } },
         },
       },
     },

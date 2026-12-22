@@ -3,6 +3,8 @@ export interface Env {
   ASSETS?: Fetcher;
   /** Secret that lets the very first account (the admin) register while there are no users yet. */
   SETUP_CODE?: string;
+  /** "true" lets anyone sign up with just a username and password; otherwise an invite code is required. */
+  OPEN_REGISTRATION?: string;
   /** RSA key pair (PEM) used to sign profile properties for authlib-injector. Generate with `npm run gen-keys`. */
   YGG_PRIVATE_KEY?: string;
   YGG_PUBLIC_KEY?: string;

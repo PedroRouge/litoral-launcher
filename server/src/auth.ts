@@ -34,7 +34,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const first = ((await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>())?.n ?? 0) === 0;
   if (first) {
     if (!env.SETUP_CODE || body.invite !== env.SETUP_CODE) throw new ApiError(403, "setup_code", "The setup code is wrong or not configured.");
-  } else {
+  } else if (env.OPEN_REGISTRATION !== "true") {
     const inv = await env.DB.prepare("SELECT code FROM invites WHERE code = ? AND used_by IS NULL AND expires_at > ?").bind(invite, now()).first();
     if (!inv) throw new ApiError(403, "bad_invite", "That invite code is invalid, used or expired.");
   }
@@ -52,7 +52,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
   } catch {
     throw new ApiError(409, "username_taken", "That username is already taken.");
   }
-  if (!first) {
+  if (!first && env.OPEN_REGISTRATION !== "true") {
     // Single-use: if two people race for one code, the loser's account is rolled back.
     const claim = await env.DB.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL").bind(id, now(), invite).run();
     if (!claim.meta.changes) {
