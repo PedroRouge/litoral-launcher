@@ -58,7 +58,7 @@ function authView() {
     const err = h("p", { class: "err", role: "alert" });
     const user = h("input", { type: "text", name: "username", autocomplete: "username", required: true, maxlength: 16 });
     const pass = h("input", { type: "password", name: "password", autocomplete: mode === "login" ? "current-password" : "new-password", required: true, minlength: mode === "login" ? 1 : 8, maxlength: 128 });
-    const invite = h("input", { type: "text", name: "invite", autocomplete: "off", required: true, placeholder: "ABCDE-FGHJK" });
+    const invite = h("input", { type: "text", name: "invite", autocomplete: "off", placeholder: "Si no tenés uno, dejalo vacío" });
     const email = h("input", { type: "email", name: "email", autocomplete: "email", placeholder: "opcional" });
     const submit = h("button", { class: "primary", type: "submit" }, mode === "login" ? "Entrar" : "Crear cuenta");
     const form = h("form", {
@@ -75,7 +75,7 @@ function authView() {
     },
       h("label", {}, "Usuario", user),
       h("label", {}, "Contraseña", pass),
-      mode === "register" ? [h("label", {}, "Código de invitación", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
+      mode === "register" ? [h("label", {}, "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
       err, submit);
     const tab = (m, label) => h("button", { type: "button", role: "tab", "aria-selected": String(mode === m), onclick: () => { mode = m; draw(); } }, label);
     box.replaceChildren(h("div", { class: "tabs", role: "tablist" }, tab("login", "Entrar"), tab("register", "Crear cuenta")), form);

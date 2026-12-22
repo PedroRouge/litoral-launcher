@@ -2,11 +2,16 @@ name = "litoral-launcher-api"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
-# Create the database once with `npx wrangler d1 create litoral`, then paste its id here.
+# Created with `npx wrangler d1 create litoral`.
+# "true": anyone can sign up on the website with a username and password.
+# "false": sign-up needs an invite code (create them in the admin panel).
+[vars]
+OPEN_REGISTRATION = "true"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "litoral"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "1565f8de-bb51-4d6b-ba8a-2c75e390929d"
 migrations_dir = "migrations"
 
 # The static site (public/) and the API share one Worker. API and skin URLs go to the code first.

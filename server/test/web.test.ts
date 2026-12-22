@@ -1,4 +1,5 @@
 import { SELF, env } from "cloudflare:test";
+import worker from "../src/index";
 import { beforeEach, describe, expect, it } from "vitest";
 import { chunk, encodePng } from "../src/png";
 
@@ -201,5 +202,39 @@ describe("skins", () => {
     await api("PUT", "/v1/skin", { token: t, raw: await png(64, 64) });
     await api("DELETE", "/v1/me", { token: t, body: { password: "correct-horse" } });
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM skins").first<{ n: number }>())!.n).toBe(0);
+  });
+});
+
+
+describe("open registration", () => {
+  // SELF.fetch cannot see a changed env, so call the handler directly with the setting turned on.
+  async function openApi(method: string, path: string, body: unknown, open: boolean) {
+    const req = new Request(`https://api.test${path}`, {
+      method,
+      headers: { "content-type": "application/json", "cf-connecting-ip": `10.8.0.${(ip++ % 250) + 1}` },
+      body: JSON.stringify(body),
+    });
+    const res = await worker.fetch(req, { ...env, OPEN_REGISTRATION: open ? "true" : "false" });
+    return { status: res.status, body: (await res.json()) as any };
+  }
+
+  it("lets anyone sign up with just a username and password once an admin exists", async () => {
+    await bootstrapAdmin();
+    const closed = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse" }, false);
+    expect(closed.status).toBe(403);
+    const r = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse" }, true);
+    expect(r.status).toBe(201);
+    expect(r.body.user.isAdmin).toBe(false);
+    const again = await openApi("POST", "/v1/register", { username: "WalkIn", password: "correct-horse" }, true);
+    expect(again.status).toBe(409);
+    // and the new account can sign in right away, which is what the launcher does
+    const login = await api("POST", "/v1/login", { body: { username: "walkin", password: "correct-horse" } });
+    expect(login.status).toBe(200);
+  });
+
+  it("never lets open registration create the first (admin) account", async () => {
+    const r = await openApi("POST", "/v1/register", { username: "sneaky", password: "correct-horse" }, true);
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe("setup_code");
   });
 });
