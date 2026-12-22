@@ -19,7 +19,11 @@
         { "url": "https://console.curseforge.com/" },
         { "url": "https://console.curseforge.com/**" },
         { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/" },
-        { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/**" }
+        { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/**" },
+        { "url": "https://litoralabs.vexy.host/" },
+        { "url": "https://litoralabs.vexy.host/**" },
+        { "url": "https://www.instagram.com/litorallabs/" },
+        { "url": "https://github.com/PedroRouge/litoral-launcher/**" }
       ]
     }
   ]

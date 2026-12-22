@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
-import { ChevronUpDown, ConsoleIcon, CubeIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
+import { ChevronUpDown, ConsoleIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
@@ -235,7 +235,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo" aria-hidden="true">
-        <CubeIcon width={72} height={72} strokeWidth={1.25} />
+        <img src="/mark.svg" alt="" width={64} height={72} />
       </div>
 
       <nav aria-label="Main" className="nav">

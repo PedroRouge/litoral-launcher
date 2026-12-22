@@ -3,11 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Litoral Launcher · Cuenta</title>
+  <title>Litoral Launcher | Tu cuenta para jugar Minecraft con amigos</title>
+  <meta name="description" content="Creá tu usuario, elegí tu skin y entrá desde el launcher. Cuentas y skins propias para jugar con tus amigos.">
+  <meta name="theme-color" content="#0b0b0d">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <a class="skip" href="#app">Ir al contenido</a>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Litoral Launcher, inicio">
+      <img src="/mark.svg" alt="" width="30" height="34">
+      <span>Litoral Launcher</span>
+    </a>
+    <a class="btn btn-lime btn-sm" href="https://github.com/PedroRouge/litoral-launcher/releases/latest" rel="noopener">Descargar</a>
+  </header>
+
   <main id="app" aria-live="polite"><p class="muted">Cargando…</p></main>
+
+  <footer class="promo">
+    <div class="promo-in">
+      <div class="promo-copy">
+        <a class="ll-wordmark" href="https://litoralabs.vexy.host" rel="noopener" aria-label="Litoral Labs">
+          <svg viewBox="105 327 323 369" aria-hidden="true" fill="none"><path d="M111 511.5 H156 V645.5 H245 V690.5 H111 Z" fill="currentColor"/><path d="M200 422 H245 V556 H334 V601 H200 Z" fill="currentColor"/><path d="M289 333 H334 V466.5 H422 V511 H289 Z" fill="#d4ff00"/></svg>
+          <span>Litoral Labs</span>
+        </a>
+        <h2 class="display promo-title">¿Tu negocio necesita algo así?</h2>
+        <p>Este launcher lo hicimos nosotros, desde Paraná. También armamos webs que venden, sistemas de gestión a medida y automatizaciones para WhatsApp.</p>
+        <div class="promo-actions">
+          <a class="btn btn-lime" href="https://litoralabs.vexy.host" rel="noopener">Conocé Litoral Labs</a>
+          <a class="btn btn-ghost" href="https://www.instagram.com/litorallabs/" rel="noopener">@litorallabs</a>
+        </div>
+      </div>
+    </div>
+    <p class="legal">Litoral Launcher es un proyecto independiente, sin relación con Mojang ni Microsoft. Minecraft es una marca de Mojang Studios.</p>
+  </footer>
+
   <div id="toast" role="status"></div>
   <script src="/app.js" type="module"></script>
 </body>

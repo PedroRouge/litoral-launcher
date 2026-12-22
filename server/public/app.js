@@ -60,7 +60,7 @@ function authView() {
     const pass = h("input", { type: "password", name: "password", autocomplete: mode === "login" ? "current-password" : "new-password", required: true, minlength: mode === "login" ? 1 : 8, maxlength: 128 });
     const invite = h("input", { type: "text", name: "invite", autocomplete: "off", placeholder: "Si no tenés uno, dejalo vacío" });
     const email = h("input", { type: "email", name: "email", autocomplete: "email", placeholder: "opcional" });
-    const submit = h("button", { class: "primary", type: "submit" }, mode === "login" ? "Entrar" : "Crear cuenta");
+    const submit = h("button", { class: "btn btn-lime", type: "submit" }, mode === "login" ? "Entrar" : "Crear cuenta");
     const form = h("form", {
       onsubmit: async (e) => {
         e.preventDefault();
@@ -77,14 +77,23 @@ function authView() {
       h("label", {}, "Contraseña", pass),
       mode === "register" ? [h("label", {}, "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
       err, submit);
-    const tab = (m, label) => h("button", { type: "button", role: "tab", "aria-selected": String(mode === m), onclick: () => { mode = m; draw(); } }, label);
-    box.replaceChildren(h("div", { class: "tabs", role: "tablist" }, tab("login", "Entrar"), tab("register", "Crear cuenta")), form);
+    const tab = (m, label) => h("button", { type: "button", role: "tab", class: "t-tab", "aria-selected": String(mode === m), onclick: () => { mode = m; draw(); } }, label);
+    box.replaceChildren(h("div", { class: "t-tabs", role: "tablist" }, tab("login", "Entrar"), tab("register", "Crear cuenta")), form);
     user.focus();
   };
   draw();
+  const line = (t) => h("span", { class: "ln" }, h("span", {}, t));
+  const steps = h("ol", { class: "steps" },
+    h("li", {}, h("b", {}, "1"), h("span", {}, "Creá tu cuenta", h("small", {}, "Solo necesitás un usuario y una contraseña."))),
+    h("li", {}, h("b", {}, "2"), h("span", {}, "Descargá el launcher", h("small", {}, "Para Windows. Se actualiza solo."))),
+    h("li", {}, h("b", {}, "3"), h("span", {}, "Entrá con tu usuario", h("small", {}, "Tu skin se ve en el juego, con tus amigos."))));
   return [
-    h("header", {}, h("h1", {}, "Litoral Launcher"), h("p", { class: "muted" }, "Tu cuenta, tu skin y tus amigos. El registro es solo con invitación.")),
-    box,
+    h("h1", { class: "display hero-title", "aria-label": "Jugá con tu cuenta Litoral" }, line("Jugá con"), line("tu cuenta"), line("Litoral")),
+    h("div", { class: "split" },
+      h("div", {}, h("p", { class: "lede" }, "Creá tu usuario, elegí tu skin y entrá desde el launcher. Cuentas propias, sin vueltas, para jugar con tus amigos."),
+        steps,
+        h("div", { class: "row cta" }, h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar el launcher"))),
+      box),
   ];
 }
 
@@ -128,14 +137,14 @@ async function accountView() {
   const fileInput = h("input", { type: "file", accept: "image/png", hidden: true });
   const status = h("p", { class: "muted" }, "Sin skin: se usa la de Steve.");
   const err = h("p", { class: "err", role: "alert" });
-  const upload = h("button", { class: "primary", disabled: true, onclick: async () => {
+  const upload = h("button", { class: "btn btn-lime", disabled: true, onclick: async () => {
     err.textContent = ""; upload.disabled = true;
     try {
       const r = await api("PUT", `/v1/skin?model=${model}`, { raw: new Uint8Array(await pending.arrayBuffer()) });
       pending = null; toast("Skin guardada"); status.textContent = "Skin guardada."; model = r.model;
     } catch (ex) { err.textContent = ex.message; upload.disabled = false; }
   } }, "Guardar skin");
-  const remove = h("button", { class: "danger", onclick: async () => {
+  const remove = h("button", { class: "btn btn-danger", onclick: async () => {
     try { await api("DELETE", "/v1/skin"); toast("Skin quitada"); await render(); } catch (ex) { err.textContent = ex.message; }
   } }, "Quitar");
 
@@ -164,7 +173,7 @@ async function accountView() {
   if (skin) { model = skin.model; status.textContent = "Tu skin actual."; await preview(skin.url, skin.model === "slim"); }
 
   const radios = h("div", { class: "radio", role: "radiogroup", "aria-label": "Modelo de brazos" }, radio("classic", "Clásico (brazos de 4 px)"), radio("slim", "Slim (brazos de 3 px)"));
-  skinCard.append(h("h2", {}, "Skin"), h("div", { class: "skin" }, canvas,
+  skinCard.append(h("h2", {}, "Skin"), h("div", { class: "skin" }, h("div", { class: "stage" }, canvas),
     h("div", {}, status, drop, fileInput, h("div", { class: "row" }, radios), h("div", { class: "row" }, upload, skin ? remove : null), err)));
   return skinCard;
 }
@@ -199,12 +208,12 @@ async function adminCard() {
         const r = await api("POST", "/v1/admin/invites", { body: { count: Number(count.value), days: Number(days.value) } });
         await draw(); const f = box.querySelector("[data-fresh]"); f.replaceChildren(...r.codes.map((c) => h("div", { class: "row" }, h("code", {}, c), h("button", { type: "button", onclick: () => copy(c) }, "Copiar"))));
       } catch (ex) { err.textContent = ex.message; } } },
-        h("div", { class: "row" }, h("label", {}, "Cantidad", count), h("label", {}, "Días de validez", days), h("button", { class: "primary", type: "submit" }, "Crear invitaciones"))),
+        h("div", { class: "row" }, h("label", {}, "Cantidad", count), h("label", {}, "Días de validez", days), h("button", { class: "btn btn-lime", type: "submit" }, "Crear invitaciones"))),
       h("div", { "data-fresh": "" }),
       err,
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Código"), h("th", {}, "Estado"), h("th", {}))),
         h("tbody", {}, invites.map((i) => h("tr", {}, h("td", {}, h("code", {}, i.code)), h("td", {}, status(i)),
-          h("td", {}, i.usedBy ? null : h("button", { class: "danger", onclick: async () => { try { await api("DELETE", `/v1/admin/invites/${i.code}`); await draw(); } catch (ex) { err.textContent = ex.message; } } }, "Anular")))))),
+          h("td", {}, i.usedBy ? null : h("button", { class: "btn btn-danger", onclick: async () => { try { await api("DELETE", `/v1/admin/invites/${i.code}`); await draw(); } catch (ex) { err.textContent = ex.message; } } }, "Anular")))))),
       h("h2", {}, "Usuarios"),
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Usuario"), h("th", {}, "Email"), h("th", {}, "Alta"), h("th", {}))),
         h("tbody", {}, users.map((u) => h("tr", {}, h("td", {}, u.username + (u.isAdmin ? " ★" : "")), h("td", {}, u.email ?? "—"), h("td", {}, fmtDate(u.createdAt)),
@@ -223,13 +232,21 @@ async function render() {
   try {
     me = (await api("GET", "/v1/me")).user;
   } catch { app.replaceChildren(...authView()); return; }
-  const out = h("button", { onclick: async () => { try { await api("POST", "/v1/logout"); } catch { /* already gone */ } setToken(null); render(); } }, "Salir");
+  const out = h("button", { class: "btn btn-ghost", onclick: async () => { try { await api("POST", "/v1/logout"); } catch { /* already gone */ } setToken(null); render(); } }, "Salir");
+  const dl = h("section", { class: "card c-dl" }, h("h2", {}, "Launcher"),
+    h("ol", { class: "steps" },
+      h("li", {}, h("b", {}, "1"), h("span", {}, "Descargá el instalador", h("small", {}, "Windows. Se actualiza solo."))),
+      h("li", {}, h("b", {}, "2"), h("span", {}, "Abrí el menú de cuenta", h("small", {}, "Abajo a la izquierda, dentro del launcher."))),
+      h("li", {}, h("b", {}, "3"), h("span", {}, "Entrá con este usuario", h("small", {}, `Usuario ${me.username} y tu contraseña.`)))),
+    h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar el launcher"));
+  const skin = await accountView(); skin.classList.add("c-skin");
+  const data = profileCard(); data.classList.add("c-data");
+  const admin = me.isAdmin ? await adminCard() : null; if (admin) admin.classList.add("c-admin");
   app.replaceChildren(
-    h("header", { class: "row between" }, h("div", {}, h("h1", {}, `Hola, ${me.username}`), h("p", { class: "muted" }, "Cuenta de Litoral Launcher")), out),
-    h("section", { class: "card" }, h("h2", {}, "Launcher"), h("p", { class: "muted" }, "Descargá el instalador e iniciá sesión con este usuario."), h("a", { href: LAUNCHER_URL, rel: "noopener" }, "Descargar Litoral Launcher")),
-    await accountView(),
-    profileCard(),
-    ...(me.isAdmin ? [await adminCard()] : []),
+    h("div", { class: "dash-head" },
+      h("h1", { class: "display dash-title" }, "Hola, ", h("span", {}, me.username)),
+      out),
+    h("div", { class: "dash" }, skin, dl, data, admin),
   );
 }
 

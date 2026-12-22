@@ -1,5 +1,4 @@
 import { isTauri } from "../../lib/ipc";
-import { CubeIcon } from "./Icons";
 
 async function win(action: "close" | "minimize" | "toggleMaximize"): Promise<void> {
   if (!isTauri()) return;
@@ -25,7 +24,7 @@ export function TitleBar() {
         </button>
       </div>
       <div className="titlebar-title" aria-hidden="true">
-        <CubeIcon width={16} height={16} />
+        <img src="/mark.svg" alt="" width={15} height={17} />
         <span>Litoral Launcher</span>
       </div>
     </header>
