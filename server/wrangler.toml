@@ -1,0 +1,10 @@
+name = "litoral-launcher-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Create the database once with `npx wrangler d1 create litoral`, then paste its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "litoral"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

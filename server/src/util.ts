@@ -1,0 +1,95 @@
+export interface Env {
+  DB: D1Database;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+export const now = () => Math.floor(Date.now() / 1000);
+
+export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+export async function readJson(req: Request): Promise<Record<string, unknown>> {
+  const text = await req.text();
+  if (text.length > 4096) throw new ApiError(413, "too_large", "Request body is too large.");
+  try {
+    const v = JSON.parse(text || "{}");
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    /* fall through */
+  }
+  throw new ApiError(400, "bad_json", "Body must be a JSON object.");
+}
+
+const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+// Cloudflare Workers caps PBKDF2 at 100,000 iterations.
+const PBKDF2_ITERATIONS = 100_000;
+
+async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<ArrayBuffer> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64(salt)}$${b64(hash)}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [scheme, iter, salt, hash] = stored.split("$");
+  if (scheme !== "pbkdf2" || !iter || !salt || !hash) return false;
+  const got = new Uint8Array(await pbkdf2(password, unb64(salt), Number(iter)));
+  const want = unb64(hash);
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < got.length; i++) diff |= got[i]! ^ want[i]!;
+  return diff === 0;
+}
+
+export function newToken(): string {
+  return b64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function sha256Hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Fixed window counter. Throws 429 once `limit` hits in `windowSec` are used up. */
+export async function rateLimit(env: Env, key: string, limit: number, windowSec: number): Promise<void> {
+  const t = now();
+  const row = await env.DB.prepare("SELECT window_start, count FROM rate_limits WHERE key = ?").bind(key).first<{ window_start: number; count: number }>();
+  if (!row || t - row.window_start >= windowSec) {
+    await env.DB.prepare("INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1) ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start, count = 1").bind(key, t).run();
+    return;
+  }
+  if (row.count >= limit) throw new ApiError(429, "rate_limited", "Too many attempts. Try again in a minute.");
+  await env.DB.prepare("UPDATE rate_limits SET count = count + 1 WHERE key = ?").bind(key).run();
+}
+
+export const USERNAME_RE = /^[A-Za-z0-9_]{3,16}$/;
+
+export function parseUsername(v: unknown): string {
+  if (typeof v !== "string" || !USERNAME_RE.test(v)) {
+    throw new ApiError(400, "bad_username", "Username must be 3-16 characters: letters, numbers or underscore.");
+  }
+  return v;
+}
+
+export function parsePassword(v: unknown): string {
+  if (typeof v !== "string" || v.length < 8 || v.length > 128) {
+    throw new ApiError(400, "bad_password", "Password must be 8-128 characters.");
+  }
+  return v;
+}
