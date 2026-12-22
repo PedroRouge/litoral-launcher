@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL, formatBytes, formatCount, formatDate } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
@@ -45,6 +45,11 @@ export function ProjectDialog({
   const [packName, setPackName] = useState("");
   const [phase, setPhase] = useState<"form" | "installing" | "done">("form");
   const [err, setErr] = useState<string | null>(null);
+  const errRef = useRef<HTMLParagraphElement>(null);
+  // The footer is sticky, so on short windows an error can land underneath it: bring it into view.
+  useEffect(() => {
+    if (err) errRef.current?.scrollIntoView({ block: "nearest" });
+  }, [err]);
   const [modResult, setModResult] = useState<ModInstallResult | null>(null);
   const [packResult, setPackResult] = useState<ModpackInstallResult | null>(null);
 
@@ -259,7 +264,7 @@ export function ProjectDialog({
               <p>{tx(language, "The author blocks third-party downloads. After installing you will download this file yourself from CurseForge.", "El autor no permite descargas desde launchers externos. Después de instalar, vas a tener que descargar este archivo desde CurseForge.")}</p>
             </div>
           )}
-          {err && <p className="form-err" role="alert">{err}</p>}
+          {err && <p ref={errRef} className="form-err" role="alert">{err}</p>}
         </div>
       )}
 

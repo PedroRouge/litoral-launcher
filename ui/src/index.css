@@ -609,6 +609,7 @@ button.pcard:active { transform: scale(0.985); }
 .ibar-steps li[data-state="now"] { color: var(--green-ink); background: rgba(110, 205, 150, 0.2); font-weight: 650; }
 .ibar-steps li[data-state="done"] { color: var(--ink-2); }
 .dialog-wide .dialog-foot { position: sticky; bottom: -20px; z-index: 2; margin: 14px -20px -20px; padding: 12px 20px; background: rgb(38, 36, 34); border-top: 1px solid var(--line-soft); }
+.dialog-wide .form-err { scroll-margin-bottom: 72px; }
 .fmeta { grid-template-columns: 0.8fr 1.4fr 0.8fr 1fr; gap: 6px 12px; padding: 8px 12px; }
 @media (max-height: 620px) { .dialog-wide .pd-form { gap: 10px; margin-top: 10px; } .pd-head { margin-bottom: 6px; } }
 .dialog-text + .notice, .dialog-text + .blist { margin-top: 12px; }
