@@ -19,7 +19,7 @@ public final class Compat {
     public static void leaveWorld(Minecraft mc) {
         if (mc.level != null) {
             mc.level.disconnect();
-            mc.disconnect(new TitleScreen());
+            mc.clearLevel(new TitleScreen());
         }
     }
 
