@@ -27,7 +27,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const user = await authenticate(req, env);
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/");
+  const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
   if (pathname === "/v1/me/password" && m === "POST") return changePassword(req, env, user);

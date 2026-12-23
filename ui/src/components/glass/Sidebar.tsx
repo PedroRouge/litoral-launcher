@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
-import { ChevronUpDown, ConsoleIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
+import { ChevronUpDown, ConsoleIcon, InstancesIcon, ModsIcon, FriendsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
@@ -35,6 +35,7 @@ const NAV: Array<{ id: View; label: string; Icon: ComponentType<SVGProps<SVGSVGE
   { id: "play", label: "Play", Icon: PlayIcon },
   { id: "instances", label: "Instances", Icon: InstancesIcon },
   { id: "mods", label: "Mods", Icon: ModsIcon },
+  { id: "friends", label: "Friends", Icon: FriendsIcon },
   { id: "settings", label: "Settings", Icon: SettingsIcon },
   { id: "console", label: "Console", Icon: ConsoleIcon },
 ];
@@ -248,7 +249,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, accounts, launch, litoral, litoralSkin, useLitoral } = useLauncher();
+  const { view, setView, accounts, launch, litoral, litoralSkin, friends, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
@@ -276,7 +277,8 @@ export function Sidebar() {
             onClick={() => setView(id)}
           >
             <Icon width={19} height={19} />
-            <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
+            <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
+            {id === "friends" && !!litoral && (friends?.incoming.length ?? 0) > 0 && <b className="nav-badge" aria-label={tx(language, "Friend requests", "Solicitudes de amistad")}>{friends?.incoming.length}</b>}
             {id === "console" && running && <i className="nav-dot" aria-label={tx(language, "Game running", "Juego en ejecución")} />}
           </button>
         ))}

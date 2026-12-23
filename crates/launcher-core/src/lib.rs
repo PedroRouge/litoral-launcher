@@ -5,6 +5,7 @@ pub mod auth;
 pub mod curseforge;
 pub mod download;
 pub mod error;
+pub mod friends;
 pub mod instance;
 pub mod java;
 pub mod jvm_flags;

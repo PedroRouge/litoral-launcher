@@ -1,0 +1,159 @@
+//! Friends and presence on the Litoral account server (`/v1/friends`, `/v1/presence`).
+//! The launcher signs in through the game's login, and the server accepts that same access token here.
+
+use reqwest::{Client, Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::error::{Error, Result};
+use crate::yggdrasil::Account;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Friend {
+    pub username: String,
+    pub online: bool,
+    /// `online`, `away` or `offline`.
+    pub status: String,
+    pub activity: Option<String>,
+    pub last_seen: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendRequest {
+    pub id: i64,
+    pub username: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FriendsState {
+    pub friends: Vec<Friend>,
+    pub incoming: Vec<FriendRequest>,
+    pub outgoing: Vec<FriendRequest>,
+}
+
+/// `https://host` of a Litoral server, taken from the account's Yggdrasil root. Other servers have no friends.
+fn site(account: &Account) -> Result<String> {
+    account
+        .api_root
+        .trim_end_matches('/')
+        .strip_suffix("/yggdrasil")
+        .map(str::to_string)
+        .ok_or_else(|| Error::auth("friends_unsupported", "this account server has no friends list"))
+}
+
+async fn call(http: &Client, account: &Account, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+    let url = format!("{}{}", site(account)?, path);
+    let mut req = http.request(method, url).bearer_auth(&account.access_token);
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let resp = req.send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        return Ok(v);
+    }
+    let code = v["error"]["code"].as_str().unwrap_or("");
+    let msg = v["error"]["message"].as_str().unwrap_or("unexpected answer from the server");
+    Err(match status {
+        StatusCode::UNAUTHORIZED => Error::auth("auth_session_expired", "your session expired, sign in again"),
+        StatusCode::TOO_MANY_REQUESTS => Error::auth("auth_rate_limited", "too many attempts, wait a minute and try again"),
+        _ if !code.is_empty() => Error::auth(code, msg),
+        s => Error::auth("auth_server", format!("{s}: {msg}")),
+    })
+}
+
+pub async fn list(http: &Client, account: &Account) -> Result<FriendsState> {
+    let v = call(http, account, Method::GET, "/v1/friends", None).await?;
+    serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid friends list"))
+}
+
+/// Returns `pending`, or `accepted` when they had already asked you.
+pub async fn request(http: &Client, account: &Account, username: &str) -> Result<String> {
+    let v = call(http, account, Method::POST, "/v1/friends/requests", Some(json!({ "username": username.trim() }))).await?;
+    Ok(v["status"].as_str().unwrap_or("pending").to_string())
+}
+
+pub async fn respond(http: &Client, account: &Account, id: i64, accept: bool) -> Result<()> {
+    let action = if accept { "accept" } else { "decline" };
+    call(http, account, Method::POST, &format!("/v1/friends/requests/{id}/{action}"), None).await.map(|_| ())
+}
+
+/// Removes a friend or cancels a request you sent.
+pub async fn remove(http: &Client, account: &Account, username: &str) -> Result<()> {
+    let name = username.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(Error::Invalid("that is not a valid username".into()));
+    }
+    call(http, account, Method::DELETE, &format!("/v1/friends/{name}"), None).await.map(|_| ())
+}
+
+/// `status` is `online`, `away` or `invisible`; `activity` is short text such as "Playing ATM10".
+pub async fn set_presence(http: &Client, account: &Account, status: &str, activity: Option<&str>) -> Result<()> {
+    call(http, account, Method::PUT, "/v1/presence", Some(json!({ "status": status, "activity": activity }))).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::{start, Req, Resp};
+
+    fn acct(base: &str) -> Account {
+        Account { api_root: format!("{base}/yggdrasil/"), name: "Steve".into(), uuid: "710d7094d857474cb966a12fd9f760e0".into(), access_token: "TOKEN".into(), client_token: "C".into() }
+    }
+
+    #[tokio::test]
+    async fn talks_to_the_friends_api_with_the_game_token() {
+        let srv = start(|r: &Req| {
+            assert_eq!(r.header("authorization"), Some("Bearer TOKEN"));
+            match (r.method.as_str(), r.path.as_str()) {
+                ("GET", "/v1/friends") => Resp::json(json!({
+                    "friends": [{"username": "alex", "online": true, "status": "online", "activity": "Playing ATM10", "lastSeen": null}],
+                    "incoming": [{"id": 7, "username": "sam", "createdAt": 100}],
+                    "outgoing": []
+                })),
+                ("POST", "/v1/friends/requests") => {
+                    assert_eq!(r.json()["username"], "zoe");
+                    Resp { status: 201, body: br#"{"status":"pending","username":"Zoe"}"#.to_vec(), headers: vec![] }
+                }
+                ("POST", "/v1/friends/requests/7/accept") => Resp::json(json!({"ok": true})),
+                ("PUT", "/v1/presence") => {
+                    assert_eq!(r.json()["activity"], "Playing ATM10");
+                    Resp::json(json!({"ok": true}))
+                }
+                ("DELETE", "/v1/friends/alex") => Resp::json(json!({"ok": true})),
+                _ => Resp::status(404),
+            }
+        })
+        .await;
+        let http = crate::yggdrasil::http_client().unwrap();
+        let a = acct(&srv.base);
+        let s = list(&http, &a).await.unwrap();
+        assert_eq!(s.friends[0].activity.as_deref(), Some("Playing ATM10"));
+        assert_eq!(s.incoming[0].id, 7);
+        assert_eq!(request(&http, &a, " zoe ").await.unwrap(), "pending");
+        respond(&http, &a, 7, true).await.unwrap();
+        set_presence(&http, &a, "online", Some("Playing ATM10")).await.unwrap();
+        remove(&http, &a, "alex").await.unwrap();
+        assert!(remove(&http, &a, "../x").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn server_errors_keep_their_code_and_expired_tokens_say_so() {
+        let srv = start(|r: &Req| match r.path.as_str() {
+            "/v1/friends/requests" => Resp { status: 404, body: br#"{"error":{"code":"user_not_found","message":"No user with that name."}}"#.to_vec(), headers: vec![] },
+            _ => Resp { status: 401, body: br#"{"error":{"code":"unauthorized","message":"Session expired."}}"#.to_vec(), headers: vec![] },
+        })
+        .await;
+        let http = crate::yggdrasil::http_client().unwrap();
+        let a = acct(&srv.base);
+        assert!(request(&http, &a, "nobody").await.unwrap_err().is_auth("user_not_found"));
+        assert!(list(&http, &a).await.unwrap_err().is_auth("auth_session_expired"));
+        // servers that are not Litoral's have no friends list
+        let other = Account { api_root: "https://example.com/api/".into(), ..a };
+        assert!(list(&http, &other).await.unwrap_err().is_auth("friends_unsupported"));
+    }
+}

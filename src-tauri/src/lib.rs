@@ -83,6 +83,11 @@ pub fn run() {
             commands::import_mrpack,
             commands::litoral_status,
             commands::litoral_skin,
+            commands::friends_list,
+            commands::friends_request,
+            commands::friends_respond,
+            commands::friends_remove,
+            commands::friends_presence,
             commands::litoral_login,
             commands::litoral_logout,
         ])

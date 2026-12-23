@@ -379,6 +379,46 @@ pub async fn litoral_skin(app: &AppHandle) -> Result<Option<String>, String> {
     Ok(png.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))))
 }
 
+/// The signed-in account, for the friends calls. `None` when nobody is signed in with a Litoral account.
+async fn friends_account(app: &AppHandle) -> Result<Option<yggdrasil::Account>, String> {
+    yggdrasil::AccountStore::new(core(app).paths()).load().await.map_err(err)
+}
+
+fn need_account() -> String {
+    err(launcher_core::Error::auth("auth_session_expired", "sign in with your Litoral account first"))
+}
+
+pub async fn friends_list(app: &AppHandle) -> Result<Option<launcher_core::friends::FriendsState>, String> {
+    let Some(a) = friends_account(app).await? else { return Ok(None) };
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::list(&http, &a).await.map(Some).map_err(err)
+}
+
+pub async fn friends_request(app: &AppHandle, username: String) -> Result<String, String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::request(&http, &a, &username).await.map_err(err)
+}
+
+pub async fn friends_respond(app: &AppHandle, id: i64, accept: bool) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::respond(&http, &a, id, accept).await.map_err(err)
+}
+
+pub async fn friends_remove(app: &AppHandle, username: String) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::remove(&http, &a, &username).await.map_err(err)
+}
+
+/// Quietly does nothing without a Litoral account, so the UI can ping on a timer.
+pub async fn friends_presence(app: &AppHandle, status: String, activity: Option<String>) -> Result<(), String> {
+    let Some(a) = friends_account(app).await? else { return Ok(()) };
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::set_presence(&http, &a, &status, activity.as_deref()).await.map_err(err)
+}
+
 pub async fn litoral_login(app: &AppHandle, server: String, username: String, password: String) -> Result<LitoralAccount, String> {
     let core = core(app);
     let http = yggdrasil::http_client().map_err(err)?;
