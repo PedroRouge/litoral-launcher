@@ -28,6 +28,8 @@ const STATE_TTL: Duration = Duration::from_secs(8);
 pub struct Shared {
     daemon: Mutex<Option<RunningDaemon>>,
     cached: Mutex<Option<(Instant, Value)>>,
+    /// Tunnel approval in progress: (code, page the player opens).
+    claim: Mutex<Option<(String, String)>>,
     /// Serializes `share` so two clicks never start two tunnel programs.
     share_gate: tokio::sync::Mutex<()>,
 }
@@ -145,7 +147,8 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
     let Some(port) = body["port"].as_u64().filter(|p| (1024..=65535).contains(p)).map(|p| p as u16) else {
         return ApiResponse::error(400, "bad_port", "That is not a valid port.");
     };
-    match open_world(app, shared, port).await {
+    // The game must never hang on the browser step: it gets "needs approval" plus the page and asks again.
+    match open_world(app, shared, port, false).await {
         Ok(address) => ApiResponse::ok(json!({ "address": address })),
         Err(r) => r,
     }
@@ -153,7 +156,7 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
 
 /// Shared by the in-game button and the launcher's "Share my world": link the tunnel program the first time,
 /// keep it running, and make sure a tunnel points at `port`.
-pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16) -> Result<String, ApiResponse> {
+pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_link: bool) -> Result<String, ApiResponse> {
     if !(1024..=65535).contains(&port) {
         return Err(ApiResponse::error(400, "bad_port", "That is not a valid port."));
     }
@@ -165,7 +168,7 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16) -> Result<S
     let api = core.playit();
 
     if !tunnel::is_linked(core.paths()).await {
-        link(app, &core, &api).await?;
+        link(app, &core, &api, shared, wait_for_link).await?;
     }
     let running = lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
     if !running {
@@ -192,21 +195,44 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16) -> Result<S
 }
 
 /// First use: the player approves the tunnel program once, in the browser (a free playit.gg account).
-async fn link(app: &AppHandle, core: &LauncherCore, api: &tunnel::Playit) -> Result<(), ApiResponse> {
-    let claim = api.claim_start().await.map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
-    events::emit_log(app, "[tunnel] Approve the tunnel in the browser that just opened (free playit.gg account).", LogLevel::Info);
-    if app.opener().open_url(&claim.url, None::<&str>).is_err() {
-        return Err(ApiResponse::error(502, "browser_failed", &format!("Open {} in your browser to approve the tunnel.", claim.url)));
-    }
-    let deadline = Instant::now() + LINK_WAIT;
-    while Instant::now() < deadline {
-        match tunnel::finish_claim(api, core.paths(), &claim.code).await {
-            Ok(ClaimState::Accepted) => return Ok(()),
-            Ok(ClaimState::Rejected) => return Err(ApiResponse::error(403, "link_rejected", "The tunnel was not approved.")),
+/// With `wait` the call blocks until approved (launcher window); without it the answer is "needs approval" and
+/// the caller asks again, so the game never hangs on this step.
+async fn link(app: &AppHandle, core: &LauncherCore, api: &tunnel::Playit, shared: &Shared, wait: bool) -> Result<(), ApiResponse> {
+    let unavailable = |e: launcher_core::Error| ApiResponse::error(502, "tunnel_unavailable", &e.to_string());
+    let existing = lock(&shared.claim).clone();
+    let (code, url) = match existing {
+        Some(c) => c,
+        None => {
+            let c = api.claim_start().await.map_err(unavailable)?;
+            let pair = (c.code, c.url);
+            *lock(&shared.claim) = Some(pair.clone());
+            events::emit_log(app, "[tunnel] Approve the tunnel in the browser that just opened (free playit.gg account).", LogLevel::Info);
+            let _ = app.opener().open_url(&pair.1, None::<&str>);
+            pair
+        }
+    };
+    let deadline = Instant::now() + if wait { LINK_WAIT } else { Duration::ZERO };
+    loop {
+        match tunnel::finish_claim(api, core.paths(), &code).await {
+            Ok(ClaimState::Accepted) => {
+                *lock(&shared.claim) = None;
+                return Ok(());
+            }
+            Ok(ClaimState::Rejected) => {
+                *lock(&shared.claim) = None;
+                return Err(ApiResponse::error(403, "link_rejected", "The tunnel was not approved."));
+            }
             Ok(ClaimState::Waiting) => {}
-            Err(e) => return Err(ApiResponse::error(502, "tunnel_unavailable", &e.to_string())),
+            Err(e) => return Err(unavailable(e)),
+        }
+        if Instant::now() >= deadline {
+            break;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    Err(ApiResponse::error(408, "link_timeout", "The tunnel was not approved in time. Try again."))
+    if wait {
+        *lock(&shared.claim) = None;
+        return Err(ApiResponse::error(408, "link_timeout", "The tunnel was not approved in time. Try again."));
+    }
+    Err(ApiResponse { status: 202, body: json!({ "needsLink": true, "url": url, "message": "Approve the tunnel in your browser." }) })
 }

@@ -17,13 +17,16 @@ import java.util.Set;
 
 /** Pick friends to invite to the open world, and see the invites you received. */
 public class InviteScreen extends Screen {
-    private enum Share { NONE, OPENING, READY, FAILED }
+    private enum Share { NONE, OPENING, NEEDS_LINK, READY, FAILED }
 
     private static final int ROWS = 5;
     private final Screen parent;
     private Share share = Share.NONE;
     private String shareMessage = "";
     private String address = "";
+    private String linkUrl = "";
+    private int retryTicks = 0;
+    private int port = 0;
     private String world = "";
     private final Set<String> sent = new HashSet<>();
     private int page = 0;
@@ -37,14 +40,22 @@ public class InviteScreen extends Screen {
 
     @Override
     protected void init() {
-        Minecraft mc = Minecraft.getInstance();
-        if (share == Share.NONE && mc.getSingleplayerServer() != null) startShare(mc);
         buildWidgets();
     }
 
     private void buildWidgets() {
         int cx = this.width / 2;
         int y = 54;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.getSingleplayerServer() != null && (share == Share.NONE || share == Share.FAILED)) {
+            addRenderableWidget(Button.builder(Component.literal(Text.t("Open my world to friends", "Abrir mi mundo a mis amigos")), b -> startShare(mc))
+                    .bounds(cx - 100, 28, 200, 20).build());
+            y = 54;
+        }
+        if (share == Share.NEEDS_LINK && !linkUrl.isEmpty()) {
+            addRenderableWidget(Button.builder(Component.literal(Text.t("Open approval page", "Abrir página de aprobación")),
+                    b -> net.minecraft.Util.getPlatform().openUri(linkUrl)).bounds(cx - 100, 28, 200, 20).build());
+        }
         List<State.Friend> friends = State.friends();
         int pages = Math.max(1, (friends.size() + ROWS - 1) / ROWS);
         page = Math.min(page, pages - 1);
@@ -79,26 +90,38 @@ public class InviteScreen extends Screen {
         world = server.getWorldData().getLevelName();
         share = Share.OPENING;
         shareMessage = Text.t("Opening your world…", "Abriendo tu mundo…");
+        rebuildWidgets();
         if (!server.isPublished()) {
-            int port = HttpUtil.getAvailablePort();
-            if (!server.publishServer(server.getDefaultGameType(), false, port)) {
+            int p = HttpUtil.getAvailablePort();
+            if (!server.publishServer(server.getDefaultGameType(), false, p)) {
                 share = Share.FAILED;
                 shareMessage = Text.t("Could not open the world to the network.", "No se pudo abrir el mundo a la red.");
+                rebuildWidgets();
                 return;
             }
         }
+        port = server.getPort();
+        requestTunnel(mc);
+    }
+
+    /** Asks the launcher for the tunnel; it may answer "approve it in the browser first" and we ask again. */
+    private void requestTunnel(Minecraft mc) {
+        IntegratedServer server = mc.getSingleplayerServer();
+        if (server == null) return;
         JsonObject body = new JsonObject();
-        body.addProperty("port", server.getPort());
+        body.addProperty("port", port);
         body.addProperty("world", world);
         body.addProperty("version", SharedConstants.getCurrentVersion().getName());
-        Bridge.post("/v1/share", body, Duration.ofSeconds(120)).thenAccept(o -> mc.execute(() -> {
+        Bridge.post("/v1/share", body, Duration.ofSeconds(90)).thenAccept(o -> mc.execute(() -> {
             if (o.has("address")) {
                 share = Share.READY;
                 address = o.get("address").getAsString();
                 shareMessage = Text.t("Ready. Friends join at ", "Listo. Tus amigos entran a ") + address;
             } else if (o.has("needsLink")) {
-                share = Share.FAILED;
-                shareMessage = Text.t("Approve the tunnel in the browser that just opened, then come back.", "Aprobá el túnel en el navegador que se abrió y volvé acá.");
+                share = Share.NEEDS_LINK;
+                linkUrl = o.has("url") ? o.get("url").getAsString() : "";
+                retryTicks = 60; // ask again in 3 seconds, until approved
+                shareMessage = Text.t("Approve the tunnel in your browser (free playit.gg account), then wait a moment.", "Aprobá el túnel en tu navegador (cuenta gratis de playit.gg) y esperá un momento.");
             } else {
                 share = Share.FAILED;
                 shareMessage = o.has("message") ? o.get("message").getAsString() : Text.t("The tunnel could not be opened.", "No se pudo abrir el túnel.");
@@ -123,6 +146,10 @@ public class InviteScreen extends Screen {
 
     @Override
     public void tick() {
+        if (share == Share.NEEDS_LINK && --retryTicks <= 0) {
+            share = Share.OPENING;
+            requestTunnel(Minecraft.getInstance());
+        }
         if (State.friends().size() != shownFriends || State.invites().size() != shownInvites) rebuildWidgets();
     }
 
