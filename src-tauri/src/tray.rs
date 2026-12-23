@@ -22,6 +22,8 @@ fn status_label(status: &str, spanish: bool) -> &'static str {
         ("running", true) => "en marcha",
         ("stopping", false) => "stopping",
         ("stopping", true) => "deteniendo",
+        ("saving", false) => "saving a world copy",
+        ("saving", true) => "guardando copia",
         (_, false) => "restarting",
         (_, true) => "reiniciando",
     }

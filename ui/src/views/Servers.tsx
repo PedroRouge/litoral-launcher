@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { WorldBackups } from "../components/cf/WorldBackups";
 import type { BackupSource } from "../components/cf/WorldBackups";
 import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
+import { ServerPanel } from "../components/cf/ServerPanel";
 import { InstallBar } from "../components/cf/InstallBar";
 import { JobProgress } from "../components/cf/JobProgress";
 import { TunnelRelink } from "../components/cf/TunnelRelink";
@@ -204,6 +205,7 @@ const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   starting: ["Starting", "Iniciando"],
   running: ["Running", "En marcha"],
   stopping: ["Stopping", "Deteniendo"],
+  saving: ["Saving a copy", "Guardando copia"],
   restarting: ["Restarting", "Reiniciando"],
 };
 
@@ -284,6 +286,24 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         />
         <span>{t("Restart if it crashes", "Reiniciar si se cae")}</span>
       </label>
+      <label className="srv-note srv-every">
+        <span>{t("Automatic world copies", "Copias automáticas del mundo")}</span>
+        <select
+          className="input"
+          value={s.backupHours}
+          disabled={busy}
+          onChange={(e) => {
+            const hours = Number(e.target.value);
+            void run(async () => { await ipc.serverSetBackupHours(s.id, hours); onChanged(); });
+          }}
+        >
+          <option value={0}>{t("Off", "Apagadas")}</option>
+          {[...new Set([1, 3, 6, 12, 24, s.backupHours])].filter((h) => h > 0).sort((a, b) => a - b).map((h) => (
+            <option key={h} value={h}>{h === 1 ? t("Every hour and on stop", "Cada hora y al detenerlo") : t(`Every ${h} hours and on stop`, `Cada ${h} horas y al detenerlo`)}</option>
+          ))}
+        </select>
+      </label>
+      {s.status === "running" && <ServerPanel s={s} />}
       {s.pendingMods.length > 0 && (
         <p className="srv-note field-hint field-hint-err" role="alert">
           {s.pendingMods.length === 1
@@ -519,15 +539,16 @@ function ServerBackupsDialog({ s, onClose }: { s: ServerInfo; onClose: () => voi
     restore: (b) => ipc.serverBackupRestore(s.id, b),
     remove: (b) => ipc.serverBackupDelete(s.id, b),
   }), [s.id]);
-  const blocked = s.status === "stopped" ? null : t("Stop the server to save or restore copies.", "Detené el servidor para guardar o restaurar copias.");
+  const createBlocked = s.status === "stopped" || s.status === "running" ? null : t("Wait until the server finishes starting or stopping.", "Esperá a que el servidor termine de iniciar o detenerse.");
+  const restoreBlocked = s.status === "stopped" ? null : t("Stop the server to restore copies.", "Detené el servidor para restaurar copias.");
   return (
     <Dialog wide title={t(`World copies of ${s.name}`, `Copias del mundo de ${s.name}`)} onClose={onClose} footer={<Button onClick={onClose}>{t("Close", "Cerrar")}</Button>}>
       <div className="tools-pane">
         <WorldBackups
           source={source}
           emptyText={t("This server has no world yet. Start it once to create one.", "Este servidor todavía no tiene mundo. Inicialo una vez para crearlo.")}
-          createBlocked={blocked}
-          restoreBlocked={blocked}
+          createBlocked={createBlocked}
+          restoreBlocked={restoreBlocked}
         />
       </div>
     </Dialog>

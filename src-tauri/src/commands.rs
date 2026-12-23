@@ -663,12 +663,34 @@ pub async fn server_backup_list(app: AppHandle, id: String) -> CmdResult<Vec<cra
 
 #[tauri::command]
 pub async fn server_backup_create(app: AppHandle, id: String, world: String) -> CmdResult<crate::model::WorldBackup> {
-    crate::servers::ensure_stopped(&app, &id)?;
-    bridge::server_backup_create(&app, &id, world).await
+    crate::server_copies::copy_world(&app, &id, world).await
+}
+
+/// Manual copy of every world, also while the server runs.
+#[tauri::command]
+pub async fn server_backup_now(app: AppHandle, id: String) -> CmdResult<u32> {
+    crate::server_copies::copy_all(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_set_backup_hours(app: AppHandle, id: String, hours: u32) -> CmdResult<()> {
+    crate::server_copies::set_hours(&app, &id, hours).await
+}
+
+#[tauri::command]
+pub async fn server_stats(app: AppHandle, id: String) -> CmdResult<crate::server_stats::ServerStats> {
+    crate::server_stats::stats(&app, &id).await
+}
+
+/// `kick`, `op` or `deop` on a connected player.
+#[tauri::command]
+pub async fn server_player_action(app: AppHandle, id: String, action: String, name: String) -> CmdResult<()> {
+    crate::server_stats::player_action(&app, &id, &action, &name).await
 }
 
 #[tauri::command]
 pub async fn server_backup_restore(app: AppHandle, id: String, backup: String) -> CmdResult<crate::model::WorldBackup> {
+    let _world = crate::servers::world_lock(&app, &id).lock_owned().await;
     crate::servers::ensure_stopped(&app, &id)?;
     bridge::server_backup_restore(&app, &id, backup).await
 }

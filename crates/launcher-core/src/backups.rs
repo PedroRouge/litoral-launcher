@@ -10,7 +10,8 @@ use crate::error::{Error, Result};
 use crate::paths::Paths;
 
 const KEEP_AUTO: usize = 5;
-const KEEP_MANUAL: usize = 20;
+/// Room that must stay free after a copy, counted against the uncompressed world.
+const SPARE_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldBackup {
@@ -31,17 +32,19 @@ fn now_ms() -> u64 {
 pub struct Store {
     dir: PathBuf,
     saves: PathBuf,
+    /// A file that cannot be read fails the copy instead of being left out.
+    strict: bool,
 }
 
 impl Store {
     pub fn instance(paths: &Paths, id: &str) -> Result<Self> {
-        Ok(Self { dir: paths.instance_dir(id)?.join("world_backups"), saves: paths.game_dir(id)?.join("saves") })
+        Ok(Self { dir: paths.instance_dir(id)?.join("world_backups"), saves: paths.game_dir(id)?.join("saves"), strict: false })
     }
 
     /// A server keeps its world folders (`world`, plus the nether and end of some loaders) at its root.
     pub fn server(paths: &Paths, id: &str) -> Result<Self> {
         let root = crate::hosting::server_dir(paths, id)?;
-        Ok(Self { dir: root.join("world_backups"), saves: root })
+        Ok(Self { dir: root.join("world_backups"), saves: root, strict: true })
     }
 
     /// A world is a folder in `saves/` that has a `level.dat`.
@@ -75,12 +78,13 @@ impl Store {
         let src = self.world_dir(world)?;
         let d = &self.dir;
         fs::create_dir_all(d)?;
+        check_space(crate::system::free_disk_bytes(d), dir_size(&src))?;
         let mut id = now_ms();
         while d.join(format!("{id}.json")).exists() {
             id += 1;
         }
         let zip_path = d.join(format!("{id}.zip"));
-        if let Err(e) = zip_world(&src, world, &zip_path) {
+        if let Err(e) = zip_world(&src, world, &zip_path, self.strict) {
             let _ = fs::remove_file(zip_path.with_extension("part"));
             return Err(e);
         }
@@ -193,7 +197,34 @@ pub fn restore_backup(paths: &Paths, instance: &str, id: &str) -> Result<WorldBa
     Store::instance(paths, instance)?.restore_backup(id)
 }
 
-fn zip_world(src: &Path, world: &str, dest: &Path) -> Result<()> {
+/// Refuses a copy that could fill the disk. An unknown free space does not block it.
+fn check_space(free: Option<u64>, world: u64) -> Result<()> {
+    match free {
+        Some(free) if free < world.saturating_add(SPARE_BYTES) => Err(Error::Invalid(format!(
+            "disk_full: not enough free disk space for the copy ({} MB free, {} MB needed)",
+            free / 1_048_576,
+            world.saturating_add(SPARE_BYTES) / 1_048_576
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn dir_size(root: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            match e.metadata() {
+                Ok(m) if m.is_dir() => stack.push(e.path()),
+                Ok(m) if m.is_file() => total += m.len(),
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
+fn zip_world(src: &Path, world: &str, dest: &Path, strict: bool) -> Result<()> {
     let part = dest.with_extension("part");
     let f = fs::File::create(&part)?;
     let mut z = zip::ZipWriter::new(f);
@@ -215,8 +246,10 @@ fn zip_world(src: &Path, world: &str, dest: &Path) -> Result<()> {
                 z.start_file(&r, opts).map_err(|e| Error::Invalid(e.to_string()))?;
                 buf.clear();
                 // A world open in the game can change while we read; a failed read just skips that file.
-                if fs::File::open(&p).and_then(|mut f| f.read_to_end(&mut buf)).is_ok() {
-                    z.write_all(&buf)?;
+                match fs::File::open(&p).and_then(|mut f| f.read_to_end(&mut buf)) {
+                    Ok(_) => z.write_all(&buf)?,
+                    Err(e) if strict => return Err(e.into()),
+                    Err(_) => {}
                 }
             }
         }
@@ -236,7 +269,7 @@ fn prune(d: &Path, world: &str) {
         .filter(|b| b.world == world)
         .collect();
     mine.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
-    for (kind, keep) in [("auto", KEEP_AUTO), ("manual", KEEP_MANUAL), ("before-restore", KEEP_AUTO)] {
+    for (kind, keep) in [("auto", KEEP_AUTO), ("before-restore", KEEP_AUTO)] {
         for b in mine.iter().filter(|b| b.reason == kind).skip(keep) {
             let _ = fs::remove_file(d.join(format!("{}.zip", b.id)));
             let _ = fs::remove_file(d.join(format!("{}.json", b.id)));
@@ -328,6 +361,28 @@ mod tests {
         assert!(backup_changed_worlds(&paths, "inst1").unwrap().is_empty());
         assert_eq!(list_backups(&paths, "inst1").unwrap().len(), before);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rotation_never_removes_manual_copies() {
+        let (root, paths) = setup();
+        for _ in 0..25 {
+            backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        }
+        for _ in 0..7 {
+            backup_world(&paths, "inst1", "Mi mundo", "auto").unwrap();
+        }
+        let list = list_backups(&paths, "inst1").unwrap();
+        assert_eq!(list.iter().filter(|b| b.reason == "manual").count(), 25);
+        assert_eq!(list.iter().filter(|b| b.reason == "auto").count(), KEEP_AUTO);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_copy_needs_the_world_plus_spare_room() {
+        assert!(check_space(Some(SPARE_BYTES + 10), 10).is_ok());
+        assert!(check_space(Some(SPARE_BYTES + 9), 10).unwrap_err().to_string().contains("disk_full"));
+        assert!(check_space(None, u64::MAX).is_ok());
     }
 
     #[test]
