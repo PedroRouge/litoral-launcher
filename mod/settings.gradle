@@ -9,6 +9,6 @@ pluginManagement {
 }
 rootProject.name = 'litoral-invites'
 // One jar per loader and Minecraft version family; the code is shared (common/), only the thin parts differ.
-// Pass -Ptargets=fabric-1.21.1,forge-1.20.1 to build just some of them.
-def wanted = (settings.providers.gradleProperty('targets').orNull ?: 'fabric-1.21.1,fabric-1.20.1,neoforge-1.21.1,forge-1.20.1').split(',')*.trim()
+// Pass -Ptargets=fabric-1.21.1 to build just some of them.
+def wanted = (settings.providers.gradleProperty('targets').orNull ?: 'fabric-1.21.1,fabric-1.20.1').split(',')*.trim()
 wanted.each { include it }

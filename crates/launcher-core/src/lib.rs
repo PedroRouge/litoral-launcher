@@ -216,7 +216,6 @@ impl LauncherCore {
         let wanted = self.invites_mod.load(Ordering::Relaxed);
         let real_loader = inst.loader;
         inst.loader = invitesmod::effective_loader(&inst, wanted);
-        invitesmod::sync(&self.paths.game_dir(&inst.id)?, &inst, wanted).await?;
 
         let version = if inst.loader == Loader::Vanilla {
             base
@@ -299,7 +298,10 @@ impl LauncherCore {
     /// Like `launch`, with extra JVM arguments (the local API address for the invites mod).
     pub async fn launch_with(&self, instance_id: &str, session: Session, extra_jvm: Vec<String>, log_tx: LogTx) -> Result<RunningGame> {
         let mut inst = instance::get(&self.paths, instance_id).await?;
-        inst.loader = invitesmod::effective_loader(&inst, self.invites_mod.load(Ordering::Relaxed));
+        let wanted = self.invites_mod.load(Ordering::Relaxed);
+        let mut extra_jvm = extra_jvm;
+        extra_jvm.extend(invitesmod::install(&self.paths, &self.paths.game_dir(&inst.id)?, &inst, wanted).await?);
+        inst.loader = invitesmod::effective_loader(&inst, wanted);
         let version_id = match inst.loader {
             Loader::Vanilla => inst.mc_version.clone(),
             _ => inst

@@ -20,6 +20,7 @@ import type {
   JvmPreset,
   LaunchProgress,
   FriendsState,
+  GameInvite,
   LitoralAccount,
   Loader,
   LoaderVersion,
@@ -437,6 +438,16 @@ const mockBackend = {
     };
   },
   friendsPresence: async (): Promise<void> => undefined,
+  worldShare: async (port: number): Promise<string> => {
+    await new Promise((r) => setTimeout(r, 600));
+    if (port < 1024 || port > 65535) throw new Error("bad_port: That is not a valid port.");
+    return "edu-mold.tun.ply.gg";
+  },
+  worldUnshare: async (): Promise<void> => undefined,
+  gameInvites: async (): Promise<GameInvite[]> =>
+    window.sessionStorage.getItem("mockLitoral") ? [{ id: 1, from: "alex", address: "edu-mold.tun.ply.gg", world: "Mundo survival", version: "1.21.1" }] : [],
+  gameInviteSend: async (): Promise<void> => undefined,
+  gameInviteDismiss: async (): Promise<void> => undefined,
   litoralSkin: async (): Promise<string | null> => {
     try {
       return window.sessionStorage.getItem("mockLitoralSkin");
@@ -534,6 +545,11 @@ const real = {
   friendsRespond: (id: number, accept: boolean) => tauriInvoke<void>("friends_respond", { id, accept }),
   friendsRemove: (username: string) => tauriInvoke<void>("friends_remove", { username }),
   friendsPresence: (status: string, activity: string | null) => tauriInvoke<void>("friends_presence", { status, activity }),
+  worldShare: (port: number) => tauriInvoke<string>("world_share", { port }),
+  worldUnshare: () => tauriInvoke<void>("world_unshare"),
+  gameInvites: () => tauriInvoke<GameInvite[]>("game_invites"),
+  gameInviteSend: (username: string, address: string, world: string | null) => tauriInvoke<void>("game_invite_send", { username, address, world }),
+  gameInviteDismiss: (id: number) => tauriInvoke<void>("game_invite_dismiss", { id }),
   litoralStatus: () => tauriInvoke<LitoralAccount | null>("litoral_status"),
   litoralLogin: (server: string, username: string, password: string) =>
     tauriInvoke<LitoralAccount>("litoral_login", { server, username, password }),
@@ -621,6 +637,13 @@ export const ipc = {
   /** Removes a friend or cancels a request you sent. */
   friendsRemove: wrap((username: string) => backend().friendsRemove(username)),
   friendsPresence: wrap((status: string, activity: string | null) => backend().friendsPresence(status, activity)),
+  /** Opens a tunnel to the world you opened to LAN (the port the game shows) and returns the address friends use. */
+  worldShare: wrap((port: number) => backend().worldShare(port)),
+  worldUnshare: wrap(() => backend().worldUnshare()),
+  /** Friends' invitations to their open worlds. */
+  gameInvites: wrap(() => backend().gameInvites()),
+  gameInviteSend: wrap((username: string, address: string, world: string | null) => backend().gameInviteSend(username, address, world)),
+  gameInviteDismiss: wrap((id: number) => backend().gameInviteDismiss(id)),
   /** `server` can be just a domain. The password is sent once and never stored. */
   litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
   litoralLogout: wrap(() => backend().litoralLogout()),

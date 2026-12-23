@@ -101,6 +101,15 @@ export interface FriendsState {
   outgoing: FriendRequest[];
 }
 
+/** A friend asking you to join their open world. */
+export interface GameInvite {
+  id: number;
+  from: string;
+  address: string;
+  world: string | null;
+  version: string | null;
+}
+
 export interface LitoralAccount {
   name: string;
   uuid: string;

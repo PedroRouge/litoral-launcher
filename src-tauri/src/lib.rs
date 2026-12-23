@@ -89,6 +89,11 @@ pub fn run() {
             commands::friends_respond,
             commands::friends_remove,
             commands::friends_presence,
+            commands::world_share,
+            commands::world_unshare,
+            commands::game_invites,
+            commands::game_invite_send,
+            commands::game_invite_dismiss,
             commands::litoral_login,
             commands::litoral_logout,
         ])

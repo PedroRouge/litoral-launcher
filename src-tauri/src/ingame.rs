@@ -145,42 +145,50 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
     let Some(port) = body["port"].as_u64().filter(|p| (1024..=65535).contains(p)).map(|p| p as u16) else {
         return ApiResponse::error(400, "bad_port", "That is not a valid port.");
     };
+    match open_world(app, shared, port).await {
+        Ok(address) => ApiResponse::ok(json!({ "address": address })),
+        Err(r) => r,
+    }
+}
+
+/// Shared by the in-game button and the launcher's "Share my world": link the tunnel program the first time,
+/// keep it running, and make sure a tunnel points at `port`.
+pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16) -> Result<String, ApiResponse> {
+    if !(1024..=65535).contains(&port) {
+        return Err(ApiResponse::error(400, "bad_port", "That is not a valid port."));
+    }
     if account(app).await.is_none() {
-        return ApiResponse::error(401, "signed_out", "Sign in with your Litoral account in the launcher.");
+        return Err(ApiResponse::error(401, "signed_out", "Sign in with your Litoral account in the launcher."));
     }
     let _one_at_a_time = shared.share_gate.lock().await;
     let core = app.state::<LauncherCore>().inner().clone();
     let api = core.playit();
 
     if !tunnel::is_linked(core.paths()).await {
-        if let Err(r) = link(app, &core, &api).await {
-            return r;
-        }
+        link(app, &core, &api).await?;
     }
     let running = lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
     if !running {
-        let exe = match core.tunnel_daemon_path().await {
-            Ok(p) => p,
-            Err(e) => return ApiResponse::error(502, "tunnel_unavailable", &e.to_string()),
-        };
+        let exe = core
+            .tunnel_daemon_path()
+            .await
+            .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
         let (tx, mut rx) = mpsc::unbounded_channel::<launcher_core::LogLine>();
         tauri::async_runtime::spawn(async move {
             while let Some(l) = rx.recv().await {
                 tracing::debug!(target: "tunnel", "{}", l.line);
             }
         });
-        match tunnel::start_daemon(core.paths(), &exe, tx).await {
-            Ok(d) => *lock(&shared.daemon) = Some(d),
-            Err(e) => return ApiResponse::error(502, "tunnel_unavailable", &e.to_string()),
-        }
+        let d = tunnel::start_daemon(core.paths(), &exe, tx)
+            .await
+            .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
+        *lock(&shared.daemon) = Some(d);
     }
-    match tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60)).await {
-        Ok(t) => {
-            events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
-            ApiResponse::ok(json!({ "address": t.address }))
-        }
-        Err(e) => ApiResponse::error(502, "tunnel_failed", &e.to_string()),
-    }
+    let t = tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60))
+        .await
+        .map_err(|e| ApiResponse::error(502, "tunnel_failed", &e.to_string()))?;
+    events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
+    Ok(t.address)
 }
 
 /// First use: the player approves the tunnel program once, in the browser (a free playit.gg account).

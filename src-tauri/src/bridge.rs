@@ -272,7 +272,7 @@ async fn run_inner(
     let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
     // The mod talks to this launcher through a port on this computer only, protected by a per-run secret.
     let shared = app.state::<AppState>().ingame.clone();
-    let local_api = if litoral && launcher_core::invitesmod::supports_version(&inst.mc_version) && launcher_core::invitesmod::bundled() {
+    let local_api = if litoral && launcher_core::invitesmod::applies(&inst, true) {
         match crate::ingame::start(app.clone(), shared.clone()).await {
             Ok(api) => Some(api),
             Err(e) => {
@@ -834,4 +834,37 @@ pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &st
         imported: r.imported.into_iter().map(cf_installed).collect(),
         remaining: r.remaining.into_iter().map(cf_blocked).collect(),
     })
+}
+
+/// "Share my world" from the launcher, for any version or loader: the player opens the world to LAN in the game
+/// and gives the port the game shows; this opens the tunnel and returns the address friends use.
+pub async fn world_share(app: &AppHandle, port: u16) -> Result<String, String> {
+    let shared = app.state::<AppState>().ingame.clone();
+    crate::ingame::open_world(app, &shared, port).await.map_err(|r| {
+        let code = r.body["error"].as_str().unwrap_or("failed").to_string();
+        let msg = r.body["message"].as_str().unwrap_or("The tunnel could not be opened.").to_string();
+        format!("{code}: {msg}")
+    })
+}
+
+pub fn world_unshare(app: &AppHandle) {
+    crate::ingame::stop(&app.state::<AppState>().ingame);
+}
+
+pub async fn game_invites(app: &AppHandle) -> Result<Vec<launcher_core::friends::GameInvite>, String> {
+    let Some(a) = friends_account(app).await? else { return Ok(Vec::new()) };
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::game_invites(&http, &a).await.map_err(err)
+}
+
+pub async fn game_invite_send(app: &AppHandle, username: String, address: String, world: Option<String>) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::send_game_invite(&http, &a, &username, &address, world.as_deref(), None).await.map_err(err)
+}
+
+pub async fn game_invite_dismiss(app: &AppHandle, id: i64) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::dismiss_game_invite(&http, &a, id).await.map_err(err)
 }
