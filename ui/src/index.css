@@ -755,6 +755,7 @@ button.pcard:active { transform: scale(0.985); }
 .srv[data-active] { border-color: rgba(255, 255, 255, 0.3); }
 .srv-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .srv-confirm { font-size: 13px; opacity: 0.9; }
+.srv-note { margin: 0; padding: 0 12px 10px 14px; font-size: 13px; overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; }
 .srv-console { display: flex; flex-direction: column; gap: 10px; min-height: 280px; flex: 1; }
 .srv-share { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .srv-share code { padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); user-select: all; }

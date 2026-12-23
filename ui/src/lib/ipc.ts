@@ -24,6 +24,7 @@ import type {
   ServerInfo,
   ServerLog,
   ServerStateEvent,
+  SyncReport,
   InstalledMod,
   ModBackup,
   ModUpdate,
@@ -486,7 +487,7 @@ const mockBackend = {
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
     await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [] };
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [] };
     mockServers.push(s);
     return structuredClone(s);
   },
@@ -505,6 +506,13 @@ const mockBackend = {
     set("starting");
     log("[Server thread/INFO]: Starting minecraft server (browser preview)");
     setTimeout(() => { log("[Server thread/INFO]: Done (2.1s)! For help, type \"help\""); set("running"); }, 1200);
+  },
+  serverSyncMods: async (id: string, instanceId: string | null): Promise<SyncReport> => {
+    await mockDelay(600);
+    devFail("server_sync_mods");
+    const s = mockServers.find((x) => x.id === id);
+    if (s && instanceId) s.sourceInstanceId = instanceId;
+    return { added: ["tombstone-neoforge-1.21.1.jar", "create-1.21.1.jar"], updated: [], removed: [], conflicts: [] };
   },
   serverStop: async (id: string): Promise<void> => {
     const s = mockServers.find((x) => x.id === id);
@@ -812,6 +820,7 @@ const real = {
   serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
   serverStart: (id: string) => tauriInvoke<void>("server_start", { id }),
+  serverSyncMods: (id: string, instanceId: string | null) => tauriInvoke<SyncReport>("server_sync_mods", { id, instanceId }),
   serverStop: (id: string) => tauriInvoke<void>("server_stop", { id }),
   serverKill: (id: string) => tauriInvoke<void>("server_kill", { id }),
   serverAccessGet: (id: string) => tauriInvoke<ServerAccess>("server_access_get", { id }),
@@ -959,6 +968,7 @@ export const ipc = {
   serverCreate: wrap((p: NewServerParams) => backend().serverCreate(p)),
   serverDelete: wrap((id: string) => backend().serverDelete(id)),
   serverStart: wrap((id: string) => backend().serverStart(id)),
+  serverSyncMods: wrap((id: string, instanceId: string | null) => backend().serverSyncMods(id, instanceId)),
   serverStop: wrap((id: string) => backend().serverStop(id)),
   serverKill: wrap((id: string) => backend().serverKill(id)),
   serverAccessGet: wrap((id: string) => backend().serverAccessGet(id)),
