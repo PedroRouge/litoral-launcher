@@ -700,3 +700,17 @@ button.pcard:active { transform: scale(0.985); }
 
 /* no account yet */
 .skin-empty { display: inline-block; width: 36px; height: 36px; border-radius: 6px; border: 1px dashed rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.05); }
+
+/* first-run account screen */
+.welcome { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(280px, 1fr) minmax(380px, 1.3fr); gap: 40px; align-items: center; padding: 32px 56px; }
+.welcome-intro { display: flex; flex-direction: column; gap: 18px; }
+.welcome-intro p { max-width: 36ch; color: var(--muted, rgba(244, 243, 239, 0.7)); line-height: 1.45; margin: 0; }
+.welcome-intro .hero-title { font-size: clamp(40px, 6vw, 76px); margin: 0; white-space: normal; overflow: visible; line-height: 0.92; }
+.welcome-intro .hero-title .ln { display: block; }
+.welcome-intro .hero-title .ln + .ln { color: var(--green); }
+.welcome-cards { display: grid; gap: 16px; }
+.welcome-card { display: flex; flex-direction: column; gap: 10px; padding: 22px; border-radius: 16px; background: rgba(11, 11, 13, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(14px); }
+.welcome-card h2 { margin: 0; font-size: 18px; }
+.welcome-card .field-hint { margin: 0; }
+.welcome-btn { align-self: flex-start; min-width: 160px; }
+@media (max-width: 860px) { .welcome { grid-template-columns: 1fr; padding: 24px; } }
