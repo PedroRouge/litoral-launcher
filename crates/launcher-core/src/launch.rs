@@ -179,7 +179,7 @@ async fn extract_natives(paths: &Paths, version: &VersionJson, natives_dir: &Pat
     .map_err(|e| Error::Task(e.to_string()))?
 }
 
-fn emit(tx: &LogTx, stream: LogStream, line: String) {
+pub(crate) fn emit(tx: &LogTx, stream: LogStream, line: String) {
     let _ = tx.send(LogLine {
         stream,
         line,
@@ -187,7 +187,7 @@ fn emit(tx: &LogTx, stream: LogStream, line: String) {
     });
 }
 
-async fn pump<R: AsyncRead + Unpin>(reader: R, stream: LogStream, tx: LogTx) {
+pub(crate) async fn pump<R: AsyncRead + Unpin>(reader: R, stream: LogStream, tx: LogTx) {
     let mut r = BufReader::new(reader);
     let mut buf = Vec::new();
     loop {

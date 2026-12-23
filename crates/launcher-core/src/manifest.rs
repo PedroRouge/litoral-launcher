@@ -224,6 +224,9 @@ pub struct JavaVersion {
 #[derive(Debug, Clone, Deserialize)]
 pub struct VersionDownloads {
     pub client: FileRef,
+    /// Absent for very old versions and snapshots without a dedicated server.
+    #[serde(default)]
+    pub server: Option<FileRef>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

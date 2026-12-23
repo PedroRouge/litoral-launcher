@@ -23,7 +23,7 @@ const SKIN_RGBA = (w: number, h: number) => {
 const png = (w: number, h: number, extra: Uint8Array[] = []) => encodePng(w, h, SKIN_RGBA(w, h), extra);
 
 beforeEach(async () => {
-  await env.DB.batch(["friendships", "skins", "invites", "sessions", "ygg_tokens", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["game_invites", "friendships", "skins", "invites", "sessions", "ygg_tokens", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 async function bootstrapAdmin() {
@@ -270,5 +270,53 @@ describe("friends with the launcher's game token", () => {
     expect((await api("DELETE", "/v1/me", { token: game, body: { password: "correct-horse" } })).status).toBe(401);
     expect((await api("GET", "/v1/admin/users", { token: game })).status).toBe(401);
     expect((await api("GET", "/v1/friends", { token: "garbage" })).status).toBe(401);
+  });
+});
+
+describe("game invites", () => {
+  it("lets friends invite each other to an open world, with the launcher's game token", async () => {
+    const admin = await bootstrapAdmin();
+    const code = await newInvite(admin);
+    expect((await joinWith(code, "pal_two")).status).toBe(201);
+    const auth = await SELF.fetch("https://api.test/yggdrasil/authserver/authenticate", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "10.9.99.2" },
+      body: JSON.stringify({ agent: { name: "Minecraft", version: 1 }, username: "pal_two", password: "correct-horse" }),
+    });
+    const game = ((await auth.json()) as any).accessToken as string;
+    const invite = (body: object, token = admin) => api("POST", "/v1/game-invites", { token, body });
+
+    // strangers cannot invite
+    expect((await invite({ username: "pal_two", address: "edu-mold.tun.ply.gg" })).status).toBe(403);
+    // become friends
+    await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss" } });
+    const pending = (await api("GET", "/v1/friends", { token: admin })).body.incoming[0];
+    await api("POST", `/v1/friends/requests/${pending.id}/accept`, { token: admin });
+
+    // addresses are validated, nothing else is accepted
+    for (const bad of ["", "javascript:alert(1)", "a b.com", "x".repeat(90) + ".com", "host:99999", "host/evil", "UPPER_case"]) {
+      expect((await invite({ username: "pal_two", address: bad })).status, bad).toBe(400);
+    }
+    expect((await invite({ username: "nobody_x", address: "edu-mold.tun.ply.gg" })).status).toBe(404);
+
+    expect((await invite({ username: "pal_two", address: "Edu-Mold.tun.ply.gg", world: "Mi mundo", version: "1.21.1" })).status).toBe(201);
+    // a second invite replaces the first
+    expect((await invite({ username: "pal_two", address: "other-name.tun.ply.gg:50374", world: "Mi mundo" })).status).toBe(201);
+
+    const mine = await api("GET", "/v1/game-invites", { token: game });
+    expect(mine.status).toBe(200);
+    expect(mine.body.invites).toHaveLength(1);
+    expect(mine.body.invites[0]).toMatchObject({ from: "boss", address: "other-name.tun.ply.gg:50374", world: "Mi mundo" });
+    // the sender has nothing pending for themselves
+    expect((await api("GET", "/v1/game-invites", { token: admin })).body.invites).toHaveLength(0);
+
+    // someone else cannot dismiss it; the invited friend can
+    const id = mine.body.invites[0].id;
+    expect((await api("DELETE", `/v1/game-invites/${id + 99}`, { token: game })).status).toBe(404);
+    expect((await api("DELETE", `/v1/game-invites/${id}`, { token: game })).status).toBe(200);
+    expect((await api("GET", "/v1/game-invites", { token: game })).body.invites).toHaveLength(0);
+
+    // game tokens still do not open anything outside friends and invites
+    expect((await api("GET", "/v1/me", { token: game })).status).toBe(401);
   });
 });

@@ -6,6 +6,8 @@ pub mod curseforge;
 pub mod download;
 pub mod error;
 pub mod friends;
+pub mod hosting;
+pub mod tunnel;
 pub mod instance;
 pub mod java;
 pub mod jvm_flags;
@@ -294,5 +296,51 @@ impl LauncherCore {
             log_tx,
         )
         .await
+    }
+
+    // ----- hosted servers & tunnel -----
+
+    pub async fn server_list(&self) -> Result<Vec<hosting::HostedServer>> {
+        hosting::list(&self.paths).await
+    }
+
+    /// Downloads the vanilla server jar of `req.mc_version` and sets the server up.
+    pub async fn server_create(&self, req: hosting::NewServer) -> Result<hosting::HostedServer> {
+        let version = manifest::load_version(&self.downloader, &self.paths, &req.mc_version).await?;
+        let jar = version
+            .downloads
+            .server
+            .clone()
+            .ok_or_else(|| Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)))?;
+        hosting::create(&self.downloader, &self.paths, req, &jar).await
+    }
+
+    /// Deletes the folder and, if the launcher is linked to playit, the server's tunnel (best effort).
+    pub async fn server_delete(&self, id: &str) -> Result<()> {
+        hosting::get(&self.paths, id).await?;
+        let _ = tunnel::close_tunnel(&self.playit(), &self.paths, id).await;
+        hosting::delete(&self.paths, id).await
+    }
+
+    /// Starts the server process. `api_root` is the Litoral account server, needed for Litoral-only servers.
+    pub async fn server_start(&self, id: &str, api_root: Option<&str>, log_tx: LogTx) -> Result<hosting::RunningServer> {
+        let server = hosting::get(&self.paths, id).await?;
+        let version = manifest::load_version(&self.downloader, &self.paths, &server.mc_version).await?;
+        let java = java::ensure_java(&self.downloader, &self.paths, version.required_java_major(), version.java_component(), None).await?;
+        let injector = if server.litoral_only && api_root.is_some() {
+            Some(yggdrasil::ensure_injector(&self.paths, self.downloader.client(), yggdrasil::INJECTOR_SOURCES).await?)
+        } else {
+            None
+        };
+        let authlib = injector.as_deref().zip(api_root);
+        hosting::start(&self.paths, &server, &java.path, java.major, authlib, log_tx).await
+    }
+
+    pub fn playit(&self) -> tunnel::Playit {
+        tunnel::Playit::new(self.downloader.client().clone())
+    }
+
+    pub async fn tunnel_daemon_path(&self) -> Result<PathBuf> {
+        tunnel::ensure_daemon(self.downloader.client(), &self.paths).await
     }
 }

@@ -36,6 +36,9 @@ pub enum Error {
     /// `auth_session_expired`, `auth_rate_limited`, `auth_server`) followed by `: detail`.
     #[error("{0}")]
     Auth(String),
+    /// Tunnel (playit.gg) failures: stable code (`tunnel_not_linked`, `tunnel_timeout`, ...) then `: detail`.
+    #[error("{0}")]
+    Tunnel(String),
 }
 
 impl Error {
@@ -45,6 +48,15 @@ impl Error {
 
     pub fn auth(code: &str, detail: impl std::fmt::Display) -> Self {
         Error::Auth(format!("{code}: {detail}"))
+    }
+
+    pub fn tunnel(code: &str, detail: impl std::fmt::Display) -> Self {
+        Error::Tunnel(format!("{code}: {detail}"))
+    }
+
+    /// True for a `Tunnel` error with the given machine code.
+    pub fn is_tunnel(&self, code: &str) -> bool {
+        matches!(self, Error::Tunnel(s) if s.split(':').next() == Some(code))
     }
 
     /// True for an `Auth` error with the given machine code.
