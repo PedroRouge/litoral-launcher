@@ -59,6 +59,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { bridge::sync_catalog(&handle).await });
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { bridge::java_prefetch(&handle).await });
+            tauri::async_runtime::spawn(bridge::presence_heartbeat(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
