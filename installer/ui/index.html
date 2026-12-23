@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Litoral Launcher Setup</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="win">
+  <header class="bar" data-tauri-drag-region>
+    <span class="bar-title" data-tauri-drag-region><img src="mark.svg" alt="" width="16" height="18" /> Litoral Launcher Setup</span>
+    <span class="bar-btns">
+      <button id="min" type="button" aria-label="Minimizar"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 6.5h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <button id="close" type="button" aria-label="Cerrar"><svg viewBox="0 0 12 12" width="12" height="12"><path d="m2.5 2.5 7 7m0-7-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    </span>
+  </header>
+
+  <aside class="side" aria-hidden="true">
+    <img src="mark.svg" alt="" width="132" height="148" />
+    <p class="side-brand">LITORAL<br /><b>LABS</b></p>
+  </aside>
+
+  <main class="main">
+    <section id="s-ready" class="screen" aria-labelledby="t-ready">
+      <h1 id="t-ready" class="title"><span id="ready-a"></span> <b id="ready-b"></b></h1>
+      <p id="ready-p" class="lead"></p>
+      <div class="path">
+        <span class="path-label" id="path-label"></span>
+        <div class="path-row">
+          <code id="path-value"></code>
+          <button id="change" type="button" class="ghost"></button>
+        </div>
+        <small id="path-note"></small>
+      </div>
+      <div class="actions"><button id="install" type="button" class="primary"></button></div>
+    </section>
+
+    <section id="s-work" class="screen" hidden aria-labelledby="t-work" aria-live="polite">
+      <h1 id="t-work" class="title"><span id="work-a"></span> <b id="work-b"></b></h1>
+      <ol class="steps" id="steps"></ol>
+      <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
+      <p id="work-detail" class="lead small"></p>
+    </section>
+
+    <section id="s-done" class="screen" hidden aria-labelledby="t-done">
+      <h1 id="t-done" class="title"><span id="done-a"></span> <b id="done-b"></b></h1>
+      <p id="done-p" class="lead"></p>
+      <div class="actions"><button id="open" type="button" class="primary"></button><button id="done-close" type="button" class="ghost"></button></div>
+    </section>
+
+    <section id="s-error" class="screen" hidden aria-labelledby="t-error">
+      <h1 id="t-error" class="title"><span id="err-a"></span> <b id="err-b"></b></h1>
+      <p id="err-p" class="lead" role="alert"></p>
+      <div class="actions"><button id="retry" type="button" class="primary"></button><button id="err-close" type="button" class="ghost"></button></div>
+    </section>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

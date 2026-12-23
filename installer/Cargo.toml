@@ -1,0 +1,25 @@
+[package]
+name = "litoral-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Litoral Launcher setup: a small branded window that downloads, verifies and installs the latest launcher"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+futures.workspace = true
+dirs.workspace = true
+minisign-verify = "0.2"
+
+[features]
+# Set by release builds so the window loads the embedded UI instead of a dev server.
+custom-protocol = ["tauri/custom-protocol"]
