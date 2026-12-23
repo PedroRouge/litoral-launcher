@@ -14,6 +14,12 @@
   The private signing key is read from $env:USERPROFILE\.tauri\litoral-launcher.key and is never printed,
   copied into the repo or passed on the command line. Override the location with -KeyPath.
 
+.NOTES
+  Authenticode signing (removes the SmartScreen warning) is optional and configured only through
+  environment variables, see scripts/sign-file.ps1 and docs/SIGNING.md. Without LITORAL_SIGN_MODE the
+  release is built unsigned exactly as before. Because Tauri computes the updater signature (.sig) over the
+  final .exe, the installer is Authenticode-signed DURING the build (signCommand), never afterwards.
+
 .PARAMETER Version
   New semantic version, for example 0.1.1 (no leading "v").
 
@@ -135,10 +141,36 @@ Step 'Building and signing (npm run tauri build)'
 # The key is passed by environment variable only for this process; it is never echoed.
 $env:TAURI_SIGNING_PRIVATE_KEY = [System.IO.File]::ReadAllText($KeyPath)
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+if ($env:LITORAL_SIGN_ENV_FILE -and (Test-Path $env:LITORAL_SIGN_ENV_FILE -PathType Leaf)) {
+  foreach ($line in Get-Content $env:LITORAL_SIGN_ENV_FILE) {
+    if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$' -and -not $line.TrimStart().StartsWith('#')) {
+      [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2].Trim('"'), 'Process')
+    }
+  }
+}
+$signMode = if ($env:LITORAL_SIGN_MODE) { $env:LITORAL_SIGN_MODE.ToLowerInvariant() } else { 'none' }
+$signScript = Join-Path $PSScriptRoot 'sign-file.ps1'
+$signConfig = $null
+$tauriArgs = @()
+if ($signMode -ne 'none') {
+  Step "Authenticode signing enabled (mode: $signMode)"
+  # Tauri calls this for the app exe, the uninstaller and the NSIS setup, before it makes the updater .sig.
+  $signConfig = Join-Path ([System.IO.Path]::GetTempPath()) "litoral-sign-$([guid]::NewGuid().ToString('N')).json"
+  $cfg = [ordered]@{ bundle = [ordered]@{ windows = [ordered]@{ signCommand = [ordered]@{
+    cmd  = 'powershell'
+    args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $signScript, '%1')
+  } } } }
+  Write-Utf8NoBom $signConfig ($cfg | ConvertTo-Json -Depth 8)
+  $tauriArgs = @('--config', $signConfig)
+}
+else {
+  Write-Host 'Authenticode signing not configured: the installer will be unsigned (see docs/SIGNING.md).' -ForegroundColor Yellow
+}
 try {
-  Invoke-Checked 'tauri build' { npm run tauri build }
+  Invoke-Checked 'tauri build' { npm run tauri build -- @tauriArgs }
 }
 finally {
+  if ($signConfig) { Remove-Item $signConfig -ErrorAction SilentlyContinue }
   Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
   Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 }
@@ -147,6 +179,10 @@ Step 'Building the setup window (litoral-installer)'
 Invoke-Checked 'installer build' { cargo build --release -p litoral-installer --features custom-protocol }
 $setupExe = Join-Path $root 'target\release\litoral-installer.exe'
 if (-not (Test-Path $setupExe)) { Fail "Setup window build not found at $setupExe." }
+if ($signMode -ne 'none') {
+  # The bootstrap setup has no updater signature, so it can be signed after the build.
+  Invoke-Checked 'signing litoral-installer.exe' { & powershell -NoProfile -ExecutionPolicy Bypass -File $signScript $setupExe }
+}
 
 # --- 3. artifacts + latest.json ---------------------------------------------
 Step 'Collecting artifacts'

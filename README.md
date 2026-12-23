@@ -81,6 +81,10 @@ Updates are signed with a Tauri minisign key. The public key is in `src-tauri/ta
 
 The script bumps the version, builds the signed installer, generates `latest.json` and creates the GitHub release. Use `-DryRun` to build everything without uploading.
 
+## License
+
+Litoral Launcher is open source under the [MIT License](LICENSE).
+
 ## Roadmap
 
 - Microsoft and Ely.by sign-in
@@ -104,3 +108,7 @@ Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Int
 - **Compilar:** ver la sección "Build from source" de arriba.
 
 Proyecto independiente, sin relación con Mojang ni Microsoft.
+
+## Licencia
+
+Litoral Launcher es software libre bajo la [licencia MIT](LICENSE).
