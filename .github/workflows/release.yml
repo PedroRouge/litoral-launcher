@@ -31,10 +31,15 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Tag '$tag' is not vX.Y.Z." }
-          # scripts/release.ps1 also creates the tag: do not fail if that release is already published.
-          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-          $exists = if ($LASTEXITCODE -eq 0) { 'true' } else { 'false' }
-          if ($exists -eq 'true') { Write-Host "::notice::Release $tag already exists, nothing to do." }
+          # A release that already has files is done (scripts/release.ps1 made it). One created by hand on
+          # the GitHub website has none: build and attach the files to it instead of creating another.
+          $assets = -1
+          $json = gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets 2>$null
+          if ($LASTEXITCODE -eq 0) { $assets = @(($json | ConvertFrom-Json).assets).Count }
+          $exists = if ($assets -gt 0) { 'true' } else { 'false' }
+          $present = if ($assets -ge 0) { 'true' } else { 'false' }
+          if ($exists -eq 'true') { Write-Host "::notice::Release $tag already has its files, nothing to do." }
+          "RELEASE_PRESENT=$present" >> $env:GITHUB_ENV
           "VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
           "RELEASE_EXISTS=$exists" >> $env:GITHUB_ENV
           exit 0
@@ -130,4 +135,12 @@ jobs:
           $latestPath = Join-Path $out 'latest.json'
           [System.IO.File]::WriteAllText($latestPath, (($latest | ConvertTo-Json -Depth 6) + "`n"))
 
-          gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo --verify-tag --title "Litoral Launcher $version" --notes $notes
+          if ($env:RELEASE_PRESENT -eq 'true') {
+            gh release upload $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
+            gh release edit $tag --repo $repo --title "Litoral Launcher $version" --draft=false --latest
+          }
+          else {
+            gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo --verify-tag --title "Litoral Launcher $version" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
