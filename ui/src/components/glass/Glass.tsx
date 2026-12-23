@@ -110,7 +110,7 @@ export function Button({ variant = "glass", className = "", soon, children, onCl
     <button
       type="button"
       {...rest}
-      aria-disabled={soon || undefined}
+      aria-disabled={soon || rest["aria-disabled"] || undefined}
       className={`btn btn-${variant} ${soon ? "is-soon" : ""} ${className}`}
       onClick={soon ? undefined : onClick}
     >

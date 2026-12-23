@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HelpDialog } from "../components/cf/HelpPanel";
 import { Button, Segmented } from "../components/glass/Glass";
 import { CopyIcon, TrashIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
@@ -25,7 +26,10 @@ function legacyCopy(text: string): boolean {
 }
 
 export function ConsoleView() {
-  const { logs, clearLogs, launch } = useLauncher();
+  const { logs, clearLogs, launch, selected, instances } = useLauncher();
+  const [helping, setHelping] = useState(false);
+  // The instance that is running, or the one chosen on Play.
+  const subject = launch.phase === "idle" ? selected : instances.find((i) => i.id === launch.instanceId) ?? selected;
   const { language } = useLanguage();
   const [filter, setFilter] = useState<Filter>("all");
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
@@ -74,6 +78,7 @@ export function ConsoleView() {
               { value: "error", label: tx(language, "Error", "Errores") },
             ]}
           />
+          <Button onClick={() => setHelping(true)} disabled={!subject}>{tx(language, "Diagnosis", "Diagnóstico")}</Button>
           <Button data-copy={copied ?? undefined} onClick={() => void copy()} disabled={shown.length === 0}>
             <CopyIcon width={16} height={16} /> <span role="status">{copied === "ok" ? tx(language, "Copied", "Copiado") : copied === "fail" ? tx(language, "Copy failed", "No se pudo copiar") : tx(language, "Copy", "Copiar")}</span>
           </Button>
@@ -82,6 +87,7 @@ export function ConsoleView() {
           </Button>
         </div>
       </header>
+      {helping && subject && <HelpDialog target={{ kind: "instance", id: subject.id, name: subject.name }} onClose={() => setHelping(false)} />}
 
       <div
         ref={box}

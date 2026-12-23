@@ -6,6 +6,7 @@
  */
 import { createMockCf } from "./mockCf";
 import { mockControl } from "./mockControl";
+import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
 import { mockSkin } from "./mockSkin";
 import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
@@ -69,6 +70,9 @@ import type {
   Unread,
   WorldBackup,
   JavaPrefetch,
+  CrashReport,
+  RamAdvice,
+  TargetKind,
 } from "./types";
 
 export interface GameSettingsPayload {
@@ -522,6 +526,36 @@ const mockBackend = {
     devFail("server_backup_now");
     return mockPanel.copy();
   },
+  diagnose: async (kind: TargetKind, id: string, _lines: string[]): Promise<CrashReport> => {
+    await mockDelay(600);
+    devFail("diagnose");
+    const loader = kind === "server" ? mockServers.find((s) => s.id === id)?.loader : mockInstances.find((i) => i.id === id)?.loader;
+    return mockDiagnosis(kind, loader === "vanilla");
+  },
+  diagExport: async (_kind: TargetKind, _id: string, _lines: string[], _names: string[], _dest: string): Promise<number> => {
+    await mockDelay(900);
+    devFail("diag_export");
+    return 5;
+  },
+  saveZip: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
+  ramAdvice: async (kind: TargetKind, id: string): Promise<RamAdvice> => {
+    devFail("ram_advice");
+    const total = await mockBackend.systemRamMb();
+    if (kind === "server") {
+      const s = mockServers.find((x) => x.id === id);
+      if (!s) throw new Error(`Server ${id} not found`);
+      const src = mockInstances.find((i) => i.id === s.sourceInstanceId);
+      return mockRamAdvice(total, src?.modCount ?? 0, s.ramMb, src ? { id: src.id, name: src.name, ramMb: src.ramMb } : null);
+    }
+    const inst = mockInstances.find((i) => i.id === id);
+    if (!inst) throw new Error(`Instance ${id} not found`);
+    const srv = mockServers.find((x) => x.sourceInstanceId === id);
+    return mockRamAdvice(total, inst.modCount, inst.ramMb, srv ? { id: srv.id, name: srv.name, ramMb: srv.ramMb } : null);
+  },
+  serverSetRam: async (id: string, ramMb: number): Promise<void> => {
+    const s = mockServers.find((x) => x.id === id);
+    if (s) s.ramMb = ramMb;
+  },
   serverSetBackupHours: async (id: string, hours: number): Promise<void> => {
     devFail("server_set_backup_hours");
     const s = mockServers.find((x) => x.id === id);
@@ -893,6 +927,16 @@ const real = {
     const r = await save({ defaultPath: defaultName, filters: [{ name: "Litoral instance", extensions: ["litoralpack"] }] });
     return typeof r === "string" ? r : null;
   },
+  diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
+  diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], dest: string) =>
+    tauriInvoke<number>("diag_export", { kind, id, lines, names, dest }),
+  saveZip: async (defaultName: string): Promise<string | null> => {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const r = await save({ defaultPath: defaultName, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  ramAdvice: (kind: TargetKind, id: string) => tauriInvoke<RamAdvice>("ram_advice", { kind, id }),
+  serverSetRam: (id: string, ramMb: number) => tauriInvoke<void>("server_set_ram", { id, ramMb }),
   exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
     tauriInvoke<ExportSummary>("export_instance", { instanceId, dest, includeWorlds, includePersonal }),
   perfRecommend: (id: string) => tauriInvoke<PerfRec[]>("perf_recommend", { id }),
@@ -1024,6 +1068,11 @@ const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
   };
 
 export const ipc = {
+  diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
+  diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
+  saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
+  ramAdvice: wrap((kind: TargetKind, id: string) => backend().ramAdvice(kind, id)),
+  serverSetRam: wrap((id: string, ramMb: number) => backend().serverSetRam(id, ramMb)),
   listInstances: wrap(() => backend().listInstances()),
   createInstance: wrap((n: NewInstance) => backend().createInstance(n)),
   deleteInstance: wrap((id: string) => backend().deleteInstance(id)),

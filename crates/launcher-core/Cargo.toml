@@ -21,5 +21,6 @@ tracing.workspace = true
 dirs.workspace = true
 sysinfo.workspace = true
 zip.workspace = true
+regex = "1"
 async-trait.workspace = true
 litoral-relay = { path = "../litoral-relay", default-features = false }

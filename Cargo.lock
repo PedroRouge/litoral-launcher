@@ -2101,6 +2101,7 @@ dependencies = [
  "hex",
  "litoral-relay",
  "md-5",
+ "regex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

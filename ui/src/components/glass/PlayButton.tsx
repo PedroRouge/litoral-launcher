@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { CSSProperties } from "react";
+import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ArrowRight, PlayIcon } from "./Icons";
@@ -12,6 +14,8 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   const busyElsewhere = launch.phase !== "idle" && !mine;
   const phase = launch.phase;
   const pct = launch.phase === "idle" ? 0 : Math.round(launch.progress * 100);
+  const [helping, setHelping] = useState(false);
+  const name = instances.find((i) => i.id === instanceId)?.name ?? "";
 
   let label = "PLAY";
   let status = tx(language, "Ready to launch", "Listo para iniciar");
@@ -64,9 +68,14 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp2" title={status}>{status}</span>
           </p>
-          <button type="button" className="link link-err" onClick={() => setView("console")}>
-            {tx(language, "View console", "Ver consola")} <ArrowRight />
-          </button>
+          <div className="play-fail-links">
+            <button type="button" className="link link-err" onClick={() => setHelping(true)}>
+              {tx(language, "Why?", "¿Por qué?")}
+            </button>
+            <button type="button" className="link link-err" onClick={() => setView("console")}>
+              {tx(language, "View console", "Ver consola")} <ArrowRight />
+            </button>
+          </div>
         </div>
       ) : (
         <p className="play-status" data-tone={tone} role="status" title={detail ? `${status} ${detail}` : undefined}>
@@ -77,6 +86,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </span>
         </p>
       )}
+      {helping && <HelpDialog target={{ kind: "instance", id: instanceId, name }} onClose={() => setHelping(false)} />}
     </div>
   );
 }

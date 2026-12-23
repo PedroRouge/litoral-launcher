@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { RamAdvice } from "../components/cf/RamAdvice";
 import { InstanceCard } from "../components/glass/InstanceCard";
 import { ArrowRight } from "../components/glass/Icons";
 import { PlayButton } from "../components/glass/PlayButton";
@@ -55,12 +56,15 @@ export function PlayView() {
           </div>
         </div>
         <div className="hero-bar">
-          <RamSlider
-            valueMb={selected.ramMb}
-            totalMb={totalRamMb}
-            disabled={active}
-            onChange={(mb) => setRam(selected.id, mb)}
-          />
+          <div className="ram-col">
+            <RamSlider
+              valueMb={selected.ramMb}
+              totalMb={totalRamMb}
+              disabled={active}
+              onChange={(mb) => setRam(selected.id, mb)}
+            />
+            <RamAdvice quiet key={selected.id} kind="instance" id={selected.id} currentMb={selected.ramMb} disabled={active} />
+          </div>
           <PlayButton instanceId={selected.id} />
         </div>
       </section>

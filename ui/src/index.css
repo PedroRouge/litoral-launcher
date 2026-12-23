@@ -853,3 +853,26 @@ button.pcard:active { transform: scale(0.985); }
 .join-head { margin-top: 14px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .join-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr)); gap: 3px 16px; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); }
 .join-list li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Diagnosis and memory advice */
+.ram-col { width: min(300px, 50%); min-width: 0; }
+.ram-col .ram { width: 100%; }
+.ram-advice { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
+.ram-advice .link { margin-left: 10px; font-size: inherit; color: var(--green-ink); font-weight: 700; }
+.ram-advice-warn { color: var(--warn); }
+.help { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.help-finding { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
+.help-finding + .help-finding { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.help-finding h3 { font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--ink); }
+.help-finding > p { max-width: 68ch; }
+.help-mods { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.help-mods code { font-family: var(--font-mono); font-size: 12px; color: var(--ink); background: rgba(255, 255, 255, 0.1); border-radius: 6px; padding: 2px 7px; }
+.help-finding details, .help-finding > pre { align-self: stretch; }
+.help-finding summary { cursor: pointer; font-size: 12.5px; }
+.help-finding pre { margin-top: 6px; max-height: 150px; overflow: auto; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; padding: 10px; border-radius: 10px; background: rgba(6, 7, 8, 0.55); border: 1px solid var(--line); user-select: text; }
+.help-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.help-foot small { flex-basis: 100%; font-size: 12px; color: var(--ink-3); }
+.play-fail-links { display: flex; justify-content: center; gap: 14px; }
+.ram-advice:focus:not(:focus-visible) { outline: none; }
+.ram-advice .link.ram-advice-partner { margin-left: 0; }
+.btn[aria-disabled="true"]:not(.is-soon), .ram-advice .link[aria-disabled="true"] { opacity: 0.42; }
