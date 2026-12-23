@@ -143,6 +143,11 @@ finally {
   Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 }
 
+Step 'Building the setup window (litoral-installer)'
+Invoke-Checked 'installer build' { cargo build --release -p litoral-installer --features custom-protocol }
+$setupExe = Join-Path $root 'target\release\litoral-installer.exe'
+if (-not (Test-Path $setupExe)) { Fail "Setup window build not found at $setupExe." }
+
 # --- 3. artifacts + latest.json ---------------------------------------------
 Step 'Collecting artifacts'
 $nsisDir = Join-Path $root 'target\release\bundle\nsis'
@@ -157,6 +162,9 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $assetName = "Litoral-Launcher_${Version}_x64-setup.exe"
 Copy-Item $setup.FullName (Join-Path $out $assetName) -Force
 Copy-Item $sig.FullName (Join-Path $out "$assetName.sig") -Force
+# Stable name: the website's /download always serves this one.
+$bootstrapName = 'Litoral-Launcher-Setup.exe'
+Copy-Item $setupExe (Join-Path $out $bootstrapName) -Force
 
 $signature = ([System.IO.File]::ReadAllText($sig.FullName)).Trim()
 $latest = [ordered]@{
@@ -183,7 +191,7 @@ if ($DryRun) {
 
 Step "Creating GitHub release $tag"
 Invoke-Checked 'gh release create' {
-  gh release create $tag (Join-Path $out $assetName) (Join-Path $out "$assetName.sig") $latestPath `
+  gh release create $tag (Join-Path $out $assetName) (Join-Path $out "$assetName.sig") (Join-Path $out $bootstrapName) $latestPath `
     --repo $Repo --title "Litoral Launcher $Version" --notes $Notes
 }
 Write-Host "Released ${tag}: https://github.com/$Repo/releases/tag/$tag" -ForegroundColor Green
