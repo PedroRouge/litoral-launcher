@@ -46,6 +46,7 @@ export function CallControls({ small = false, children }: { small?: boolean; chi
           <HangUpIcon width={size} height={size} />
           <span>{t("Decline", "Rechazar")}</span>
         </button>
+        {children}
       </div>
     );
   }

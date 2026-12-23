@@ -307,7 +307,7 @@ html.tauri .window { width: 100%; height: 100%; }
 .switch[data-on="true"] .switch-knob { transform: translateX(18px); }
 
 .input { height: 36px; padding: 0 12px; border-radius: 10px; font-size: 16px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); outline: none; width: 100%; transition: border-color 0.15s, background 0.15s; }
-.input:focus { border-color: rgba(212, 255, 0, 0.6); background: rgba(0, 0, 0, 0.4); box-shadow: 0 0 0 3px rgba(212, 255, 0, 0.18); }
+.input:focus { border-color: rgba(212, 255, 0, 0.6); background-color: rgba(0, 0, 0, 0.4); box-shadow: 0 0 0 3px rgba(212, 255, 0, 0.18); }
 .input::placeholder { color: var(--ink-3); }
 .path-ctl { flex: 0 0 min(360px, 52%); min-width: 0; display: flex; gap: 8px; }
 .path-ctl .input { flex: 1; min-width: 0; width: auto; font-size: 12px; text-overflow: ellipsis; }

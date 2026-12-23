@@ -15,7 +15,7 @@ const tone = (name: string) => [...name.toLowerCase()].reduce((h, c) => (h * 31 
 export function CallStage() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { call, setStage } = useCall();
+  const { call, setStage, retry } = useCall();
   const people = useCallPeople();
   const two = people.length <= 2;
   const failed = call.members.find((m) => m.state === "failed");
@@ -29,6 +29,9 @@ export function CallStage() {
               <SkinHead name={p.name} size={two ? 112 : 72} skin={p.skin} />
             </span>
             {p.state !== "connected" && <span className="ctile-status">{call.phase === "incoming" ? t("Is calling you", "Te está llamando") : p.status}</span>}
+            {p.state === "failed" && (
+              <button type="button" className="cbtn cbtn-text ctile-retry" aria-label={t(`Try again with ${p.name}`, `Reintentar con ${p.name}`)} onClick={() => retry(p.name)}>{t("Try again", "Reintentar")}</button>
+            )}
             <span className="ctile-name">
               {p.me ? t("You", "Vos") : p.name}
               <span className="sr-only">{`: ${p.status}${p.talking ? t(", talking", ", hablando") : ""}`}</span>

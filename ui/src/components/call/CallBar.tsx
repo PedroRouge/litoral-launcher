@@ -12,7 +12,7 @@ import "./call.css";
 export function CallBar() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { call, stage, setStage } = useCall();
+  const { call, stage, setStage, retry } = useCall();
   const { view, openChat } = useLauncher();
   const people = useCallPeople();
   if (call.phase === "idle" || (view === "chat" && stage)) return null;
@@ -44,7 +44,7 @@ export function CallBar() {
         <CallControls small />
       </div>
       <p className="sr-only" role="status">{incoming ? t(`${call.from} is calling you`, `${call.from} te está llamando`) : ""}</p>
-      {failed?.reason && <p className="call-fail" role="alert">{failText(language, failed.username, failed.reason)}</p>}
+      {failed?.reason && <p className="call-fail" role="alert">{failText(language, failed.username, failed.reason)} <button type="button" className="clink" onClick={() => retry(failed.username)}>{t("Try again", "Reintentar")}</button></p>}
     </div>
   );
 }

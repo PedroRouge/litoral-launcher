@@ -39,7 +39,12 @@ interface CallCtx {
   hangUp: () => void;
   setMuted: (on: boolean) => void;
   setDeafened: (on: boolean) => void;
+  /** Tries again with someone who did not connect. */
+  retry: (username: string) => void;
 }
+
+/** Where the focus goes when the button that was pressed disappears, best first. */
+const FOCUS_NEXT = [".cbtn-accept", ".cctl button", ".conv-call:not(:disabled)", ".chat-back", "[data-chat]"];
 
 const Ctx = createContext<CallCtx | null>(null);
 
@@ -120,6 +125,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState(false);
   const [pttError, setPttError] = useState(false);
   const [dialing, setDialing] = useState(0);
+  /** The button just pressed, while it may still disappear. */
+  const pressed = useRef<Element | null>(null);
 
   const setPrefs = useCallback((p: Partial<CallPrefs>) => {
     setAll((old) => {
@@ -205,6 +212,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
   }, [engine, pttKey, prefs.ptt]);
 
+  // Follows the pressed button until it is gone; it never takes the focus from somewhere else.
+  useEffect(() => {
+    const from = pressed.current;
+    if (!from || call.busy) return;
+    const at = document.activeElement;
+    // Still there and usable: the change that removes it may come with a later poll.
+    if (at === from && from.isConnected && !(from as HTMLButtonElement).disabled) return;
+    pressed.current = null;
+    if (at && at !== from && at !== document.body) return;
+    FOCUS_NEXT.map((s) => document.querySelector<HTMLElement>(s)).find(Boolean)?.focus();
+  }, [call, stage]);
+
+  /** Every action here can remove or disable the button that started it. */
+  const act = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
+    pressed.current = document.activeElement;
+    run(...args);
+  };
+
   const value: CallCtx = {
     call,
     talking,
@@ -216,10 +241,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
     canPickSpeaker: canPickSpeaker(),
     pttError,
     stage,
-    setStage,
-    dial: (username) => void engine.start(username).then(() => setDialing((n) => n + 1)),
-    accept: () => void engine.accept(),
-    hangUp: () => void engine.hangUp(),
+    setStage: act(setStage),
+    dial: act((username: string) => void engine.start(username).then(() => setDialing((n) => n + 1))),
+    accept: act(() => void engine.accept()),
+    hangUp: act(() => void engine.hangUp()),
+    retry: act((username: string) => engine.retry(username)),
     setMuted: (on) => engine.setMuted(on),
     setDeafened: (on) => engine.setDeafened(on),
   };

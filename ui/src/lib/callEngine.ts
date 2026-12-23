@@ -272,13 +272,25 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.publish();
   }
 
+  /** Starts over with someone who did not connect. Either side may do it: the other one rebuilds on the new offer. */
+  retry(username: string): void {
+    const member = this.call?.members.find((m) => m.username === username && m.state === "joined");
+    if (!member || this.call?.state !== "joined") return;
+    this.closePeer(username);
+    void this.negotiate(username, this.openPeer(member), "offer");
+    this.publish();
+  }
+
   private async receive(s: CallSignal): Promise<void> {
     let peer = this.peers.get(s.from);
     if (!peer) return;
     try {
       if (s.kind === "offer") {
+        const unanswered = !!peer.pc.localDescription && !peer.pc.remoteDescription;
+        // Both started over at once: the offer of the side that normally makes it wins.
+        if (unanswered && shouldOffer(this.deps.me(), s.from) && this.now() - peer.since <= CONNECT_MS) return;
         // A second offer means they are starting over.
-        if (peer.pc.remoteDescription) {
+        if (unanswered || peer.pc.remoteDescription) {
           const member = { username: s.from, state: "joined" as const, joinedAt: peer.joinedAt };
           this.closePeer(s.from);
           peer = this.openPeer(member);

@@ -29,8 +29,9 @@ function dayLabel(language: "en" | "es", seconds: number): string {
 function CallButton({ peer, online }: { peer: string; online: boolean }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { call, dial, setStage } = useCall();
+  const { call, stage, dial, setStage } = useCall();
   if (call.members.some((m) => m.username === peer) || call.from === peer) {
+    if (stage) return null;
     return <Button className="conv-call" onClick={() => setStage(true)}><PhoneIcon width={16} height={16} />{t("Open call", "Ver llamada")}</Button>;
   }
   if (call.phase === "incoming") return null;
