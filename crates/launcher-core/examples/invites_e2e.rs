@@ -49,23 +49,32 @@ async fn main() {
     let (ltx, mut lrx) = mpsc::unbounded_channel();
     let game = core.launch_with(&inst.id, session, api.jvm_args(), ltx).await.expect("launch");
     println!("game started, pid {}", game.pid());
+    let title_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let problems = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (t2, p2) = (title_up.clone(), problems.clone());
     tokio::spawn(async move {
         while let Some(l) = lrx.recv().await {
             let t = l.line.to_lowercase();
-            if t.contains("litoral") || t.contains("fabric") || t.contains("exception") || t.contains("error") {
-                println!("  [game] {}", l.line);
+            // the sound engine starts once the resource reload that precedes the title screen is done
+            if t.contains("sound engine started") { t2.store(true, std::sync::atomic::Ordering::SeqCst); }
+            if t.contains("mixin") && (t.contains("error") || t.contains("fail") || t.contains("invalid")) || t.contains("exception") || t.contains("crash") {
+                p2.lock().unwrap().push(l.line.clone());
             }
         }
     });
     for _ in 0..90 {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if hits.lock().unwrap().iter().any(|h| h == "GET /v1/state") { break; }
+        if title_up.load(std::sync::atomic::Ordering::SeqCst) { break; }
     }
+    // a few seconds on the title screen, so its mixin and the tick hook run
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    println!("title screen reached: {}", title_up.load(std::sync::atomic::Ordering::SeqCst));
+    println!("problems in the game log: {:?}", problems.lock().unwrap());
     let seen = hits.lock().unwrap().clone();
     println!("mod calls: {seen:?}");
     let _ = game.kill();
     drop(api);
-    if seen.iter().any(|h| h == "GET /v1/state") {
+    if title_up.load(std::sync::atomic::Ordering::SeqCst) && problems.lock().unwrap().is_empty() && seen.iter().any(|h| h == "GET /v1/state") {
         println!("E2E OK: the mod ran inside the game and reached the launcher");
     } else {
         println!("E2E FAILED: the mod never called the launcher");
