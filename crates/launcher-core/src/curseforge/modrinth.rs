@@ -128,17 +128,17 @@ fn best<'a>(list: &'a [Value]) -> Option<&'a Value> {
 }
 
 impl LauncherCore {
-    async fn mr_get(&self, path_and_query: &str) -> Result<Value> {
+    pub(crate) async fn mr_get(&self, path_and_query: &str) -> Result<Value> {
         let url = format!("{}{}", self.modrinth_base, path_and_query);
-        let resp = self.downloader.client().get(&url).send().await.map_err(|e| Error::Invalid(format!("could not reach Modrinth: {e}")))?;
-        let status = resp.status();
-        if status.as_u16() == 404 {
-            return Err(Error::Invalid("Modrinth has no such project or version".into()));
-        }
-        if !status.is_success() {
-            return Err(Error::Invalid(format!("Modrinth answered {status}")));
-        }
-        resp.json::<Value>().await.map_err(|e| Error::Invalid(format!("unexpected answer from Modrinth: {e}")))
+        let bytes = self.downloader.fetch_bytes(&url).await.map_err(|e| match &e {
+            Error::Http(h) if h.status().is_some_and(|s| s.as_u16() == 404) => Error::Invalid("Modrinth has no such project or version".into()),
+            Error::Http(h) => match h.status() {
+                Some(status) => Error::Invalid(format!("Modrinth answered {status}")),
+                None => Error::Invalid(format!("could not reach Modrinth: {e}")),
+            },
+            _ => e,
+        })?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::Invalid(format!("unexpected answer from Modrinth: {e}")))
     }
 
     pub async fn mr_search(

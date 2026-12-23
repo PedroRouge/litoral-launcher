@@ -30,6 +30,7 @@ use crate::paths::Paths;
 use crate::util::write_atomic;
 use crate::LauncherCore;
 
+mod mirror;
 mod portable;
 mod modrinth;
 mod updates;
@@ -59,7 +60,7 @@ const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_EXTRACT_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 const MAX_EXTRACT_ENTRIES: u32 = 200_000;
 const KEY_URL: &str = "https://console.curseforge.com/";
-const DOWNLOAD_HOSTS: &[&str] = &["forgecdn.net", "curseforge.com", "cursecdn.com"];
+pub(crate) const DOWNLOAD_HOSTS: &[&str] = &["forgecdn.net", "curseforge.com", "cursecdn.com"];
 const MRPACK_HOSTS: &[&str] = &["cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"];
 
 // ---------------------------------------------------------------------------
@@ -711,8 +712,17 @@ impl CfClient {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_success() {
-                        let bytes = resp.bytes().await?;
-                        return Ok(serde_json::from_slice(&bytes)?);
+                        // A connection that drops mid-body is as transient as one that never opens.
+                        match resp.bytes().await {
+                            Ok(bytes) => return Ok(serde_json::from_slice(&bytes)?),
+                            Err(e) if attempt + 1 < MAX_ATTEMPTS => {
+                                tracing::warn!("curseforge answer cut short ({e}), retrying");
+                                tokio::time::sleep(wait).await;
+                                attempt += 1;
+                                continue;
+                            }
+                            Err(e) => return Err(e.into()),
+                        }
                     }
                     match status.as_u16() {
                         401 | 403 => return Err(key_invalid()),
@@ -733,7 +743,7 @@ impl CfClient {
                         other => return Err(Error::cf(&format!("curseforge_http_{other}"), "request rejected")),
                     }
                 }
-                Err(e) if (e.is_timeout() || e.is_connect()) && attempt + 1 < MAX_ATTEMPTS => {
+                Err(e) if (e.is_timeout() || e.is_connect() || e.is_request()) && attempt + 1 < MAX_ATTEMPTS => {
                     tracing::warn!("curseforge request failed ({e}), retrying");
                     tokio::time::sleep(wait).await;
                     attempt += 1;
@@ -905,12 +915,18 @@ impl CfClient {
         Ok(v.get("data").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
     }
 
+    /// File id of the server pack the author published for this modpack file.
+    pub(crate) async fn server_pack_id(&self, project_id: u32, file_id: u32) -> Result<Option<u32>> {
+        let v = self.call(Method::GET, &format!("/mods/{project_id}/files/{file_id}"), &[], None).await?;
+        Ok(v["data"]["serverPackFileId"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0))
+    }
+
     pub async fn compatible_file(&self, project_id: u32, mc: &str, loader: Loader) -> Result<Option<CfFile>> {
         let files = self.list_files(project_id, Some(mc), Some(loader)).await?;
         Ok(select_compatible(&files, mc, loader).cloned())
     }
 
-    fn check_cdn(&self, url: &str, hosts: &[&str]) -> Result<()> {
+    pub(crate) fn check_cdn(&self, url: &str, hosts: &[&str]) -> Result<()> {
         if self.inner.allow_any_host.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -1198,7 +1214,7 @@ fn zip_read_entry(zip_path: &Path, name: &str) -> Result<Vec<u8>> {
 
 /// Extract `<prefix>/...` into `dest`. Any entry that would escape `dest` aborts the whole
 /// extraction (zip-slip); symlinks are skipped; total size and entry count are capped.
-fn zip_extract_prefix(zip_path: &Path, prefix: &str, dest: &Path) -> Result<u32> {
+pub(crate) fn zip_extract_prefix(zip_path: &Path, prefix: &str, dest: &Path) -> Result<u32> {
     let prefix = prefix.trim_matches('/');
     if prefix.is_empty() {
         return Err(Error::Invalid("empty overrides folder".into()));
@@ -1521,7 +1537,15 @@ impl LauncherCore {
                 },
             ));
         }
-        let failures = self.downloader.download_all_lenient(tasks, tracker).await;
+        let mut failures = self.downloader.download_all_lenient(tasks, tracker.clone()).await;
+        if !failures.is_empty() {
+            // Throttled CDN or a flaky line: one calmer pass over what is left.
+            let again = failures.into_iter().map(|(t, _)| t).collect();
+            failures = self.downloader.gentle().download_all_lenient(again, tracker).await;
+        }
+        // Failed or author-blocked files that are also published on Modrinth come from there.
+        let failures = self.mirror_failures(failures).await;
+        self.mirror_blocked(game_dir, &mut out, &mut accepted).await;
         let failed_paths: HashMap<PathBuf, String> =
             failures.into_iter().map(|(t, e)| (t.path, e.to_string())).collect();
         for (path, m) in accepted {
@@ -1681,7 +1705,10 @@ impl LauncherCore {
             )
             .await?;
         let res = self.install_pack_zip(&zip_path, project_id, &pack_file, name, tx).await;
-        let _ = tokio::fs::remove_file(&zip_path).await;
+        // Kept after a failure so that trying again does not download it again.
+        if res.is_ok() {
+            let _ = tokio::fs::remove_file(&zip_path).await;
+        }
         res
     }
 
@@ -1727,7 +1754,7 @@ impl LauncherCore {
                 failed_files: failed,
             }),
             Err(e) => {
-                let _ = instance::delete(&self.paths, &inst.id).await;
+                self.discard_failed_install(&inst.id).await;
                 Err(e)
             }
         }
@@ -1826,7 +1853,7 @@ impl LauncherCore {
                 failed_files: failed,
             }),
             Err(e) => {
-                let _ = instance::delete(&self.paths, &inst.id).await;
+                self.discard_failed_install(&inst.id).await;
                 Err(e)
             }
         }
@@ -1843,6 +1870,7 @@ impl LauncherCore {
         let mut tasks = Vec::new();
         let mut failed = Vec::new();
         let mut meta: Vec<(PathBuf, String)> = Vec::new();
+        let mut spares: HashMap<PathBuf, Vec<String>> = HashMap::new();
         for f in &index.files {
             if f.env.as_ref().and_then(|e| e.client.as_deref()) == Some("unsupported") {
                 continue;
@@ -1866,6 +1894,8 @@ impl LauncherCore {
                 continue;
             }
             meta.push((target.clone(), label));
+            let rest: Vec<String> = f.downloads.iter().skip(1).filter(|u| self.cf.check_cdn(u, MRPACK_HOSTS).is_ok()).cloned().collect();
+            spares.insert(target.clone(), rest);
             tasks.push(DownloadTask {
                 url,
                 path: target,
@@ -1874,7 +1904,22 @@ impl LauncherCore {
             });
         }
         let total = tasks.len() as u32;
-        let failures = self.downloader.download_all_lenient(tasks, Tracker::new("mods", tx.clone())).await;
+        let tracker = Tracker::new("mods", tx.clone());
+        let mut failures = self.downloader.download_all_lenient(tasks, tracker.clone()).await;
+        // Second pass: the next listed mirror, or the same address again more calmly.
+        if !failures.is_empty() {
+            let again = failures
+                .into_iter()
+                .map(|(mut t, _)| {
+                    if let Some(u) = spares.get_mut(&t.path).filter(|v| !v.is_empty()).map(|v| v.remove(0)) {
+                        t.url = u;
+                    }
+                    t
+                })
+                .collect();
+            failures = self.downloader.gentle().download_all_lenient(again, tracker).await;
+        }
+        let failures = self.mirror_failures(failures).await;
         let mut bad = 0u32;
         for (t, e) in failures {
             bad += 1;
@@ -2204,7 +2249,7 @@ mod tests {
         let srv = mock::start(handler).await;
         let dir = tmp("core");
         let cf = CfClient::with_base(&srv.base, &dir, key).unwrap();
-        let core = LauncherCore::new(Some(dir.clone())).await.unwrap().with_curseforge(cf);
+        let core = LauncherCore::new(Some(dir.clone())).await.unwrap().with_curseforge(cf).with_modrinth_base(&srv.base);
         (core, srv, dir)
     }
 
@@ -2744,6 +2789,45 @@ mod tests {
         assert_eq!(std::fs::read(game.join("mods/sodium.jar")).unwrap(), b"sodium");
         assert!(game.join("config/x.toml").is_file() && game.join("shaders.txt").is_file());
         assert!(!game.join("mods/serveronly.jar").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_author_blocked_file_that_is_on_modrinth_comes_from_there() {
+        let base: Arc<StdMutex<String>> = Arc::default();
+        let b2 = base.clone();
+        let sha = sha1_hex(b"jar-body");
+        let s2 = sha.clone();
+        let (core, srv, dir) = core_with(
+            move |r: &Req| match r.path.as_str() {
+                "/version_files" => Resp::json(json!({ s2.clone(): { "files": [{ "url": format!("{}/mr.jar", b2.lock().unwrap()), "hashes": { "sha1": s2.clone() } }] } })),
+                "/mr.jar" => Resp::bytes(b"jar-body".to_vec()),
+                _ => Resp::status(404),
+            },
+            Some("k"),
+        )
+        .await;
+        *base.lock().unwrap() = srv.base.clone();
+        let inst = core.create_instance("P", "1.21.1", Loader::Fabric, Some(1024)).await.unwrap();
+        let game = core.paths().game_dir(&inst.id).unwrap();
+        let blocked = |name: &str, sha1: String| BlockedFile {
+            project_id: 1,
+            file_id: 2,
+            name: name.into(),
+            file_name: format!("{name}.jar"),
+            website_url: String::new(),
+            sha1: Some(sha1),
+            folder: "mods".into(),
+        };
+        let mut placed = Placed { blocked: vec![blocked("here", sha), blocked("nowhere", "0".repeat(40))], ..Default::default() };
+        let mut accepted = Vec::new();
+
+        core.mirror_blocked(&game, &mut placed, &mut accepted).await;
+
+        assert_eq!(std::fs::read(game.join("mods/here.jar")).unwrap(), b"jar-body");
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(placed.blocked.len(), 1, "what Modrinth does not have stays manual");
+        assert_eq!(placed.blocked[0].name, "nowhere");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

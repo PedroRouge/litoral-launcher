@@ -871,7 +871,23 @@ where
     if tokio::time::timeout(Duration::from_secs(2), fwd).await.is_err() {
         tracing::warn!("install progress forwarder did not finish in time");
     }
+    if let Err(e) = &res {
+        log_install_error(app, instance_id.as_deref(), &e.to_string());
+    }
     res.map_err(err)
+}
+
+/// Keeps what made an install fail in `<data>/logs/install.log`, so it can still be read later.
+fn log_install_error(app: &AppHandle, instance_id: Option<&str>, message: &str) {
+    use std::io::Write;
+    let dir = core(app).paths().root().join("logs");
+    let line = format!("{} [{}] {message}\n", events::now_ms(), instance_id.unwrap_or("new pack"));
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(dir.join("install.log")))
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+    if let Err(e) = written {
+        tracing::warn!("could not write install.log: {e}");
+    }
 }
 
 fn emit_done(app: &AppHandle, instance_id: Option<String>, message: &str) {
@@ -1078,9 +1094,17 @@ pub async fn export_instance(
     Ok(crate::model::ExportSummary { path: r.path.to_string_lossy().to_string(), files: r.files, bytes: r.bytes })
 }
 
+/// The folder the player picked, or their Downloads folder when none was given.
+fn manual_dir(dir: &str) -> Result<std::path::PathBuf, String> {
+    if dir.is_empty() {
+        return dirs::download_dir().ok_or_else(|| "The Downloads folder was not found".to_string());
+    }
+    Ok(dir.into())
+}
+
 pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &str) -> Result<ManualImportResult, String> {
     let r = core(app)
-        .cf_import_manual_files(instance_id, std::path::Path::new(dir))
+        .cf_import_manual_files(instance_id, &manual_dir(dir)?)
         .await
         .map_err(err)?;
     Ok(ManualImportResult {

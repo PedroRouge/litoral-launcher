@@ -201,13 +201,10 @@ pub async fn create(
 
 pub async fn delete(paths: &Paths, id: &str) -> Result<()> {
     let dir = paths.instance_dir(id)?;
-    match tokio::fs::remove_dir_all(dir).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(Error::NotFound(format!("instance {id}")))
-        }
-        Err(e) => Err(e.into()),
+    if !tokio::fs::try_exists(&dir).await? {
+        return Err(Error::NotFound(format!("instance {id}")));
     }
+    crate::removal::remove_dir(paths, &dir).await
 }
 
 /// Update mutable fields. `id`, `created`, `playtime_secs` and `last_played` are

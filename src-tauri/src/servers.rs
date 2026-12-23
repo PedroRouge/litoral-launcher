@@ -45,6 +45,10 @@ pub struct ServerInfo {
     pub litoral_only: bool,
     pub max_players: u32,
     pub status: String,
+    /// `vanilla` | `fabric` | `forge` | `neoforge`
+    pub loader: String,
+    /// Client-only mods of the source instance that the server does not have.
+    pub skipped_mods: Vec<String>,
     /// Public address once "share" opened a tunnel to it.
     pub address: Option<String>,
 }
@@ -129,6 +133,8 @@ fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         litoral_only: s.litoral_only,
         max_players: s.max_players,
         status,
+        loader: s.loader.to_string(),
+        skipped_mods: s.skipped_mods,
         address,
     }
 }
@@ -149,10 +155,25 @@ fn is_active(app: &AppHandle, id: &str) -> bool {
     m.get(id).is_some_and(|e| e.status == "preparing" || e.handle.as_ref().is_some_and(|h| h.is_running()))
 }
 
-pub async fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
-    if is_active(app, id) {
-        return Err("Stop the server before deleting it".into());
+/// Stops a running server and waits for its process to exit: Windows keeps its files locked until then.
+async fn stop_and_wait(app: &AppHandle, id: &str) -> Result<(), String> {
+    let Ok(h) = handle_of(app, id) else { return Ok(()) };
+    let mut exit = h.exit_watch();
+    h.stop();
+    if tokio::time::timeout(Duration::from_secs(20), exit.wait_for(|v| v.is_some())).await.is_err() {
+        h.kill();
+        if tokio::time::timeout(Duration::from_secs(10), exit.wait_for(|v| v.is_some())).await.is_err() {
+            return Err("The server did not close. Close its Java process and try again.".into());
+        }
     }
+    Ok(())
+}
+
+pub async fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
+    if lock(&servers(app).inner).get(id).is_some_and(|e| e.status == "preparing") {
+        return Err("The server is still starting: wait a moment and try again".into());
+    }
+    stop_and_wait(app, id).await?;
     core(app).server_delete(id).await.map_err(err)?;
     lock(&servers(app).inner).remove(id);
     Ok(())

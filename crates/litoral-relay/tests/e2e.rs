@@ -91,13 +91,8 @@ async fn visitors_reach_the_local_server_through_the_relay() {
     t.stop();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!t.is_running());
-    // The public port closes with the tunnel.
-    assert!(TcpStream::connect(&addr).await.is_err() || {
-        let mut s = TcpStream::connect(&addr).await.unwrap();
-        s.write_all(b"ping:x").await.unwrap();
-        let mut b = [0u8; 8];
-        matches!(tokio::time::timeout(Duration::from_secs(1), s.read(&mut b)).await, Ok(Ok(0)) | Ok(Err(_)) | Err(_))
-    });
+    // The public port closes with the tunnel: nobody is left waiting on a dead address.
+    assert!(TcpStream::connect(&addr).await.is_err(), "the relay still listens after stop");
 }
 
 #[tokio::test]

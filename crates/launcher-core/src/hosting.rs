@@ -13,6 +13,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::download::Downloader;
 use crate::error::{Error, Result};
+use crate::instance::Loader;
+use crate::serverfiles;
 use crate::jvm_flags::{build_flags, JvmPreset};
 use crate::launch::{emit, pump, LogStream, LogTx};
 use crate::manifest::FileRef;
@@ -36,6 +38,18 @@ pub struct HostedServer {
     pub litoral_only: bool,
     pub max_players: u32,
     pub created_ms: u64,
+    /// Mod loader of the server; vanilla for servers made before loaders were supported.
+    #[serde(default = "vanilla")]
+    pub loader: Loader,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader_version: Option<String>,
+    /// Client-only mods of the instance that were left out of the server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_mods: Vec<String>,
+}
+
+fn vanilla() -> Loader {
+    Loader::Vanilla
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +61,9 @@ pub struct NewServer {
     pub litoral_only: bool,
     /// The host must accept Mojang's EULA (https://aka.ms/MinecraftEULA) before a server can run.
     pub accept_eula: bool,
+    /// Instance whose loader and mods the server is made from (`None` = plain Minecraft).
+    #[serde(default)]
+    pub instance_id: Option<String>,
 }
 
 fn servers_dir(paths: &Paths) -> PathBuf {
@@ -129,6 +146,9 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
             litoral_only: req.litoral_only,
             max_players: MAX_PLAYERS,
             created_ms: now_ms(),
+            loader: Loader::Vanilla,
+            loader_version: None,
+            skipped_mods: Vec::new(),
         };
         write_atomic(&dir.join("eula.txt"), b"# Accepted by the host in Litoral Launcher: https://aka.ms/MinecraftEULA\neula=true\n").await?;
         write_properties(&dir, &server).await?;
@@ -262,6 +282,12 @@ pub async fn access_mark_applied(paths: &Paths, id: &str) -> Result<()> {
     write_atomic(&access_path(&dir), &serde_json::to_vec_pretty(&a)?).await
 }
 
+/// Writes `server.json` and the matching `server.properties`.
+pub(crate) async fn save(dir: &Path, s: &HostedServer) -> Result<()> {
+    write_properties(dir, s).await?;
+    write_atomic(&dir.join("server.json"), &serde_json::to_vec_pretty(s)?).await
+}
+
 async fn write_properties(dir: &Path, s: &HostedServer) -> Result<()> {
     let wl = match tokio::fs::read(access_path(dir)).await {
         Ok(b) => serde_json::from_slice::<Access>(&b).map(|a| a.whitelist_enabled).unwrap_or(false),
@@ -292,19 +318,33 @@ pub async fn delete(paths: &Paths, id: &str) -> Result<()> {
     if !dir.join("server.json").exists() {
         return Err(Error::NotFound(format!("server {id}")));
     }
-    tokio::fs::remove_dir_all(dir).await?;
-    Ok(())
+    stop_leftovers(&dir, id).await;
+    crate::removal::remove_dir(paths, &dir).await
+}
+
+/// JVM property that marks which hosted server a process belongs to.
+fn marker(id: &str) -> String {
+    format!("-Dlitoral.server={id}")
+}
+
+/// Ends a Java process of this server that the launcher no longer controls: one that
+/// outlived a launcher that crashed or was closed by force, and still holds the files.
+pub async fn stop_leftovers(dir: &Path, id: &str) -> usize {
+    let (dir, mark) = (dir.to_path_buf(), marker(id));
+    tokio::task::spawn_blocking(move || crate::removal::kill_java(&dir, &mark)).await.unwrap_or(0)
 }
 
 /// Command line for `java`, without the executable. Exposed so the exact flags can be tested.
-pub fn java_args(s: &HostedServer, java_major: u32, authlib: Option<(&Path, &str)>) -> Vec<String> {
+pub fn java_args(s: &HostedServer, java_major: u32, authlib: Option<(&Path, &str)>, target: &[String]) -> Vec<String> {
     let mut args = build_flags(s.ram_mb, java_major, JvmPreset::Aikar, &[]);
     if s.litoral_only {
         if let Some((jar, api_root)) = authlib {
             args.push(format!("-javaagent:{}={}", jar.display(), api_root));
         }
     }
-    args.extend(["-jar".into(), "server.jar".into(), "nogui".into()]);
+    args.push(marker(&s.id));
+    args.extend(target.iter().cloned());
+    args.push("nogui".into());
     args
 }
 
@@ -364,12 +404,17 @@ pub async fn start(
     if !jar_path(&dir).exists() {
         return Err(Error::NotFound(format!("server.jar of {}", server.name)));
     }
+    let target = serverfiles::launch_target(&dir, server)
+        .ok_or_else(|| Error::NotFound(format!("{} server files of {}", server.loader, server.name)))?;
+    if stop_leftovers(&dir, &server.id).await > 0 {
+        emit(&log_tx, LogStream::Launcher, "Closed a previous process of this server that was still running".to_string());
+    }
     if server.litoral_only && authlib.is_none() {
         return Err(Error::Invalid("this server only accepts Litoral accounts, sign in with one to host it".into()));
     }
     // Keep the port in server.properties in step with server.json, in case a file was edited by hand.
     write_properties(&dir, server).await?;
-    let args = java_args(server, java_major, authlib);
+    let args = java_args(server, java_major, authlib, &target);
     emit(&log_tx, LogStream::Launcher, format!("Starting {} ({}) with {}", server.name, server.mc_version, java.display()));
 
     let mut cmd = tokio::process::Command::new(java);
@@ -456,7 +501,7 @@ mod tests {
     }
 
     fn new_req(name: &str, litoral_only: bool, eula: bool) -> NewServer {
-        NewServer { name: name.into(), mc_version: "1.20.1".into(), ram_mb: 2048, litoral_only, accept_eula: eula }
+        NewServer { name: name.into(), mc_version: "1.20.1".into(), ram_mb: 2048, litoral_only, accept_eula: eula, instance_id: None }
     }
 
     fn file_ref(url: String, bytes: &[u8]) -> FileRef {
@@ -476,12 +521,13 @@ mod tests {
 
     #[test]
     fn litoral_only_servers_get_the_agent_and_open_ones_do_not() {
-        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0 };
-        let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")));
+        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new() };
+        let jar: Vec<String> = vec!["-jar".into(), "server.jar".into()];
+        let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")), &jar);
         assert!(with.iter().any(|a| a == "-javaagent:/x/ali.jar=https://api.test/yggdrasil/"));
         assert_eq!(with[with.len() - 3..], ["-jar", "server.jar", "nogui"]);
         s.litoral_only = false;
-        assert!(!java_args(&s, 17, Some((Path::new("/x/ali.jar"), "r"))).iter().any(|a| a.starts_with("-javaagent")));
+        assert!(!java_args(&s, 17, Some((Path::new("/x/ali.jar"), "r")), &jar).iter().any(|a| a.starts_with("-javaagent")));
     }
 
     #[tokio::test]

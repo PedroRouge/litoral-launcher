@@ -8,6 +8,7 @@ pub mod auth;
 pub mod curseforge;
 pub mod download;
 pub mod error;
+pub mod forward;
 pub mod friends;
 pub mod hosting;
 pub mod tunnel;
@@ -24,6 +25,8 @@ mod mock;
 pub mod paths;
 pub mod system;
 pub mod yggdrasil;
+mod removal;
+pub mod serverfiles;
 mod util;
 
 use std::path::PathBuf;
@@ -88,12 +91,15 @@ impl LauncherCore {
         let client = reqwest::Client::builder()
             .user_agent(format!("{}/{}", launch::LAUNCHER_NAME, launch::LAUNCHER_VERSION))
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(300))
+            // No total timeout: a big pack on a slow line takes longer than any fixed limit.
+            // A transfer that stops sending data still fails.
+            .read_timeout(Duration::from_secs(60))
             .build()?;
         let cf = CfClient::new(paths.root())?;
+        let resume = paths.cache().join("resume");
         Ok(Self {
             paths,
-            downloader: Downloader::new(client),
+            downloader: Downloader::new(client).with_resume_dir(resume),
             cf,
             modrinth_base: curseforge::MODRINTH_API.to_string(),
             invites_mod: Arc::new(AtomicBool::new(false)),
@@ -349,15 +355,34 @@ impl LauncherCore {
         hosting::list(&self.paths).await
     }
 
-    /// Downloads the vanilla server jar of `req.mc_version` and sets the server up.
-    pub async fn server_create(&self, req: hosting::NewServer) -> Result<hosting::HostedServer> {
+    /// Sets a server up: the vanilla server jar and, when made from a modded instance, the
+    /// matching server loader and mods.
+    pub async fn server_create(&self, mut req: hosting::NewServer) -> Result<hosting::HostedServer> {
+        let source = match req.instance_id.as_deref() {
+            Some(id) => Some(instance::get(&self.paths, id).await?),
+            None => None,
+        };
+        if let Some(inst) = &source {
+            req.mc_version = inst.mc_version.clone();
+        }
         let version = manifest::load_version(&self.downloader, &self.paths, &req.mc_version).await?;
         let jar = version
             .downloads
             .server
             .clone()
             .ok_or_else(|| Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)))?;
-        hosting::create(&self.downloader, &self.paths, req, &jar).await
+        let server = hosting::create(&self.downloader, &self.paths, req, &jar).await?;
+        let Some(inst) = source.filter(|i| i.loader != Loader::Vanilla) else { return Ok(server) };
+        let id = server.id.clone();
+        let made = self.make_modded_server(server, &inst, &version).await;
+        if made.is_err() {
+            let dir = hosting::server_dir(&self.paths, &id)?;
+            hosting::stop_leftovers(&dir, &id).await;
+            if let Err(e) = removal::remove_dir(&self.paths, &dir).await {
+                tracing::warn!("could not remove the unfinished server {id}: {e}");
+            }
+        }
+        made
     }
 
     /// Deletes the folder and, if the launcher is linked to playit, the server's tunnel (best effort).
@@ -377,6 +402,8 @@ impl LauncherCore {
         } else {
             None
         };
+        // A loader whose files are missing (interrupted install, deleted by hand) is installed again.
+        self.ensure_server_loader(&server, &java.path).await?;
         let authlib = injector.as_deref().zip(api_root);
         hosting::start(&self.paths, &server, &java.path, java.major, authlib, log_tx).await
     }

@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use launcher_core::forward::{Forwarder, SHARE_PORT};
 use launcher_core::localapi::{ApiRequest, ApiResponse, Handler, LocalApi};
 use launcher_core::tunnel::{self, ClaimState, RunningDaemon};
 use launcher_core::{friends, yggdrasil, LauncherCore};
@@ -21,12 +22,16 @@ use crate::state::lock;
 const WORLD_TUNNEL: &str = "world";
 /// How long the player has to approve the tunnel program in the browser the first time.
 const LINK_WAIT: Duration = Duration::from_secs(100);
+/// How long to wait for the tunnel program to start carrying a tunnel.
+const TUNNEL_LOAD_WAIT: Duration = Duration::from_secs(25);
 /// Friends and invites are cached so a mod polling every few seconds does not hammer the server.
 const STATE_TTL: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub struct Shared {
     daemon: Mutex<Option<RunningDaemon>>,
+    /// Fixed local port the playit tunnel points at, whatever port the world is on.
+    forwarder: Mutex<Option<Arc<Forwarder>>>,
     /// Litoral's own tunnel, tried before playit.gg.
     relay: Mutex<Option<launcher_core::relay::RelayTunnel>>,
     cached: Mutex<Option<(Instant, Value)>>,
@@ -181,7 +186,9 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     if !tunnel::is_linked(core.paths()).await {
         link(app, &core, &api, shared, wait_for_link).await?;
     }
+    let port = forward_to(shared, port).await?;
     let running = lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
+    let mark = tunnel::log_mark(core.paths()).await;
     if !running {
         let exe = core
             .tunnel_daemon_path()
@@ -201,8 +208,25 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     let t = tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60))
         .await
         .map_err(|e| ApiResponse::error(502, "tunnel_failed", &e.to_string()))?;
+    if !running && !tunnel::wait_until_loaded(core.paths(), mark, TUNNEL_LOAD_WAIT).await {
+        events::emit_log(app, "[tunnel] The tunnel is taking longer than usual: the first connection may need a retry.", LogLevel::Info);
+    }
     events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
     Ok(t.address)
+}
+
+/// Points the fixed share port at the world on `port` and returns the fixed port.
+async fn forward_to(shared: &Shared, port: u16) -> Result<u16, ApiResponse> {
+    if let Some(f) = lock(&shared.forwarder).as_ref() {
+        f.set_target(port);
+        return Ok(f.port());
+    }
+    let f = Forwarder::start(SHARE_PORT, port)
+        .await
+        .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
+    let fixed = f.port();
+    *lock(&shared.forwarder) = Some(Arc::new(f));
+    Ok(fixed)
 }
 
 /// Opens (or re-points) the tunnel through the Litoral relay. The error text says why it was not used.

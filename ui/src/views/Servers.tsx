@@ -4,7 +4,7 @@ import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
-import { formatClock, formatGb } from "../lib/format";
+import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
@@ -38,7 +38,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (s: ServerInfo) => void }) {
-  const { totalRamMb, litoral } = useLauncher();
+  const { totalRamMb, litoral, instances } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [name, setName] = useState("");
@@ -49,6 +49,14 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
   const [eula, setEula] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [instanceId, setInstanceId] = useState("");
+  const source = instances.find((i) => i.id === instanceId) ?? null;
+  const modded = !!source && source.loader !== "vanilla";
+  const chooseSource = (id: string) => {
+    setInstanceId(id);
+    const inst = instances.find((i) => i.id === id);
+    if (inst) setRamMb(Math.max(inst.ramMb, inst.loader === "vanilla" ? 2048 : 4096));
+  };
   const cap = ramCapMb(totalRamMb);
 
   useEffect(() => {
@@ -70,7 +78,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
     setBusy(true);
     setErr(null);
     try {
-      onCreated(await ipc.serverCreate({ name: name.trim(), mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula }));
+      onCreated(await ipc.serverCreate({ name: name.trim(), mcVersion: source?.mcVersion ?? mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula, instanceId: source?.id ?? null }));
       onClose();
     } catch (x) {
       setErr(toAppError(x).message);
@@ -80,13 +88,14 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
 
   return (
     <Dialog
+      wide
       title={t("New server", "Nuevo servidor")}
       onClose={busy ? () => undefined : onClose}
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>{t("Cancel", "Cancelar")}</Button>
           <Button variant="primary" disabled={!valid} onClick={(e) => void submit(e as unknown as FormEvent)}>
-            {busy ? t("Downloading server", "Descargando servidor") : t("Create server", "Crear servidor")}
+            {busy ? (modded ? t("Installing server", "Instalando servidor") : t("Downloading server", "Descargando servidor")) : t("Create server", "Crear servidor")}
           </Button>
         </>
       }
@@ -95,11 +104,27 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
         <Field label={t("Name", "Nombre")}>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="off" aria-label={t("Server name", "Nombre del servidor")} disabled={busy} />
         </Field>
-        <Field label="Minecraft">
-          <select className="input" value={mcVersion} onChange={(e) => setMcVersion(e.target.value)} disabled={busy} aria-label="Minecraft version">
-            {releases.map((v) => <option key={v} value={v}>{v}</option>)}
+        <Field
+          label={t("Mods", "Mods")}
+          hint={modded
+            ? t("The server gets the same loader, mods and configs as this instance. To join, play with that instance.", "El servidor tendrá el mismo loader, mods y configuración que esta instancia. Para entrar, jugá con esa instancia.")
+            : t("A plain server only accepts games without required mods. For a modpack, pick its instance.", "Un servidor sin mods solo admite juegos sin mods obligatorios. Para un modpack, elegí su instancia.")}
+        >
+          <select className="input" value={instanceId} onChange={(e) => chooseSource(e.target.value)} disabled={busy} aria-label={t("Server mods", "Mods del servidor")}>
+            <option value="">{t("No mods (plain Minecraft)", "Sin mods (Minecraft normal)")}</option>
+            {instances.map((i) => <option key={i.id} value={i.id}>{`${i.name} · ${i.mcVersion} ${LOADER_LABEL[i.loader]}`}</option>)}
           </select>
         </Field>
+        {!source && (
+          <Field label="Minecraft">
+            <select className="input" value={mcVersion} onChange={(e) => setMcVersion(e.target.value)} disabled={busy} aria-label="Minecraft version">
+              {releases.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </Field>
+        )}
+        {busy && modded && (
+          <p className="field-hint" role="status">{t("Installing the loader and copying mods. This can take several minutes.", "Instalando el loader y copiando los mods. Puede tardar varios minutos.")}</p>
+        )}
         <RamSlider title={t("Memory", "Memoria")} valueMb={Math.min(ramMb, cap)} totalMb={totalRamMb} disabled={busy} onChange={setRamMb} />
         <label className="check-row">
           <input type="checkbox" checked={litoralOnly} disabled={busy} onChange={(e) => setLitoralOnly(e.target.checked)} />
@@ -156,8 +181,11 @@ function ServerCard({ s, active, onSelect, onAccess, onRemoved, onError }: {
       <div className="gcard-body">
         <div className="gcard-title">
           <strong title={s.name}>{s.name}</strong>
-          <span>v{s.mcVersion} &middot; {formatGb(s.ramMb)} &middot; {t("port", "puerto")} {s.port}</span>
+          <span>v{s.mcVersion}{s.loader !== "vanilla" && ` ${LOADER_LABEL[s.loader]}`} &middot; {formatGb(s.ramMb)} &middot; {t("port", "puerto")} {s.port}</span>
           <span>{s.litoralOnly ? t("Litoral accounts only", "Solo cuentas Litoral") : t("Open to any player", "Abierto a cualquier jugador")}</span>
+          {s.skippedMods.length > 0 && (
+            <span title={s.skippedMods.join("\n")}>{t(`Client-only mods left out: ${s.skippedMods.length}`, `Mods solo de cliente no incluidos: ${s.skippedMods.length}`)}</span>
+          )}
         </div>
         <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
       </div>
