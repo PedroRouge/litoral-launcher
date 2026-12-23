@@ -4,8 +4,6 @@
 use super::*;
 use futures::stream::{self, StreamExt};
 
-const MAX_BACKUPS: usize = 10;
-
 /// A newer compatible file for an installed mod / resource pack / shader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModUpdate {
@@ -37,43 +35,6 @@ pub struct ModUpdateResult {
     /// Backup set to pass to [`LauncherCore::cf_restore_mod_backup`]; absent when nothing changed.
     pub backup_id: Option<String>,
     pub blocked_files: Vec<BlockedFile>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModBackupInfo {
-    pub id: String,
-    /// Unix milliseconds.
-    pub created_ms: u64,
-    pub mods: Vec<InstalledMod>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct BackupManifest {
-    created_ms: u64,
-    #[serde(default)]
-    mods: Vec<InstalledMod>,
-    /// What replaced them, so a restore can remove the new jar.
-    #[serde(default)]
-    replaced_by: Vec<InstalledMod>,
-}
-
-fn backups_dir(paths: &Paths, instance_id: &str) -> Result<PathBuf> {
-    Ok(paths.instance_dir(instance_id)?.join("mod_backups"))
-}
-
-/// Backup ids are the decimal creation time; anything else is not ours.
-fn backup_dir(paths: &Paths, instance_id: &str, backup_id: &str) -> Result<PathBuf> {
-    if backup_id.is_empty() || backup_id.len() > 20 || !backup_id.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(Error::Invalid(format!("bad backup id: {backup_id}")));
-    }
-    Ok(backups_dir(paths, instance_id)?.join(backup_id))
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 impl LauncherCore {
@@ -153,38 +114,26 @@ impl LauncherCore {
         if updates.is_empty() {
             return Ok(ModUpdateResult { outcomes: vec![], backup_id: None, blocked_files: vec![] });
         }
-        let game_dir = self.paths.game_dir(instance_id)?;
-        let backup_id = now_ms().to_string();
-        let bdir = backup_dir(&self.paths, instance_id, &backup_id)?;
         let before: ModsFile = read_state(&mods_json(&self.paths, instance_id)?).await;
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
 
         let mut outcomes = Vec::new();
         let mut blocked_all: Vec<BlockedFile> = Vec::new();
-        let mut saved: Vec<InstalledMod> = Vec::new();
         let total = updates.len();
         for (i, u) in updates.iter().enumerate() {
-            send_stage(&tx, "update", format!("{}/{} {}", i + 1, total, u.project_name));
-            let old = before.mods.iter().find(|m| m.project_id == u.project_id && m.folder == u.folder).cloned();
-            let Some(old) = old.filter(|o| valid_folder(&o.folder) && safe_file_name(&o.file_name).is_ok()) else {
-                outcomes.push(ModUpdateOutcome { project_id: u.project_id, project_name: u.project_name.clone(), updated: false, reason: Some("not tracked".into()) });
-                continue;
-            };
-            // Copy the old file aside before anything can replace it.
-            let src = game_dir.join(&old.folder).join(&old.file_name);
-            let dst_dir = bdir.join(&old.folder);
-            let had_file = tokio::fs::metadata(&src).await.is_ok();
-            if had_file {
-                tokio::fs::create_dir_all(&dst_dir).await?;
-                tokio::fs::copy(&src, dst_dir.join(&old.file_name)).await?;
+            // Cancelling keeps the mods already updated (and their backup) and skips the rest.
+            if self.control.ready().await.is_err() {
+                break;
             }
-            match self.cf_install_mod(instance_id, u.project_id, Some(u.new_file_id), tx.clone()).await {
+            send_stage(&tx, "update", format!("{}/{} {}", i + 1, total, u.project_name));
+            let outcome = |updated, reason| ModUpdateOutcome { project_id: u.project_id, project_name: u.project_name.clone(), updated, reason };
+            if !before.mods.iter().any(|m| m.project_id == u.project_id && m.folder == u.folder) {
+                outcomes.push(outcome(false, Some("not tracked".into())));
+                continue;
+            }
+            match self.cf_install_mod_into(instance_id, u.project_id, Some(u.new_file_id), tx.clone(), &mut set).await {
                 Ok(r) => {
                     let ok = r.installed.iter().any(|m| m.project_id == u.project_id && m.file_id == u.new_file_id);
-                    if ok {
-                        saved.push(old);
-                    } else if had_file {
-                        let _ = tokio::fs::remove_file(dst_dir.join(&old.file_name)).await;
-                    }
                     let reason = if ok {
                         None
                     } else if let Some(f) = r.failed_files.iter().find(|f| f.project_id == u.project_id) {
@@ -195,113 +144,15 @@ impl LauncherCore {
                         Some("not installed".into())
                     };
                     blocked_all.extend(r.blocked_files);
-                    outcomes.push(ModUpdateOutcome { project_id: u.project_id, project_name: u.project_name.clone(), updated: ok, reason });
+                    outcomes.push(outcome(ok, reason));
                 }
-                Err(e) => {
-                    if had_file {
-                        let _ = tokio::fs::remove_file(dst_dir.join(&old.file_name)).await;
-                    }
-                    outcomes.push(ModUpdateOutcome { project_id: u.project_id, project_name: u.project_name.clone(), updated: false, reason: Some(e.to_string()) });
-                }
+                Err(Error::Cancelled) => break,
+                Err(e) => outcomes.push(outcome(false, Some(e.to_string()))),
             }
         }
-
-        let backup_id = if saved.is_empty() {
-            let _ = tokio::fs::remove_dir_all(&bdir).await;
-            None
-        } else {
-            let after: ModsFile = read_state(&mods_json(&self.paths, instance_id)?).await;
-            let replaced_by: Vec<InstalledMod> = saved
-                .iter()
-                .filter_map(|o| after.mods.iter().find(|m| m.project_id == o.project_id && m.folder == o.folder).cloned())
-                .collect();
-            tokio::fs::create_dir_all(&bdir).await?;
-            write_state(&bdir.join("backup.json"), &BackupManifest { created_ms: now_ms(), mods: saved, replaced_by }).await?;
-            self.prune_backups(instance_id).await;
-            Some(backup_id)
-        };
+        let backup_id = self.commit_backup(instance_id, set).await;
+        // Reported as cancelled (after keeping the backup) so nothing else is chained onto it.
+        self.control.check()?;
         Ok(ModUpdateResult { outcomes, backup_id, blocked_files: blocked_all })
-    }
-
-    async fn prune_backups(&self, instance_id: &str) {
-        let Ok(list) = self.cf_list_mod_backups(instance_id).await else { return };
-        for b in list.into_iter().skip(MAX_BACKUPS) {
-            if let Ok(d) = backup_dir(&self.paths, instance_id, &b.id) {
-                let _ = tokio::fs::remove_dir_all(d).await;
-            }
-        }
-    }
-
-    /// Backup sets, newest first.
-    pub async fn cf_list_mod_backups(&self, instance_id: &str) -> Result<Vec<ModBackupInfo>> {
-        instance::get(&self.paths, instance_id).await?;
-        let dir = backups_dir(&self.paths, instance_id)?;
-        let mut out = Vec::new();
-        let Ok(mut rd) = tokio::fs::read_dir(&dir).await else { return Ok(out) };
-        while let Some(e) = rd.next_entry().await? {
-            let id = e.file_name().to_string_lossy().to_string();
-            if backup_dir(&self.paths, instance_id, &id).is_err() {
-                continue;
-            }
-            let m: BackupManifest = read_state(&e.path().join("backup.json")).await;
-            if m.mods.is_empty() {
-                continue;
-            }
-            out.push(ModBackupInfo { id, created_ms: m.created_ms, mods: m.mods });
-        }
-        out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms));
-        Ok(out)
-    }
-
-    /// Puts the files of a backup set back and makes them the tracked versions again.
-    pub async fn cf_restore_mod_backup(&self, instance_id: &str, backup_id: &str) -> Result<Vec<InstalledMod>> {
-        instance::get(&self.paths, instance_id).await?;
-        let bdir = backup_dir(&self.paths, instance_id, backup_id)?;
-        let manifest: BackupManifest = read_state(&bdir.join("backup.json")).await;
-        if manifest.mods.is_empty() {
-            return Err(Error::NotFound(format!("backup {backup_id}")));
-        }
-        let game_dir = self.paths.game_dir(instance_id)?;
-        let _g = self.cf.inner.state_lock.lock().await;
-        let mpath = mods_json(&self.paths, instance_id)?;
-        let mut state: ModsFile = read_state(&mpath).await;
-        let mut restored = Vec::new();
-        for old in manifest.mods {
-            if !valid_folder(&old.folder) || safe_file_name(&old.file_name).is_err() {
-                continue;
-            }
-            let src = bdir.join(&old.folder).join(&old.file_name);
-            if tokio::fs::metadata(&src).await.is_err() {
-                continue;
-            }
-            // The jar that replaced it goes away (unless it has the same name and is overwritten below).
-            if let Some(cur) = state.mods.iter().find(|m| m.project_id == old.project_id && m.folder == old.folder) {
-                if cur.file_name != old.file_name && safe_file_name(&cur.file_name).is_ok() {
-                    let _ = tokio::fs::remove_file(game_dir.join(&cur.folder).join(&cur.file_name)).await;
-                }
-            }
-            let dest_dir = game_dir.join(&old.folder);
-            tokio::fs::create_dir_all(&dest_dir).await?;
-            tokio::fs::copy(&src, dest_dir.join(&old.file_name)).await?;
-            upsert(&mut state.mods, old.clone());
-            restored.push(old);
-        }
-        write_state(&mpath, &state).await?;
-        let _ = tokio::fs::remove_dir_all(&bdir).await;
-        Ok(restored)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backup_ids_must_be_digits() {
-        let p = Paths::new(std::env::temp_dir().join("litoral-upd-test"));
-        assert!(backup_dir(&p, "abc", "1700000000000").is_ok());
-        assert!(backup_dir(&p, "abc", "../x").is_err());
-        assert!(backup_dir(&p, "abc", "").is_err());
-        assert!(backup_dir(&p, "abc", "12a").is_err());
     }
 }

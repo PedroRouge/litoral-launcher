@@ -11,6 +11,7 @@ use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
+use crate::control::Control;
 use crate::error::{Error, Result};
 
 pub const DEFAULT_CONCURRENCY: usize = 16;
@@ -119,6 +120,7 @@ pub struct Downloader {
     concurrency: usize,
     /// Files saved from a failed install, named by SHA-1, reused instead of downloading again.
     resume_dir: Option<PathBuf>,
+    control: Control,
 }
 
 impl Downloader {
@@ -127,11 +129,17 @@ impl Downloader {
             client,
             concurrency: DEFAULT_CONCURRENCY,
             resume_dir: None,
+            control: Control::default(),
         }
     }
 
     pub fn with_resume_dir(mut self, dir: PathBuf) -> Self {
         self.resume_dir = Some(dir);
+        self
+    }
+
+    pub fn with_control(mut self, control: Control) -> Self {
+        self.control = control;
         self
     }
 
@@ -284,36 +292,42 @@ impl Downloader {
         }
         let mut attempt = 0;
         loop {
-            match self.try_once(t, tracker).await {
-                Ok(()) => {
+            // A paused install waits here; a cancelled one stops before the next transfer.
+            self.control.ready().await?;
+            let mut added = 0u64;
+            let done = tokio::select! {
+                r = self.try_once(t, tracker, &mut added) => Some(r),
+                _ = self.control.interrupted() => None,
+            };
+            let failed = match done {
+                Some(Ok(())) => {
                     tracker.file_done();
                     return Ok(());
                 }
-                Err(e) if attempt < MAX_RETRIES && retryable(&e) => {
+                Some(Err(e)) => Some(e),
+                None => None,
+            };
+            // Whatever was half written is dropped; a paused file starts again when resumed.
+            tracker.sub_bytes(added);
+            let _ = tokio::fs::remove_file(part_path(&t.path)).await;
+            match failed {
+                Some(e) if attempt < MAX_RETRIES && retryable(&e) => {
                     tracing::warn!("download {} failed ({e}), retry {attempt}", t.url);
                     backoff(attempt).await;
                     attempt += 1;
                 }
-                Err(e) => return Err(e),
+                Some(e) => return Err(e),
+                None => {}
             }
         }
     }
 
-    async fn try_once(&self, t: &DownloadTask, tracker: &Tracker) -> Result<()> {
+    async fn try_once(&self, t: &DownloadTask, tracker: &Tracker, added: &mut u64) -> Result<()> {
         if let Some(parent) = t.path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        let mut tmp_name = t.path.as_os_str().to_owned();
-        tmp_name.push(".part");
-        let tmp = PathBuf::from(tmp_name);
-
-        let mut added = 0u64;
-        let res = self.stream_to(t, &tmp, tracker, &mut added).await;
-        if let Err(e) = res {
-            tracker.sub_bytes(added);
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(e);
-        }
+        let tmp = part_path(&t.path);
+        self.stream_to(t, &tmp, tracker, added).await?;
         tokio::fs::rename(&tmp, &t.path).await?;
         Ok(())
     }
@@ -351,6 +365,13 @@ impl Downloader {
         }
         Ok(())
     }
+}
+
+/// Where a file is written while it is being transferred.
+fn part_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
 }
 
 /// A missing or forbidden file stays that way; everything else (network, 429, 5xx,
@@ -430,6 +451,26 @@ mod tests {
         assert_eq!(srv.hit_count("/gone"), 1, "a 404 is not retried");
         dl.download_file(&format!("{}/flaky", srv.base), &dir.join("flaky"), None, None).await.unwrap();
         assert_eq!(srv.hit_count("/flaky"), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_download_writes_nothing_and_a_paused_one_waits() {
+        let srv = mock::start(|_: &Req| Resp::bytes(b"ok".to_vec())).await;
+        let dir = tmp("control");
+        let control = Control::default();
+        let dl = Downloader::new(reqwest::Client::new()).with_control(control.clone());
+        let url = format!("{}/a", srv.base);
+        control.pause();
+        let (dl2, url2, path) = (dl.clone(), url.clone(), dir.join("a"));
+        let waiting = tokio::spawn(async move { dl2.download_file(&url2, &path, None, None).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(srv.hit_count("/a"), 0, "nothing is asked for while paused");
+        control.resume();
+        waiting.await.unwrap().unwrap();
+        control.cancel();
+        assert!(matches!(dl.download_file(&url, &dir.join("b"), None, None).await, Err(Error::Cancelled)));
+        assert!(!dir.join("b").exists() && !dir.join("b.part").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

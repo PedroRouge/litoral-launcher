@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, State};
 
-use crate::model::{ModBackup, ModUpdate, ModUpdateResult, 
+use crate::model::{ModUpdate, ModUpdateResult, 
     CfFile, CfKind, CfSearchResult, CfSort, GameLog, GameSettings, Instance, InstancePatch,
     InstalledMod, Loader, LoaderVersion, ManualImportResult, ModInstallResult, ModpackInstallResult, NewInstance,
 };
@@ -234,7 +234,7 @@ pub async fn cf_update_mods(
 }
 
 #[tauri::command]
-pub async fn cf_list_mod_backups(app: AppHandle, instance_id: String) -> CmdResult<Vec<ModBackup>> {
+pub async fn cf_list_mod_backups(app: AppHandle, instance_id: String) -> CmdResult<Vec<launcher_core::ModBackupInfo>> {
     bridge::cf_list_mod_backups(&app, &instance_id).await
 }
 
@@ -244,7 +244,7 @@ pub async fn cf_restore_mod_backup(
     state: State<'_, AppState>,
     instance_id: String,
     backup_id: String,
-) -> CmdResult<Vec<InstalledMod>> {
+) -> CmdResult<u32> {
     ensure_stopped(&state, &instance_id)?;
     bridge::cf_restore_mod_backup(&app, &instance_id, &backup_id).await
 }
@@ -561,7 +561,7 @@ pub async fn server_access_get(app: AppHandle, id: String) -> CmdResult<launcher
 }
 
 #[tauri::command]
-pub async fn server_access_set(app: AppHandle, id: String, whitelist_enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> CmdResult<launcher_core::hosting::Access> {
+pub async fn server_access_set(app: AppHandle, id: String, whitelist_enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> CmdResult<crate::servers::AccessSaved> {
     crate::servers::access_set(&app, &id, whitelist_enabled, whitelist, ops).await
 }
 
@@ -574,4 +574,67 @@ pub async fn mr_list_installed(app: AppHandle, instance_id: String, check_update
 pub async fn mr_remove(app: AppHandle, state: State<'_, AppState>, instance_id: String, project: String) -> CmdResult<()> {
     ensure_stopped(&state, &instance_id)?;
     bridge::mr_remove(&app, &instance_id, &project).await
+}
+
+// ----- install control, updates and server backups -----
+
+#[tauri::command]
+pub async fn install_cancel(app: AppHandle) -> CmdResult<()> {
+    bridge::install_cancel(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn install_pause(app: AppHandle, paused: bool) -> CmdResult<()> {
+    bridge::install_pause(&app, paused);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mr_update_all(app: AppHandle, state: State<'_, AppState>, instance_id: String) -> CmdResult<launcher_core::MrUpdateResult> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::mr_update_all(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn mod_orphans(app: AppHandle, instance_id: String) -> CmdResult<Vec<launcher_core::Orphan>> {
+    bridge::mod_orphans(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn pack_status(app: AppHandle, instance_id: String) -> CmdResult<Option<launcher_core::PackStatus>> {
+    bridge::pack_status(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn pack_update(app: AppHandle, state: State<'_, AppState>, instance_id: String, version_id: String) -> CmdResult<launcher_core::PackUpdateResult> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::pack_update(&app, &instance_id, version_id).await
+}
+
+#[tauri::command]
+pub async fn server_backup_worlds(app: AppHandle, id: String) -> CmdResult<Vec<String>> {
+    bridge::server_backup_worlds(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_backup_list(app: AppHandle, id: String) -> CmdResult<Vec<crate::model::WorldBackup>> {
+    bridge::server_backup_list(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_backup_create(app: AppHandle, id: String, world: String) -> CmdResult<crate::model::WorldBackup> {
+    crate::servers::ensure_stopped(&app, &id)?;
+    bridge::server_backup_create(&app, &id, world).await
+}
+
+#[tauri::command]
+pub async fn server_backup_restore(app: AppHandle, id: String, backup: String) -> CmdResult<crate::model::WorldBackup> {
+    crate::servers::ensure_stopped(&app, &id)?;
+    bridge::server_backup_restore(&app, &id, backup).await
+}
+
+#[tauri::command]
+pub async fn server_backup_delete(app: AppHandle, id: String, backup: String) -> CmdResult<()> {
+    bridge::server_backup_delete(&app, &id, backup).await
 }

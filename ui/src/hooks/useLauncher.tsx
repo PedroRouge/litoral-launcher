@@ -8,8 +8,10 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { ipc, prefs } from "../lib/ipc";
+import { AppError, ipc, isCancelled, prefs } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
+import { useInstallQueue } from "./useInstallQueue";
+import type { InstallJob } from "./useInstallQueue";
 import type {
   FailedFile,
   Accounts,
@@ -44,12 +46,7 @@ export type View = "play" | "instances" | "mods" | "friends" | "servers" | "sett
 
 const FAILED_KEY = "litoral.failedFiles";
 
-export interface InstallJob {
-  title: string;
-  /** A new instance (modpack), as opposed to content added to an existing one. */
-  pack: boolean;
-  instanceId: string | null;
-}
+export type { InstallJob };
 
 interface LauncherCtx {
   view: View;
@@ -104,12 +101,18 @@ interface LauncherCtx {
   /** CurseForge key present (stored or env var); null until first checked. */
   cfConnected: boolean | null;
   setCfConnected: (v: boolean) => void;
-  /** The install running in the background, if any. Only one at a time: progress events carry no job id. */
+  /** The install running in the background, if any. */
   job: InstallJob | null;
+  /** Downloads waiting their turn, oldest first. */
+  queued: InstallJob[];
+  removeQueued: (id: number) => void;
+  paused: boolean;
+  togglePause: () => Promise<void>;
+  cancelJob: () => Promise<void>;
   /** Files that could not be downloaded, per instance, until dismissed. */
   failures: Record<string, FailedFile[]>;
   setFailures: (instanceId: string, files: FailedFile[]) => void;
-  /** Runs an install that survives closing its dialog; reports the outcome with a toast. */
+  /** Queues an install that survives closing its dialog; reports the outcome with a toast. */
   runInstall: <T>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>) => Promise<T>;
   /** Latest `install-progress` of the running install; never goes backwards. */
   install: InstallProgress | null;
@@ -173,8 +176,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [bootTick, setBootTick] = useState(0);
   const [cfConnected, setCfConnected] = useState<boolean | null>(null);
   const [install, setInstall] = useState<InstallProgress | null>(null);
-  const [job, setJob] = useState<InstallJob | null>(null);
-  const jobRef = useRef<InstallJob | null>(null);
+  const [paused, setPaused] = useState(false);
   const { language } = useLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
@@ -255,9 +257,6 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     return list;
   }, []);
 
-  // Another dialog must not wipe the progress of the install in the background.
-  const resetInstall = useCallback(() => { if (!jobRef.current) setInstall(null); }, []);
-
   const setPending = useCallback((instanceId: string, files: BlockedFile[]) => {
     setPendingState((prev) => {
       const next = { ...prev };
@@ -287,6 +286,85 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const [failures, setFailureState] = useState<Record<string, FailedFile[]>>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(FAILED_KEY) ?? "{}") as Record<string, FailedFile[]>;
+    } catch {
+      return {};
+    }
+  });
+  const setFailures = useCallback((instanceId: string, files: FailedFile[]) => {
+    setFailureState((prev) => {
+      const next = { ...prev };
+      if (files.length === 0) delete next[instanceId];
+      else next[instanceId] = files;
+      try {
+        window.localStorage.setItem(FAILED_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable: the list stays in memory */
+      }
+      return next;
+    });
+  }, []);
+
+  /* download queue */
+  const execute = useCallback(async (next: InstallJob, run: () => Promise<unknown>) => {
+    const t = (en: string, es: string) => tx(languageRef.current, en, es);
+    const { title, instanceId } = next;
+    setInstall(null);
+    setPaused(false);
+    try {
+      const result = await run();
+      await refreshInstances().catch(() => undefined);
+      // The dialog may be closed by now: keep what failed on the instance and say so.
+      const out = (result ?? {}) as { instance?: { id: string }; instanceId?: string; failedFiles?: FailedFile[]; failed?: string[]; blockedFiles?: unknown[] };
+      const failed = out.failedFiles ?? (out.failed ?? []).map((name, i) => ({ projectId: 0, fileId: i, name, reason: "" }));
+      const owner = out.instance?.id ?? out.instanceId ?? instanceId;
+      if (owner) setFailures(owner, failed);
+      const blocked = out.blockedFiles?.length ?? 0;
+      if (failed.length > 0) flash(t(`${title}: files that failed to download: ${failed.length}. See it in Instances.`, `${title}: archivos que fallaron: ${failed.length}. Miralo en Instancias.`), "err");
+      else if (blocked > 0) flash(t(`${title}: files to download by hand: ${blocked}. See it in Instances.`, `${title}: archivos para descargar a mano: ${blocked}. Miralo en Instancias.`), "err");
+      else flash(t(`${title} is ready.`, `${title} ya está listo.`));
+      return result;
+    } catch (e) {
+      await refreshInstances().catch(() => undefined);
+      if (isCancelled(e)) flash(t(`${title}: download cancelled.`, `${title}: descarga cancelada.`));
+      else flash(t(`Could not install ${title}: ${msg(e)}`, `No se pudo instalar ${title}: ${msg(e)}`), "err");
+      throw e;
+    } finally {
+      setPaused(false);
+    }
+  }, [flash, refreshInstances, setFailures]);
+  const dropped = useCallback(() => new AppError("Download cancelled.", "cancelled"), []);
+  const { job, jobRef, queued, enqueue: runInstall, removeQueued: dropQueued, bindInstance } = useInstallQueue(execute, dropped);
+  const removeQueued = useCallback((id: number) => dropQueued((j) => j.id === id), [dropQueued]);
+  const isInstalling = useCallback((id: string) => jobRef.current?.instanceId === id, [jobRef]);
+  // Another dialog must not wipe the progress of the install in the background.
+  const resetInstall = useCallback(() => { if (!jobRef.current) setInstall(null); }, [jobRef]);
+
+  const togglePause = useCallback(async () => {
+    try {
+      await ipc.installPause(!paused);
+      setPaused(!paused);
+    } catch (e) {
+      flashErr(e);
+    }
+  }, [paused, flashErr]);
+
+  const cancelJob = useCallback(async () => {
+    try {
+      await ipc.installCancel();
+    } catch (e) {
+      flashErr(e);
+    }
+  }, [flashErr]);
+
+  // A new pack creates its instance midway: learn its id and show it in the lists right away.
+  const createdId = job?.pack ? install?.instanceId ?? null : null;
+  useEffect(() => {
+    if (createdId && bindInstance(createdId)) void refreshInstances().catch(() => undefined);
+  }, [createdId, bindInstance, refreshInstances]);
+
   /* backend events */
   useEffect(() => {
     const offProgress = ipc.onLaunchProgress((p) =>
@@ -301,7 +379,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
 {
       // While an install runs in the background, events from anything else must not move its bar or its instance.
       const bg = jobRef.current;
-      if (bg && (p.stage === "export" || p.stage === "update" || (bg.instanceId && p.instanceId && p.instanceId !== bg.instanceId))) return;
+      if (bg && (p.stage === "export" || (bg.instanceId && p.instanceId && p.instanceId !== bg.instanceId))) return;
       setInstall((cur) => (cur ? { ...p, progress: Math.max(cur.progress, p.progress) } : p));
     },
     );
@@ -382,70 +460,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     setInstances((prev) => prev.map((i) => (i.id === id ? updated : i)));
   }, []);
 
-  const [failures, setFailureState] = useState<Record<string, FailedFile[]>>(() => {
-    try {
-      return JSON.parse(window.localStorage.getItem(FAILED_KEY) ?? "{}") as Record<string, FailedFile[]>;
-    } catch {
-      return {};
-    }
-  });
-  const setFailures = useCallback((instanceId: string, files: FailedFile[]) => {
-    setFailureState((prev) => {
-      const next = { ...prev };
-      if (files.length === 0) delete next[instanceId];
-      else next[instanceId] = files;
-      try {
-        window.localStorage.setItem(FAILED_KEY, JSON.stringify(next));
-      } catch {
-        /* storage unavailable: the list stays in memory */
-      }
-      return next;
-    });
-  }, []);
-
-  const isInstalling = useCallback((id: string) => jobRef.current?.instanceId === id, []);
-
-  const runInstall = useCallback(async <T,>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>): Promise<T> => {
-    const t = (en: string, es: string) => tx(languageRef.current, en, es);
-    if (jobRef.current) throw new Error(t("Another download is in progress.", "Ya hay otra descarga en curso."));
-    jobRef.current = { title, pack, instanceId };
-    setJob(jobRef.current);
-    setInstall(null);
-    try {
-      const result = await run();
-      await refreshInstances().catch(() => undefined);
-      // The dialog may be closed by now: keep what failed on the instance and say so.
-      const out = (result ?? {}) as { instance?: { id: string }; failedFiles?: FailedFile[]; failed?: string[]; blockedFiles?: unknown[] };
-      const failed = out.failedFiles ?? (out.failed ?? []).map((name, i) => ({ projectId: 0, fileId: i, name, reason: "" }));
-      const owner = out.instance?.id ?? instanceId;
-      if (owner) setFailures(owner, failed);
-      const blocked = out.blockedFiles?.length ?? 0;
-      if (failed.length > 0) flash(t(`${title}: files that failed to download: ${failed.length}. See it in Instances.`, `${title}: archivos que fallaron: ${failed.length}. Miralo en Instancias.`), "err");
-      else if (blocked > 0) flash(t(`${title}: files to download by hand: ${blocked}. See it in Instances.`, `${title}: archivos para descargar a mano: ${blocked}. Miralo en Instancias.`), "err");
-      else flash(t(`${title} is ready.`, `${title} ya está listo.`));
-      return result;
-    } catch (e) {
-      await refreshInstances().catch(() => undefined);
-      flash(t(`Could not install ${title}: ${msg(e)}`, `No se pudo instalar ${title}: ${msg(e)}`), "err");
-      throw e;
-    } finally {
-      jobRef.current = null;
-      setJob(null);
-    }
-  }, [flash, refreshInstances, setFailures]);
-
-  // A new pack creates its instance midway: learn its id and show it in the lists right away.
-  const createdId = job?.pack ? install?.instanceId ?? null : null;
-  useEffect(() => {
-    if (!createdId || !jobRef.current || jobRef.current.instanceId === createdId) return;
-    jobRef.current = { ...jobRef.current, instanceId: createdId };
-    setJob(jobRef.current);
-    void refreshInstances().catch(() => undefined);
-  }, [createdId, refreshInstances]);
-
   const deleteInstance = useCallback(async (id: string) => {
     if (isInstalling(id)) return;
     await ipc.deleteInstance(id);
+    dropQueued((j) => j.instanceId === id);
     setPending(id, []);
     setFailures(id, []);
     setInstances((prev) => {
@@ -454,7 +472,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       return next;
     });
     flash("Instance deleted");
-  }, [flash, setPending]);
+  }, [flash, setPending, setFailures, isInstalling, dropQueued]);
 
   const play = useCallback(async (id: string) => {
     if (isInstalling(id)) {
@@ -484,7 +502,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setLogs((prev) => [...prev, entry].slice(-2000));
       flash(toastText(full), "err");
     }
-  }, [flash]);
+  }, [flash, isInstalling]);
 
   const kill = useCallback(async () => {
     try {
@@ -645,12 +663,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
       settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
-      refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, runInstall, failures, setFailures, pending, setPending, addPending,
+      refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
       accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
-      pending, setPending, addPending, job, runInstall, failures, setFailures],
+      pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

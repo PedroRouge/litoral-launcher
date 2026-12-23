@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
-import { LOADER_LABEL, formatBytes, formatCount, formatDate } from "../../lib/format";
-import { ipc, toAppError } from "../../lib/ipc";
+import { LOADER_LABEL, formatBytes, formatDownloads, formatDate } from "../../lib/format";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import type { CfFile, CfKind, CfProject, Instance, ModInstallResult, ModpackInstallResult } from "../../lib/types";
 import { Button, Dialog, Field } from "../glass/Glass";
 import { AlertIcon, CheckIcon, DownloadIcon } from "../glass/Icons";
 import { ExternalLink } from "./ExternalLink";
-import { InstallBar } from "./InstallBar";
+import { JobProgress } from "./JobProgress";
 import { Problems } from "./PackResult";
 import { ProjectLogo } from "./ProjectLogo";
 import { useLanguage, tx } from "../../lib/language";
@@ -33,7 +33,7 @@ export function ProjectDialog({
   onClose: () => void;
   onBlocked: (instanceId: string) => void;
 }) {
-  const { instances, selected, select, setView, gameBusy, install, job, runInstall, addPending, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, job, queued, runInstall, addPending, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   // Mods, resource packs and shaders install into an instance; only mods need a loader.
   const isMod = kind !== "modpacks";
@@ -84,7 +84,10 @@ export function ProjectDialog({
   const busyGame = isMod && !!target && gameBusy(target.id);
   const noFiles = files.status === "ready" && list.length === 0;
   const blockedByAuthor = project.allowModDistribution === false || (file ? !file.downloadable : false);
-  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target) && !job;
+  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target);
+
+  const jobTitle = isMod ? (target ? `${project.name} (${target.name})` : project.name) : packName.trim() || project.name;
+  const waiting = queued.some((q) => q.title === jobTitle);
 
   const run = async () => {
     if (!canInstall) return;
@@ -92,20 +95,19 @@ export function ProjectDialog({
     setPhase("installing");
     try {
       if (isMod && target) {
-        const r = await runInstall(project.name, false, target.id, () => ipc.cfInstallMod(target.id, project.id, file?.id));
+        const r = await runInstall(jobTitle, false, target.id, () => ipc.cfInstallMod(target.id, project.id, file?.id));
         addPending(target.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setModResult(r);
       } else {
-        const name = packName.trim() || project.name;
-        const r = await runInstall(name, true, null, () => ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined));
+        const r = await runInstall(jobTitle, true, null, () => ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined));
         addPending(r.instance.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setPackResult(r);
       }
       setPhase("done");
     } catch (e) {
-      setErr(toAppError(e).message);
+      if (!isCancelled(e)) setErr(toAppError(e).message);
       setPhase("form");
     }
   };
@@ -133,7 +135,7 @@ export function ProjectDialog({
       {phase !== "done" && (
         <Button variant="primary" disabled={!canInstall} onClick={() => void run()}>
           <DownloadIcon width={16} height={16} />
-          {phase === "installing" ? tx(language, "Installing", "Instalando") : err ? tx(language, "Try again", "Reintentar") : isMod ? tx(language, "Install", "Instalar") : tx(language, "Install as new instance", "Instalar como nueva instancia")}
+          {phase === "installing" ? waiting ? tx(language, "Queued", "En cola") : tx(language, "Installing", "Instalando") : err ? tx(language, "Try again", "Reintentar") : isMod ? tx(language, "Install", "Instalar") : tx(language, "Install as new instance", "Instalar como nueva instancia")}
         </Button>
       )}
     </>
@@ -157,7 +159,7 @@ export function ProjectDialog({
         <div className="pd-head-text">
           <span className="pd-by">{tx(language, "by", "de")} {project.author}</span>
           <span className="pd-stats">
-            <DownloadIcon width={13} height={13} /> {formatCount(project.downloadCount)} downloads
+            <DownloadIcon width={13} height={13} /> {formatDownloads(project.downloadCount, language)}
           </span>
           <ExternalLink href={project.websiteUrl}>{tx(language, "View on CurseForge", "Ver en CurseForge")}</ExternalLink>
         </div>
@@ -255,8 +257,8 @@ export function ProjectDialog({
             <dl className="fmeta">
               <div><dt>{tx(language, "Type", "Tipo")}</dt><dd><span className="tag-pill" data-kind={file.releaseType}>{RELEASE_LABEL[file.releaseType]}</span></dd></div>
               <div><dt>Minecraft</dt><dd title={file.gameVersions.join(", ")}>{file.gameVersions.slice(0, 4).join(", ")}{file.gameVersions.length > 4 ? ` +${file.gameVersions.length - 4}` : ""}</dd></div>
-              <div><dt>{tx(language, "Size", "Tamaño")}</dt><dd>{formatBytes(file.fileLength)}</dd></div>
-              <div><dt>{tx(language, "Date", "Fecha")}</dt><dd>{formatDate(file.date)}</dd></div>
+              <div><dt>{tx(language, "Size", "Tamaño")}</dt><dd>{formatBytes(file.fileLength, language)}</dd></div>
+              <div><dt>{tx(language, "Date", "Fecha")}</dt><dd>{formatDate(file.date, language)}</dd></div>
             </dl>
           )}
           {file && !vanilla && blockedByAuthor && (
@@ -265,12 +267,12 @@ export function ProjectDialog({
               <p>{tx(language, "The author blocks third-party downloads. After installing you will download this file yourself from CurseForge.", "El autor no permite descargas desde launchers externos. Después de instalar, vas a tener que descargar este archivo desde CurseForge.")}</p>
             </div>
           )}
-          {job && phase === "form" && <p className="field-hint" role="status">{tx(language, `Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
+          {job && phase === "form" && <p className="field-hint" role="status">{tx(language, `It will start after ${job.title} finishes.`, `Va a empezar cuando termine ${job.title}.`)}</p>}
           {err && <p ref={errRef} className="form-err" role="alert">{err}</p>}
         </div>
       )}
 
-      {phase === "installing" && <InstallBar progress={install} steps={!isMod} />}
+      {phase === "installing" && <JobProgress title={jobTitle} steps={!isMod} />}
 
       {phase === "done" && modResult && (
         <div className="pd-result">

@@ -113,6 +113,24 @@ fn slugify(name: &str) -> String {
     }
 }
 
+/// Marks an instance that is only a work area: it is left out of the list.
+const STAGING_MARK: &str = "staging";
+
+pub async fn mark_staging(paths: &Paths, id: &str) -> Result<()> {
+    Ok(tokio::fs::write(paths.instance_dir(id)?.join(STAGING_MARK), b"").await?)
+}
+
+pub async fn staging_ids(paths: &Paths) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(mut rd) = tokio::fs::read_dir(paths.instances()).await else { return out };
+    while let Ok(Some(e)) = rd.next_entry().await {
+        if e.path().join(STAGING_MARK).exists() {
+            out.push(e.file_name().to_string_lossy().to_string());
+        }
+    }
+    out
+}
+
 pub async fn list(paths: &Paths) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let mut rd = match tokio::fs::read_dir(paths.instances()).await {
@@ -121,6 +139,9 @@ pub async fn list(paths: &Paths) -> Result<Vec<Instance>> {
         Err(e) => return Err(e.into()),
     };
     while let Some(entry) = rd.next_entry().await? {
+        if entry.path().join(STAGING_MARK).exists() {
+            continue;
+        }
         let file = entry.path().join("instance.json");
         let Ok(bytes) = tokio::fs::read(&file).await else {
             continue;

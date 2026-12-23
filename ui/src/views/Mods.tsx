@@ -48,6 +48,7 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () => void }) {
+  const { language } = useLanguage();
   return (
     <button
       type="button"
@@ -62,7 +63,7 @@ function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () =>
         <span className="pcard-by" title={p.author}>by {p.author}</span>
         <span className="pcard-sum clamp2">{p.summary}</span>
         <span className="pcard-meta">
-          <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(downloadsOf(p))}</span>
+          <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(downloadsOf(p), language)}</span>
           {p.categories.slice(0, 2).map((c) => <span key={c} className="pcard-cat">{c}</span>)}
         </span>
       </span>

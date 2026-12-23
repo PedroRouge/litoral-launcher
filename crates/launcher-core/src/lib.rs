@@ -2,6 +2,7 @@
 
 pub mod assets;
 pub mod backups;
+pub mod control;
 pub mod profiles;
 pub mod share;
 pub mod auth;
@@ -39,9 +40,10 @@ use serde::{Deserialize, Serialize};
 pub use auth::{offline_uuid, AuthProvider, AuthlibLaunch, OfflineAuth, Session};
 pub use curseforge::{
     BlockedFile, CfClient, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, InstalledMod,
-    ManualImportResult, ModBackupInfo, ModInstallResult, ModUpdate, ModUpdateOutcome, ModUpdateResult,
+    ManualImportResult, ModBackupInfo, MrUpdateResult, Orphan, PackStatus, PackUpdateResult, PackVersion, ModInstallResult, ModUpdate, ModUpdateOutcome, ModUpdateResult,
     ModpackInstallResult,
 };
+pub use control::Control;
 pub use download::{Progress, ProgressTx};
 pub use backups::WorldBackup;
 pub use error::{Error, Result};
@@ -77,6 +79,10 @@ pub struct LauncherCore {
     modrinth_base: String,
     /// The in-game invites mod is wanted (set while a Litoral account is signed in).
     invites_mod: Arc<AtomicBool>,
+    /// Pause / cancel of the install this copy of the core is running.
+    control: Control,
+    /// Instances created by this copy stay hidden (the staging side of a modpack update).
+    staging: bool,
 }
 
 impl LauncherCore {
@@ -103,7 +109,17 @@ impl LauncherCore {
             cf,
             modrinth_base: curseforge::MODRINTH_API.to_string(),
             invites_mod: Arc::new(AtomicBool::new(false)),
+            control: Control::default(),
+            staging: false,
         })
+    }
+
+    /// A copy whose installs and downloads obey `control`.
+    pub fn with_control(&self, control: Control) -> Self {
+        let mut c = self.clone();
+        c.downloader = c.downloader.with_control(control.clone());
+        c.control = control;
+        c
     }
 
     /// Replace the CurseForge client (tests point it at a local mock server).
@@ -181,7 +197,11 @@ impl LauncherCore {
             let half = (system::total_ram_mb() / 2).clamp(1024, 4096) as u32;
             half / 256 * 256
         });
-        instance::create(&self.paths, name, mc_version, loader, loader_version, ram.max(512)).await
+        let inst = instance::create(&self.paths, name, mc_version, loader, loader_version, ram.max(512)).await?;
+        if self.staging {
+            instance::mark_staging(&self.paths, &inst.id).await?;
+        }
+        Ok(inst)
     }
 
     /// Loader builds available for an MC version, newest first (cached 1 h, stale on offline).

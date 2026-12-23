@@ -27,39 +27,170 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn dir(paths: &Paths, instance: &str) -> Result<PathBuf> {
-    Ok(paths.instance_dir(instance)?.join("world_backups"))
+/// Where one instance or server keeps its worlds and their backups.
+pub struct Store {
+    dir: PathBuf,
+    saves: PathBuf,
 }
 
-fn saves(paths: &Paths, instance: &str) -> Result<PathBuf> {
-    Ok(paths.game_dir(instance)?.join("saves"))
-}
-
-/// A world is a folder in `saves/` that has a `level.dat`.
-fn world_dir(paths: &Paths, instance: &str, world: &str) -> Result<PathBuf> {
-    if world.is_empty() || world.contains(['/', '\\', ':']) || world == "." || world == ".." {
-        return Err(Error::Invalid(format!("bad world name: {world}")));
+impl Store {
+    pub fn instance(paths: &Paths, id: &str) -> Result<Self> {
+        Ok(Self { dir: paths.instance_dir(id)?.join("world_backups"), saves: paths.game_dir(id)?.join("saves") })
     }
-    let d = saves(paths, instance)?.join(world);
-    if !d.join("level.dat").is_file() {
-        return Err(Error::Invalid(format!("world not found: {world}")));
-    }
-    Ok(d)
-}
 
-pub fn list_worlds(paths: &Paths, instance: &str) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(saves(paths, instance)?) {
-        for e in rd.flatten() {
-            if e.path().join("level.dat").is_file() {
-                if let Some(n) = e.file_name().to_str() {
-                    out.push(n.to_string());
+    /// A server keeps its world folders (`world`, plus the nether and end of some loaders) at its root.
+    pub fn server(paths: &Paths, id: &str) -> Result<Self> {
+        let root = crate::hosting::server_dir(paths, id)?;
+        Ok(Self { dir: root.join("world_backups"), saves: root })
+    }
+
+    /// A world is a folder in `saves/` that has a `level.dat`.
+    fn world_dir(&self, world: &str) -> Result<PathBuf> {
+        if world.is_empty() || world.contains(['/', '\\', ':']) || world == "." || world == ".." {
+            return Err(Error::Invalid(format!("bad world name: {world}")));
+        }
+        let d = self.saves.join(world);
+        if !d.join("level.dat").is_file() {
+            return Err(Error::Invalid(format!("world not found: {world}")));
+        }
+        Ok(d)
+    }
+
+    pub fn list_worlds(&self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(&self.saves) {
+            for e in rd.flatten() {
+                if e.path().join("level.dat").is_file() {
+                    if let Some(n) = e.file_name().to_str().filter(|n| !n.starts_with('.')) {
+                        out.push(n.to_string());
+                    }
                 }
             }
         }
+        out.sort();
+        Ok(out)
     }
-    out.sort();
-    Ok(out)
+
+    pub fn backup_world(&self, world: &str, reason: &str) -> Result<WorldBackup> {
+        let src = self.world_dir(world)?;
+        let d = &self.dir;
+        fs::create_dir_all(d)?;
+        let mut id = now_ms();
+        while d.join(format!("{id}.json")).exists() {
+            id += 1;
+        }
+        let zip_path = d.join(format!("{id}.zip"));
+        if let Err(e) = zip_world(&src, world, &zip_path) {
+            let _ = fs::remove_file(zip_path.with_extension("part"));
+            return Err(e);
+        }
+        let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len() };
+        fs::write(d.join(format!("{id}.json")), serde_json::to_vec(&b).unwrap_or_default())?;
+        prune(d, world);
+        Ok(b)
+    }
+
+    pub fn list_backups(&self) -> Result<Vec<WorldBackup>> {
+        let mut out: Vec<WorldBackup> = Vec::new();
+        if let Ok(rd) = fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "json") {
+                    if let Some(b) = fs::read(&p).ok().and_then(|v| serde_json::from_slice::<WorldBackup>(&v).ok()) {
+                        if p.with_extension("zip").is_file() {
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
+        Ok(out)
+    }
+
+    pub fn delete_backup(&self, id: &str) -> Result<()> {
+        valid_id(id)?;
+        let _ = fs::remove_file(self.dir.join(format!("{id}.zip")));
+        let _ = fs::remove_file(self.dir.join(format!("{id}.json")));
+        Ok(())
+    }
+
+    /// Puts a backup back. The current world is zipped first (`before-restore`) so a restore can be undone.
+    pub fn restore_backup(&self, id: &str) -> Result<WorldBackup> {
+        valid_id(id)?;
+        let d = &self.dir;
+        let meta: WorldBackup = serde_json::from_slice(&fs::read(d.join(format!("{id}.json")))?).map_err(|e| Error::Invalid(e.to_string()))?;
+        let zip_path = d.join(format!("{id}.zip"));
+        let target = self.saves.join(&meta.world);
+        if self.world_dir(&meta.world).is_ok() {
+            self.backup_world(&meta.world, "before-restore")?;
+        }
+        // Extract next to the target, then swap, so a failure leaves the current world untouched.
+        let tmp = self.saves.join(format!(".restore-{id}"));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp)?;
+        let res = extract_world(&zip_path, &meta.world, &tmp);
+        if let Err(e) = res {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        let old = self.saves.join(format!(".old-{id}"));
+        let _ = fs::remove_dir_all(&old);
+        if target.exists() {
+            fs::rename(&target, &old)?;
+        }
+        if let Err(e) = fs::rename(&tmp, &target) {
+            let _ = fs::rename(&old, &target);
+            return Err(e.into());
+        }
+        let _ = fs::remove_dir_all(&old);
+        Ok(meta)
+    }
+}
+
+fn extract_world(zip_path: &Path, world: &str, tmp: &Path) -> Result<()> {
+    let mut z = zip::ZipArchive::new(fs::File::open(zip_path)?).map_err(|e| Error::Invalid(e.to_string()))?;
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).map_err(|e| Error::Invalid(e.to_string()))?;
+        if f.is_dir() {
+            continue;
+        }
+        let name = f.name().to_string();
+        let rel = name.strip_prefix(&format!("{world}/")).ok_or_else(|| Error::Invalid(format!("unexpected entry: {name}")))?;
+        if rel.contains(':') {
+            return Err(Error::Invalid(format!("unsafe path: {name}")));
+        }
+        let out = Paths::join_safe(tmp, rel)?;
+        if let Some(p) = out.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut o = fs::File::create(&out)?;
+        std::io::copy(&mut f, &mut o)?;
+    }
+    if !tmp.join("level.dat").is_file() {
+        return Err(Error::Invalid("backup has no level.dat".into()));
+    }
+    Ok(())
+}
+
+pub fn list_worlds(paths: &Paths, instance: &str) -> Result<Vec<String>> {
+    Store::instance(paths, instance)?.list_worlds()
+}
+
+pub fn backup_world(paths: &Paths, instance: &str, world: &str, reason: &str) -> Result<WorldBackup> {
+    Store::instance(paths, instance)?.backup_world(world, reason)
+}
+
+pub fn list_backups(paths: &Paths, instance: &str) -> Result<Vec<WorldBackup>> {
+    Store::instance(paths, instance)?.list_backups()
+}
+
+pub fn delete_backup(paths: &Paths, instance: &str, id: &str) -> Result<()> {
+    Store::instance(paths, instance)?.delete_backup(id)
+}
+
+pub fn restore_backup(paths: &Paths, instance: &str, id: &str) -> Result<WorldBackup> {
+    Store::instance(paths, instance)?.restore_backup(id)
 }
 
 fn zip_world(src: &Path, world: &str, dest: &Path) -> Result<()> {
@@ -95,43 +226,6 @@ fn zip_world(src: &Path, world: &str, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn backup_world(paths: &Paths, instance: &str, world: &str, reason: &str) -> Result<WorldBackup> {
-    let src = world_dir(paths, instance, world)?;
-    let d = dir(paths, instance)?;
-    fs::create_dir_all(&d)?;
-    let mut id = now_ms();
-    while d.join(format!("{id}.json")).exists() {
-        id += 1;
-    }
-    let zip_path = d.join(format!("{id}.zip"));
-    if let Err(e) = zip_world(&src, world, &zip_path) {
-        let _ = fs::remove_file(zip_path.with_extension("part"));
-        return Err(e);
-    }
-    let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len() };
-    fs::write(d.join(format!("{id}.json")), serde_json::to_vec(&b).unwrap_or_default())?;
-    prune(&d, world);
-    Ok(b)
-}
-
-pub fn list_backups(paths: &Paths, instance: &str) -> Result<Vec<WorldBackup>> {
-    let mut out: Vec<WorldBackup> = Vec::new();
-    if let Ok(rd) = fs::read_dir(dir(paths, instance)?) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "json") {
-                if let Some(b) = fs::read(&p).ok().and_then(|v| serde_json::from_slice::<WorldBackup>(&v).ok()) {
-                    if p.with_extension("zip").is_file() {
-                        out.push(b);
-                    }
-                }
-            }
-        }
-    }
-    out.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
-    Ok(out)
-}
-
 fn prune(d: &Path, world: &str) {
     let mut mine: Vec<WorldBackup> = fs::read_dir(d)
         .into_iter()
@@ -157,75 +251,12 @@ fn valid_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn delete_backup(paths: &Paths, instance: &str, id: &str) -> Result<()> {
-    valid_id(id)?;
-    let d = dir(paths, instance)?;
-    let _ = fs::remove_file(d.join(format!("{id}.zip")));
-    let _ = fs::remove_file(d.join(format!("{id}.json")));
-    Ok(())
-}
-
-/// Puts a backup back. The current world is zipped first (`before-restore`) so a restore can be undone.
-pub fn restore_backup(paths: &Paths, instance: &str, id: &str) -> Result<WorldBackup> {
-    valid_id(id)?;
-    let d = dir(paths, instance)?;
-    let meta: WorldBackup = serde_json::from_slice(&fs::read(d.join(format!("{id}.json")))?).map_err(|e| Error::Invalid(e.to_string()))?;
-    let zip_path = d.join(format!("{id}.zip"));
-    let target = saves(paths, instance)?.join(&meta.world);
-    if world_dir(paths, instance, &meta.world).is_ok() {
-        backup_world(paths, instance, &meta.world, "before-restore")?;
-    }
-    // Extract next to the target, then swap, so a failure leaves the current world untouched.
-    let tmp = saves(paths, instance)?.join(format!(".restore-{id}"));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp)?;
-    let res = (|| -> Result<()> {
-        let mut z = zip::ZipArchive::new(fs::File::open(&zip_path)?).map_err(|e| Error::Invalid(e.to_string()))?;
-        for i in 0..z.len() {
-            let mut f = z.by_index(i).map_err(|e| Error::Invalid(e.to_string()))?;
-            if f.is_dir() {
-                continue;
-            }
-            let name = f.name().to_string();
-            let rel = name.strip_prefix(&format!("{}/", meta.world)).ok_or_else(|| Error::Invalid(format!("unexpected entry: {name}")))?;
-            if rel.contains(':') {
-                return Err(Error::Invalid(format!("unsafe path: {name}")));
-            }
-            let out = Paths::join_safe(&tmp, rel)?;
-            if let Some(p) = out.parent() {
-                fs::create_dir_all(p)?;
-            }
-            let mut o = fs::File::create(&out)?;
-            std::io::copy(&mut f, &mut o)?;
-        }
-        if !tmp.join("level.dat").is_file() {
-            return Err(Error::Invalid("backup has no level.dat".into()));
-        }
-        Ok(())
-    })();
-    if let Err(e) = res {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(e);
-    }
-    let old = saves(paths, instance)?.join(format!(".old-{id}"));
-    let _ = fs::remove_dir_all(&old);
-    if target.exists() {
-        fs::rename(&target, &old)?;
-    }
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::rename(&old, &target);
-        return Err(e.into());
-    }
-    let _ = fs::remove_dir_all(&old);
-    Ok(meta)
-}
-
 /// Backs up the worlds changed since their last backup (for after the game closes).
 pub fn backup_changed_worlds(paths: &Paths, instance: &str) -> Result<Vec<WorldBackup>> {
     let existing = list_backups(paths, instance)?;
     let mut made = Vec::new();
     for w in list_worlds(paths, instance)? {
-        let modified = fs::metadata(saves(paths, instance)?.join(&w).join("level.dat")).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let modified = fs::metadata(Store::instance(paths, instance)?.saves.join(&w).join("level.dat")).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
         let last = existing.iter().filter(|b| b.world == w).map(|b| b.created).max().unwrap_or(0);
         if modified > last {
             made.push(backup_world(paths, instance, &w, "auto")?);
@@ -237,6 +268,10 @@ pub fn backup_changed_worlds(paths: &Paths, instance: &str) -> Result<Vec<WorldB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dir(paths: &Paths, instance: &str) -> Result<PathBuf> {
+        Ok(Store::instance(paths, instance)?.dir)
+    }
 
     fn setup() -> (PathBuf, Paths) {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
-import { ipc, toAppError } from "../../lib/ipc";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { ChatMessage, RecipeInstall, SharedInstance } from "../../lib/types";
 import { Button, Dialog } from "../glass/Glass";
@@ -9,17 +9,18 @@ import { Button, Dialog } from "../glass/Glass";
 function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { refreshInstances } = useLauncher();
+  const { refreshInstances, runInstall, queued } = useLauncher();
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "err">("idle");
   const [out, setOut] = useState<RecipeInstall | null>(null);
   const [err, setErr] = useState("");
   const go = async () => {
     setPhase("busy");
     try {
-      setOut(await ipc.shareInstall(recipe));
+      setOut(await runInstall(recipe.name, true, null, () => ipc.shareInstall(recipe)));
       await refreshInstances().catch(() => undefined);
       setPhase("done");
     } catch (e) {
+      if (isCancelled(e)) return setPhase("idle");
       setErr(toAppError(e).message);
       setPhase("err");
     }
@@ -30,7 +31,7 @@ function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean 
       <span>Minecraft {recipe.mcVersion} · {recipe.loader} · {recipe.mods.length} {t("files", "archivos")}</span>
       {!mine && phase !== "done" && (
         <Button variant="primary" disabled={phase === "busy"} onClick={() => void go()}>
-          {phase === "busy" ? t("Installing…", "Instalando…") : phase === "err" ? t("Try again", "Reintentar") : t("Install this instance", "Instalar esta instancia")}
+          {phase === "busy" ? queued.some((q) => q.title === recipe.name) ? t("Queued", "En cola") : t("Installing…", "Instalando…") : phase === "err" ? t("Try again", "Reintentar") : t("Install this instance", "Instalar esta instancia")}
         </Button>
       )}
       {phase === "done" && out && (

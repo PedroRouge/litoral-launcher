@@ -30,9 +30,9 @@ export function RamSlider({ valueMb, totalMb, disabled, title, onChange }: Props
     <div className="ram">
       <div className="ram-head">
         <label htmlFor={id}>
-          {title ?? tx(language, "Memory", "Memoria")}: <b>{formatGb(v)}</b>
+          {title ?? tx(language, "Memory", "Memoria")}: <b>{formatGb(v, language)}</b>
         </label>
-        <span className="ram-max" title={tx(language, "Total system memory", "Memoria total del sistema")}>{formatGb(total)}</span>
+        <span className="ram-max" title={tx(language, "Total system memory", "Memoria total del sistema")}>{formatGb(total, language)}</span>
       </div>
       <div className="ram-track" style={{ "--usable": `${usable}%` } as CSSProperties}>
         <input
@@ -45,7 +45,7 @@ export function RamSlider({ valueMb, totalMb, disabled, title, onChange }: Props
           value={v}
           disabled={disabled}
           style={{ "--pct": `${pct}%` } as CSSProperties}
-          aria-valuetext={formatGb(v)}
+          aria-valuetext={formatGb(v, language)}
           aria-describedby={hasReserve ? `${id}-note` : undefined}
           onChange={(e) => onChange(Number(e.target.value))}
         />
@@ -53,7 +53,7 @@ export function RamSlider({ valueMb, totalMb, disabled, title, onChange }: Props
       </div>
       {hasReserve && (
         <p id={`${id}-note`} className="sr-only">
-          {tx(language, `Maximum ${formatGb(cap)}. The last ${formatGb(total - cap)} stay free for the system.`, `Máximo ${formatGb(cap)}. Los últimos ${formatGb(total - cap)} quedan libres para el sistema.`)}
+          {tx(language, `Maximum ${formatGb(cap, language)}. The last ${formatGb(total - cap, language)} stay free for the system.`, `Máximo ${formatGb(cap, language)}. Los últimos ${formatGb(total - cap, language)} quedan libres para el sistema.`)}
         </p>
       )}
     </div>
