@@ -50,6 +50,10 @@ pub struct ServerInfo {
     pub loader: String,
     /// Client-only mods of the source instance that the server does not have.
     pub skipped_mods: Vec<String>,
+    /// Instance whose mods this server follows.
+    pub source_instance_id: Option<String>,
+    /// Mods of that instance still waiting to be downloaded by hand.
+    pub pending_mods: Vec<String>,
     /// Public address once "share" opened a tunnel to it.
     pub address: Option<String>,
 }
@@ -114,7 +118,13 @@ fn level_of(l: &LogLine) -> &'static str {
     }
 }
 
-fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
+async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
+    let pending_mods = match &s.source_instance_id {
+        // A deleted instance has nothing pending.
+        Some(id) => core(app).cf_pending_manual_files(id).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let pending_mods = pending_mods.into_iter().filter(|f| f.folder == "mods").map(|f| f.name).collect();
     let (status, address) = {
         let sv = servers(app);
         let m = lock(&sv.inner);
@@ -136,13 +146,19 @@ fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         status,
         loader: s.loader.to_string(),
         skipped_mods: s.skipped_mods,
+        source_instance_id: s.source_instance_id,
+        pending_mods,
         address,
     }
 }
 
 pub async fn list(app: &AppHandle) -> Result<Vec<ServerInfo>, String> {
     let l = core(app).server_list().await.map_err(err)?;
-    Ok(l.into_iter().map(|s| info(app, s)).collect())
+    let mut out = Vec::with_capacity(l.len());
+    for s in l {
+        out.push(info(app, s).await);
+    }
+    Ok(out)
 }
 
 pub async fn create(app: &AppHandle, req: NewServer) -> Result<ServerInfo, String> {
@@ -152,7 +168,12 @@ pub async fn create(app: &AppHandle, req: NewServer) -> Result<ServerInfo, Strin
     let made = crate::bridge::controlled_core(app).server_create(req, Some(tx)).await;
     server_progress::finish(forwarder).await;
     let s = made.map_err(err)?;
-    Ok(info(app, s))
+    Ok(info(app, s).await)
+}
+
+pub async fn sync_mods(app: &AppHandle, id: &str, instance_id: Option<String>) -> Result<launcher_core::serversync::SyncReport, String> {
+    ensure_stopped(app, id)?;
+    core(app).server_sync_mods(id, instance_id.as_deref()).await.map_err(err)
 }
 
 fn is_active(app: &AppHandle, id: &str) -> bool {

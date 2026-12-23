@@ -29,6 +29,7 @@ pub mod system;
 pub mod yggdrasil;
 mod removal;
 pub mod serverfiles;
+pub mod serversync;
 mod util;
 
 use std::path::PathBuf;
@@ -422,6 +423,14 @@ impl LauncherCore {
         log_tx: LogTx,
         progress: Option<ProgressTx>,
     ) -> Result<hosting::RunningServer> {
+        let server = hosting::get(&self.paths, id).await?;
+        // Out-of-date mods are not a reason to keep the server from starting.
+        if server.source_instance_id.is_some() {
+            match self.server_sync_mods(id, None).await {
+                Ok(r) => launch::emit(&log_tx, LogStream::Launcher, r.summary()),
+                Err(e) => launch::emit(&log_tx, LogStream::Launcher, format!("Mods were not synced: {e}")),
+            }
+        }
         let server = hosting::get(&self.paths, id).await?;
         let version = manifest::load_version(&self.downloader, &self.paths, &server.mc_version).await?;
         let java = java::ensure_java(&self.downloader, &self.paths, version.required_java_major(), version.java_component(), progress.clone()).await?;

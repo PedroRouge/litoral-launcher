@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { WorldBackups } from "../components/cf/WorldBackups";
 import type { BackupSource } from "../components/cf/WorldBackups";
 import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
@@ -13,7 +14,7 @@ import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
 import { isCancelled, FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
-import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
+import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus, SyncReport } from "../lib/types";
 
 const MAX_LINES = 1500;
 
@@ -170,6 +171,32 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
   );
 }
 
+function SyncDialog({ s, onClose, onPick }: { s: ServerInfo; onClose: () => void; onPick: (instanceId: string) => void }) {
+  const { instances } = useLauncher();
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const fits = instances.filter((i) => i.loader === s.loader && i.mcVersion === s.mcVersion);
+  const [picked, setPicked] = useState("");
+  const id = picked || fits[0]?.id || "";
+  return (
+    <Dialog
+      title={t(`Sync mods of ${s.name}`, `Sincronizar mods de ${s.name}`)}
+      onClose={onClose}
+      footer={<><Button onClick={onClose}>{t("Cancel", "Cancelar")}</Button><Button variant="primary" disabled={!id} onClick={() => onPick(id)}>{t("Sync mods", "Sincronizar mods")}</Button></>}
+    >
+      {fits.length === 0 ? (
+        <p>{t(`No instance uses ${LOADER_LABEL[s.loader]} on Minecraft ${s.mcVersion}. Create or import one first.`, `Ninguna instancia usa ${LOADER_LABEL[s.loader]} en Minecraft ${s.mcVersion}. Primero creá o importá una.`)}</p>
+      ) : (
+        <Field label={t("Instance", "Instancia")} hint={t("The server will follow the mods of this instance. Jars you added by hand, worlds and configs stay as they are.", "El servidor va a seguir los mods de esta instancia. Los jars que agregaste a mano, los mundos y las configs quedan como están.")}>
+          <select className="input" value={id} onChange={(e) => setPicked(e.target.value)} aria-label={t("Instance", "Instancia")}>
+            {fits.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+          </select>
+        </Field>
+      )}
+    </Dialog>
+  );
+}
+
 const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   stopped: ["Stopped", "Detenido"],
   preparing: ["Preparing", "Preparando"],
@@ -178,8 +205,8 @@ const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   stopping: ["Stopping", "Deteniendo"],
 };
 
-function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onError }: {
-  s: ServerInfo; active: boolean; onSelect: () => void; onAccess: () => void; onCopies: () => void; onRemoved: () => void; onError: (m: string) => void;
+function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChanged, onError }: {
+  s: ServerInfo; active: boolean; onSelect: () => void; onAccess: () => void; onCopies: () => void; onRemoved: () => void; onChanged: () => void; onError: (m: string) => void;
 }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
@@ -194,6 +221,30 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
       if (p.instanceId === `server:${s.id}`) setPreparing(p);
     });
   }, [s.id, s.status]);
+  const { instances } = useLauncher();
+  const [choosing, setChoosing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [report, setReport] = useState<SyncReport | null>(null);
+  const linked = instances.some((i) => i.id === s.sourceInstanceId);
+  const sync = async (instanceId: string | null) => {
+    setSyncing(true);
+    setReport(null);
+    try {
+      const r = await ipc.serverSyncMods(s.id, instanceId);
+      onChanged();
+      return r;
+    } finally {
+      setSyncing(false);
+    }
+  };
+  const start = async () => {
+    // Synced here to show what changed. A failure does not stop the start: the console says why.
+    if (linked) {
+      const r = await sync(null).catch(() => null);
+      if (r && r.added.length + r.updated.length + r.removed.length + r.conflicts.length > 0) setReport(r);
+    }
+    await ipc.serverStart(s.id);
+  };
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -217,10 +268,42 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
         </div>
         <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
       </div>
+      {s.pendingMods.length > 0 && (
+        <p className="srv-note field-hint field-hint-err" role="alert">
+          {s.pendingMods.length === 1
+            ? t("Still to download by hand (1): ", "Falta descargar a mano (1): ")
+            : t(`Still to download by hand (${s.pendingMods.length}): `, `Faltan descargar a mano (${s.pendingMods.length}): `)}
+          {s.pendingMods.join(", ")}. {s.pendingMods.length === 1
+            ? t("Import it in the instance; the server can start without it, but players may not get in.", "Importalo en la instancia; el servidor puede iniciar sin él, pero quizás nadie pueda entrar.")
+            : t("Import them in the instance; the server can start without them, but players may not get in.", "Importalos en la instancia; el servidor puede iniciar sin ellos, pero quizás nadie pueda entrar.")}
+        </p>
+      )}
+      {(syncing || report) && (
+        <p className="srv-note" role="status">
+          {!report ? t("Syncing mods", "Sincronizando mods") : (
+            <>
+              {report.added.length + report.updated.length + report.removed.length === 0 ? t("No changes", "Sin cambios") : (
+                <>
+                  {report.added.length === 1
+                    ? t("Added 1 mod", "Se agregó 1 mod")
+                    : report.added.length > 1 && t(`Added ${report.added.length} mods`, `Se agregaron ${report.added.length} mods`)}
+                  {report.updated.length > 0 && `${report.added.length > 0 ? ", " : ""}${report.updated.length === 1
+                    ? t("Updated 1", "Se actualizó 1")
+                    : t(`Updated ${report.updated.length}`, `Se actualizaron ${report.updated.length}`)}`}
+                  {report.removed.length > 0 && `${report.added.length + report.updated.length > 0 ? ", " : ""}${report.removed.length === 1
+                    ? t("Removed 1", "Se quitó 1")
+                    : t(`Removed ${report.removed.length}`, `Se quitaron ${report.removed.length}`)}`}
+                </>
+              )}.
+              {report.conflicts.length > 0 && ` ${t("Not added because the server already has another version", "No se agregaron porque el servidor ya tiene otra versión")}: ${report.conflicts.join(", ")}.`}
+            </>
+          )}
+        </p>
+      )}
       {preparing && <div className="srv-progress"><InstallBar progress={preparing} /></div>}
       <div className="gcard-foot srv-actions">
         {s.status === "stopped" && (
-          <Button variant="primary" disabled={busy} onClick={() => { onSelect(); void run(() => ipc.serverStart(s.id)); }}>{t("Start", "Iniciar")}</Button>
+          <Button variant="primary" disabled={busy} onClick={() => { onSelect(); void run(start); }}>{t("Start", "Iniciar")}</Button>
         )}
         {(s.status === "starting" || s.status === "running") && (
           <Button disabled={busy} onClick={() => void run(() => ipc.serverStop(s.id))}>{t("Stop", "Detener")}</Button>
@@ -229,6 +312,9 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
           <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.serverKill(s.id))} title={t("Closes the server without saving", "Cierra el servidor sin guardar")}>
             {t("Force quit", "Forzar cierre")}
           </Button>
+        )}
+        {s.status === "stopped" && s.loader !== "vanilla" && (
+          <Button disabled={busy} onClick={() => (linked ? void run(async () => setReport(await sync(null))) : setChoosing(true))}>{t("Sync mods", "Sincronizar mods")}</Button>
         )}
         <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
@@ -246,6 +332,10 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
           </>
         )}
       </div>
+      {choosing && createPortal(
+        <SyncDialog s={s} onClose={() => setChoosing(false)} onPick={(id) => { setChoosing(false); void run(async () => setReport(await sync(id))); }} />,
+        document.querySelector(".window") ?? document.body,
+      )}
     </li>
   );
 }
@@ -554,6 +644,7 @@ export function ServersView() {
               onCopies={() => setCopiesFor(s.id)}
               onAccess={() => setAccessFor(s)}
               onRemoved={() => { if (selected === s.id) setSelected(null); reload(); }}
+              onChanged={reload}
               onError={setError}
             />
           ))}

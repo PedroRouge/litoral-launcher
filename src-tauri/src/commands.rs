@@ -407,6 +407,12 @@ pub async fn server_start(app: AppHandle, id: String) -> CmdResult<()> {
     crate::servers::start(&app, &id).await
 }
 
+/// `instanceId` links a server that has no source instance yet.
+#[tauri::command]
+pub async fn server_sync_mods(app: AppHandle, id: String, instance_id: Option<String>) -> CmdResult<launcher_core::serversync::SyncReport> {
+    crate::servers::sync_mods(&app, &id, instance_id).await
+}
+
 /// Asks the server to save and stop.
 #[tauri::command]
 pub fn server_stop(app: AppHandle, id: String) -> CmdResult<()> {

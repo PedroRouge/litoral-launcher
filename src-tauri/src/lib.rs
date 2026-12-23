@@ -126,6 +126,7 @@ pub fn run() {
             commands::server_create,
             commands::server_delete,
             commands::server_start,
+            commands::server_sync_mods,
             commands::server_stop,
             commands::server_kill,
             commands::server_command,

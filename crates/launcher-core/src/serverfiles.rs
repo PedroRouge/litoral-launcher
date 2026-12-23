@@ -24,7 +24,7 @@ const CONTENT: &[&str] = &["mods", "config", "defaultconfigs", "kubejs", "script
 /// Well-known client-only mods that are not (only) on Modrinth, by file name start.
 const CLIENT_ONLY: &[&str] = &[
     "oculus", "iris-", "iris_", "sodium", "embeddium", "rubidium", "optifine", "entityculling", "legendarytooltips",
-    "notenoughanimations", "3dskinlayers", "skinlayers3d",
+    "notenoughanimations", "3dskinlayers", "skinlayers3d", "moreoverlays",
 ];
 
 /// What goes after the JVM flags to start this server; `None` when the loader is not installed.
@@ -155,6 +155,8 @@ impl LauncherCore {
         if !from_pack {
             server.skipped_mods = self.copy_instance_content(&inst.id, &dir, progress).await?;
         }
+        self.record_server_mods(&dir, &inst.id, &server.skipped_mods, from_pack).await?;
+        server.source_instance_id = Some(inst.id.clone());
         // Modded movement (jetpacks, elytra mods) gets players kicked unless flight is allowed.
         let props = tokio::fs::read_to_string(dir.join("server.properties")).await.unwrap_or_default();
         write_atomic(&dir.join("server.properties"), hosting::merge_properties(&props, &[("allow-flight", "true".into())]).as_bytes()).await?;
@@ -264,19 +266,28 @@ impl LauncherCore {
     }
 
     async fn client_only_mods(&self, mods: &Path) -> Result<HashSet<PathBuf>> {
-        let mut skip = HashSet::new();
-        let mut hashed: HashMap<String, PathBuf> = HashMap::new();
+        let mut jars = Vec::new();
         let mut rd = match tokio::fs::read_dir(mods).await {
             Ok(rd) => rd,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(skip),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
             Err(e) => return Err(e.into()),
         };
         while let Some(entry) = rd.next_entry().await? {
             let path = entry.path();
-            if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar")) {
-                continue;
+            if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar")) {
+                jars.push(path);
             }
-            if known_client_only(&entry.file_name().to_string_lossy()) || fabric_client_only(&path) {
+        }
+        self.client_only_among(jars).await
+    }
+
+    /// Which of these jars only work on the client.
+    pub(crate) async fn client_only_among(&self, jars: Vec<PathBuf>) -> Result<HashSet<PathBuf>> {
+        let mut skip = HashSet::new();
+        let mut hashed: HashMap<String, PathBuf> = HashMap::new();
+        for path in jars {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if known_client_only(&name) || fabric_client_only(&path) {
                 skip.insert(path);
             } else {
                 hashed.insert(sha1_file(&path).await?, path);

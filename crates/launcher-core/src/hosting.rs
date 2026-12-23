@@ -46,6 +46,9 @@ pub struct HostedServer {
     /// Client-only mods of the instance that were left out of the server.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_mods: Vec<String>,
+    /// Instance the server was made from; its mods are kept in step with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_instance_id: Option<String>,
 }
 
 fn vanilla() -> Loader {
@@ -184,6 +187,7 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
             loader: Loader::Vanilla,
             loader_version: None,
             skipped_mods: Vec::new(),
+            source_instance_id: None,
         };
         write_atomic(&dir.join("eula.txt"), EULA).await?;
         write_properties(&dir, &server).await?;
@@ -561,7 +565,7 @@ mod tests {
 
     #[test]
     fn litoral_only_servers_get_the_agent_and_open_ones_do_not() {
-        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new() };
+        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None };
         let jar: Vec<String> = vec!["-jar".into(), "server.jar".into()];
         let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")), &jar);
         assert!(with.iter().any(|a| a == "-javaagent:/x/ali.jar=https://api.test/yggdrasil/"));

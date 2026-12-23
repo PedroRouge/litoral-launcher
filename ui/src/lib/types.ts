@@ -342,8 +342,21 @@ export interface ServerInfo {
   loader: Loader;
   /** Client-only mods of the source instance that the server does not have. */
   skippedMods: string[];
+  /** Instance whose mods this server follows; missing for servers made before that was saved. */
+  sourceInstanceId: string | null;
+  /** Mods of that instance still waiting to be downloaded by hand. */
+  pendingMods: string[];
   /** Public address once a tunnel was opened to it. */
   address: string | null;
+}
+
+/** What a mod sync changed, by file name. */
+export interface SyncReport {
+  added: string[];
+  updated: string[];
+  removed: string[];
+  /** Not added: the server already has that mod in a file the launcher did not put there. */
+  conflicts: string[];
 }
 
 export interface ServerLog {
