@@ -1,1 +1,1 @@
-{"name":"litoral-launcher","private":true,"version":"0.1.2","scripts":{"dev":"npm --prefix ui run dev","build":"npm --prefix ui run build","tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"^2.13.1"}}
+{"name":"litoral-launcher","private":true,"version":"0.1.3","scripts":{"dev":"npm --prefix ui run dev","build":"npm --prefix ui run build","tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"^2.13.1"}}
