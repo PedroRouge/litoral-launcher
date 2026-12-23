@@ -547,3 +547,48 @@ export interface MrInstalledMod {
   updateVersionId: string | null;
   updateName: string | null;
 }
+
+/** An instance or a hosted server, for diagnosis and memory advice. */
+export type TargetKind = "instance" | "server";
+
+export type CrashCause =
+  | "eula"
+  | "port_in_use"
+  | "wrong_java"
+  | "memory_too_high"
+  | "out_of_memory"
+  | "duplicate_mods"
+  | "client_only_on_server"
+  | "missing_dependency"
+  | "incompatible_mods"
+  | "missing_channel"
+  | "graphics_driver"
+  | "corrupt_file";
+
+export interface CrashFinding {
+  cause: CrashCause;
+  mods: string[];
+  requiredBy: string[];
+  javaNeeded: number | null;
+  evidence: string[];
+}
+
+export interface CrashReport {
+  findings: CrashFinding[];
+  keyLines: string[];
+  /** Files that were read. */
+  sources: string[];
+}
+
+export interface RamAdvice {
+  totalMb: number;
+  modCount: number;
+  currentMb: number;
+  recommendedMb: number;
+  /** While the partner (client or server) also runs. */
+  togetherMb: number;
+  budgetMb: number;
+  partnerName: string | null;
+  partnerMb: number | null;
+  over: boolean;
+}

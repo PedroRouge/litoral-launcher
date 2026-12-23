@@ -5,6 +5,8 @@ import { WorldBackups } from "../components/cf/WorldBackups";
 import type { BackupSource } from "../components/cf/WorldBackups";
 import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
 import { ServerPanel } from "../components/cf/ServerPanel";
+import { HelpDialog } from "../components/cf/HelpPanel";
+import { RamAdvice } from "../components/cf/RamAdvice";
 import { InstallBar } from "../components/cf/InstallBar";
 import { JobProgress } from "../components/cf/JobProgress";
 import { TunnelRelink } from "../components/cf/TunnelRelink";
@@ -218,6 +220,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   // An update is being installed: nothing may start until the launcher comes back.
   const installing = useUpdater().state.kind === "restarting";
   const [confirm, setConfirm] = useState(false);
+  const [helping, setHelping] = useState(false);
   const live = s.status !== "stopped";
   // Java or the loader being downloaded before the server can start.
   const [preparing, setPreparing] = useState<InstallProgress | null>(null);
@@ -273,6 +276,9 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           )}
         </div>
         <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+      </div>
+      <div className="srv-note">
+        <RamAdvice quiet kind="server" id={s.id} currentMb={s.ramMb} disabled={live} onApplied={onChanged} />
       </div>
       <label className="check-row srv-note">
         <input
@@ -354,6 +360,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         )}
         <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
+        <Button onClick={() => setHelping(true)}>{t("Diagnosis", "Diagnóstico")}</Button>
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
@@ -368,6 +375,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           </>
         )}
       </div>
+      {helping && <HelpDialog target={{ kind: "server", id: s.id, name: s.name, server: s }} onClose={() => setHelping(false)} onChanged={onChanged} />}
       {choosing && createPortal(
         <SyncDialog s={s} onClose={() => setChoosing(false)} onPick={(id) => { setChoosing(false); void run(async () => setReport(await sync(id))); }} />,
         document.querySelector(".window") ?? document.body,

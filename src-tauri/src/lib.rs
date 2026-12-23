@@ -5,6 +5,7 @@ mod background;
 mod bridge;
 mod commands;
 mod events;
+mod help;
 mod hosting_offer;
 mod ingame;
 mod model;
@@ -81,6 +82,10 @@ pub fn run() {
             commands::delete_instance,
             commands::update_instance,
             commands::system_ram_mb,
+            help::diagnose,
+            help::diag_export,
+            help::ram_advice,
+            help::server_set_ram,
             commands::perf_recommend,
             commands::mr_search,
             commands::mr_list_installed,

@@ -5,11 +5,13 @@ import { formatGb } from "../../lib/format";
 import { tx, useLanguage } from "../../lib/language";
 import type { Instance, PerfProfile, PerfRec } from "../../lib/types";
 import { Button, Dialog, Segmented } from "../glass/Glass";
+import { HelpPanel } from "./HelpPanel";
 import { PackPanel } from "./PackPanel";
+import { RamAdvice } from "./RamAdvice";
 import { WorldBackups } from "./WorldBackups";
 import type { BackupSource } from "./WorldBackups";
 
-type Tab = "perf" | "backups" | "pack";
+type Tab = "perf" | "backups" | "pack" | "help";
 
 const PROFILE_TEXT: Record<PerfProfile, { en: string; es: string; en2: string; es2: string }> = {
   light: { en: "Light", es: "Ligero", en2: "Leaves memory for the rest of your PC.", es2: "Deja memoria libre para el resto de tu PC." },
@@ -57,11 +59,12 @@ export function InstanceToolsDialog({ inst, initialTab = "perf", onClose }: { in
         label={t("Section", "Sección")}
         value={tab}
         onChange={(v) => { setTab(v); setErr(null); setNote(null); }}
-        options={[{ value: "perf", label: t("Performance", "Rendimiento") }, { value: "backups", label: t("World backups", "Copias de mundos") }, { value: "pack", label: "Modpack" }]}
+        options={[{ value: "perf", label: t("Performance", "Rendimiento") }, { value: "backups", label: t("World backups", "Copias de mundos") }, { value: "pack", label: "Modpack" }, { value: "help", label: t("Diagnosis", "Diagnóstico") }]}
       />
       {tab === "perf" && (
         <div className="tools-pane">
           <p className="muted">{t(`Memory is picked from this PC and from the ${inst.modCount} mods in the instance. Now: ${formatGb(ram, language)}.`, `La memoria se elige según esta PC y los ${inst.modCount} mods de la instancia. Ahora: ${formatGb(ram, language)}.`)}</p>
+          <RamAdvice kind="instance" id={inst.id} currentMb={ram} disabled={busyGame} onApplied={() => void refreshInstances().then((l) => setRam(l.find((i) => i.id === inst.id)?.ramMb ?? ram))} />
           <div className="prof-grid" role="radiogroup" aria-label={t("Performance profile", "Perfil de rendimiento")}>
             {recs.map((r) => {
               const tt = PROFILE_TEXT[r.profile];
@@ -91,6 +94,11 @@ export function InstanceToolsDialog({ inst, initialTab = "perf", onClose }: { in
       {tab === "pack" && (
         <div className="tools-pane">
           <PackPanel inst={inst} />
+        </div>
+      )}
+      {tab === "help" && (
+        <div className="tools-pane">
+          <HelpPanel target={{ kind: "instance", id: inst.id, name: inst.name }} onLeave={onClose} />
         </div>
       )}
       {note && <p className="tools-note" role="status">{note}</p>}

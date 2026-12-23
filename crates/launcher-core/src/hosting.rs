@@ -168,6 +168,19 @@ pub async fn set_backup_hours(paths: &Paths, id: &str, hours: u32) -> Result<()>
     write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
 }
 
+pub const MIN_RAM_MB: u32 = 1024;
+pub const MAX_RAM_MB: u32 = 64 * 1024;
+
+/// New memory for the server; it applies the next time it starts.
+pub async fn set_ram(paths: &Paths, id: &str, ram_mb: u32) -> Result<()> {
+    if !(MIN_RAM_MB..=MAX_RAM_MB).contains(&ram_mb) {
+        return Err(Error::Invalid(format!("server memory must be between {MIN_RAM_MB} and {MAX_RAM_MB} MB")));
+    }
+    let mut s = get(paths, id).await?;
+    s.ram_mb = ram_mb;
+    write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
+}
+
 /// Keeps the saved operator list in step with an `op` / `deop` typed from the server panel. A name
 /// too short for the lists is only sent to the console.
 pub async fn access_set_op(paths: &Paths, id: &str, name: &str, op: bool) -> Result<()> {
