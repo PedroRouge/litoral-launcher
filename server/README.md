@@ -15,6 +15,9 @@ npm run dev         # http://localhost:8787/v1/health
 
 ## Deploy
 
+Production deploys itself: Cloudflare Workers Builds runs the D1 migrations and `wrangler deploy` on every push to
+`main` (root directory `server`). The steps below are only for setting up a new Worker from scratch.
+
 ```bash
 npx wrangler login
 npx wrangler d1 create litoral          # copy the database_id it prints into wrangler.toml
