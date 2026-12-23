@@ -115,10 +115,38 @@ export interface Friend {
   /** "online", "away" or "offline". */
   status: string;
   activity: string | null;
+  /** They are hosting something you can join. */
+  joinable?: boolean;
   lastSeen: number | null;
   /** Skin PNG as a `data:` URL; null or missing when they have none (or the server is older). */
   skin?: string | null;
 }
+/** What a hosting friend runs; travels back to the backend untouched when installing. */
+export interface JoinManifest {
+  name: string;
+  mcVersion: string;
+  loader: string;
+  loaderVersion: string | null;
+  modpack: { source: string; id: string; file: string; name: string } | null;
+  mods: { source: string; kind: string; id: string; file: string; name: string; fileName: string; sha1: string | null; modId: string | null }[];
+}
+
+export interface JoinCheck {
+  address: string;
+  manifest: JoinManifest;
+  supported: boolean;
+  /** The instance best suited to join, with what it lacks; null when a new one is needed. */
+  candidate: { instanceId: string; name: string; add: string[]; different: string[]; unavailable: string[]; extra: number } | null;
+}
+
+export interface JoinPrepared {
+  instanceId: string;
+  installed: number;
+  blockedFiles: BlockedFile[];
+  failedFiles: FailedFile[];
+  unavailable: string[];
+}
+
 export interface FriendRequest {
   id: number;
   username: string;

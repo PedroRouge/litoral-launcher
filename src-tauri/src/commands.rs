@@ -59,6 +59,8 @@ pub async fn play(
     username: String,
     // True when the player picked their signed-in Litoral account instead of an offline name.
     online: Option<bool>,
+    // Server to open the game into (joining a friend).
+    server: Option<String>,
 ) -> CmdResult<()> {
     let name = username.trim();
     let online = online.unwrap_or(false);
@@ -73,7 +75,7 @@ pub async fn play(
         *running = Some(instance_id.clone());
     }
     let who = if online { bridge::Who::Litoral } else { bridge::Who::Offline(name.to_string()) };
-    if let Err(e) = bridge::play(app, instance_id, who).await {
+    if let Err(e) = bridge::play(app, instance_id, who, server).await {
         *lock(&state.running) = None;
         return Err(e);
     }
@@ -349,6 +351,21 @@ pub async fn litoral_login(app: AppHandle, server: String, username: String, pas
 #[tauri::command]
 pub async fn litoral_logout(app: AppHandle) -> CmdResult<()> {
     bridge::litoral_logout(&app).await
+}
+
+#[tauri::command]
+pub async fn friend_join_check(app: AppHandle, username: String) -> CmdResult<crate::model::JoinCheck> {
+    bridge::friend_join_check(&app, username).await
+}
+
+#[tauri::command]
+pub async fn friend_join_address(app: AppHandle, username: String) -> CmdResult<String> {
+    bridge::friend_join_address(&app, username).await
+}
+
+#[tauri::command]
+pub async fn friend_join_prepare(app: AppHandle, manifest: launcher_core::join::JoinManifest, instance_id: Option<String>) -> CmdResult<crate::model::JoinPrepared> {
+    bridge::friend_join_prepare(&app, manifest, instance_id).await
 }
 
 #[tauri::command]

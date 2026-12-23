@@ -136,6 +136,7 @@ export async function deleteAccount(req: Request, env: Env, user: AuthUser): Pro
   }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM skins WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM presence_join WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?").bind(user.id, user.id),
     env.DB.prepare("DELETE FROM messages WHERE from_id = ? OR to_id = ?").bind(user.id, user.id),

@@ -60,7 +60,8 @@ Sessions are random tokens and only their SHA-256 is stored.
 | DELETE | `/v1/admin/invites/:code` | | Admin only, unused codes |
 | GET | `/v1/admin/users` | | Admin only |
 | POST | `/v1/admin/users/:name/reset-password` | | Admin only. Returns a temporary password and ends that user's sessions |
-| PUT | `/v1/presence` | `{status?, activity?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat |
+| PUT | `/v1/presence` | `{status?, activity?, join?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat. `join` = `{address, manifest}` while hosting; leaving it out withdraws it. Up to 200 KB / 600 mods |
+| GET | `/v1/friends/:username/join` | | Accepted friends only: `{address, manifest, updatedAt}`, or `not_hosting` |
 | GET | `/v1/friends` | | `{friends, incoming, outgoing}` in one call |
 | POST | `/v1/friends/requests` | `{username}` | If they already asked you, this accepts |
 | POST | `/v1/friends/requests/:id/accept` or `/decline` | | Only the person who was asked |

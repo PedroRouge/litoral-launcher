@@ -4,6 +4,7 @@ use launcher_core as _;
 mod bridge;
 mod commands;
 mod events;
+mod hosting_offer;
 mod ingame;
 mod model;
 mod server_progress;
@@ -121,6 +122,9 @@ pub fn run() {
             commands::friends_respond,
             commands::friends_remove,
             commands::friends_presence,
+            commands::friend_join_check,
+            commands::friend_join_address,
+            commands::friend_join_prepare,
             commands::world_share,
             commands::server_list,
             commands::server_create,

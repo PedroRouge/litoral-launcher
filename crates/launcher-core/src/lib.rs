@@ -17,6 +17,7 @@ pub mod tunnel;
 pub mod instance;
 pub mod invitesmod;
 pub mod java;
+pub mod join;
 pub mod jvm_flags;
 pub mod launch;
 pub mod localapi;
@@ -342,6 +343,11 @@ impl LauncherCore {
 
     /// Like `launch`, with extra JVM arguments (the local API address for the invites mod).
     pub async fn launch_with(&self, instance_id: &str, session: Session, extra_jvm: Vec<String>, log_tx: LogTx) -> Result<RunningGame> {
+        self.launch_joining(instance_id, session, extra_jvm, None, log_tx).await
+    }
+
+    /// Like `launch_with`, opening straight into the server at `join`.
+    pub async fn launch_joining(&self, instance_id: &str, session: Session, extra_jvm: Vec<String>, join: Option<&str>, log_tx: LogTx) -> Result<RunningGame> {
         let mut inst = instance::get(&self.paths, instance_id).await?;
         let wanted = self.invites_mod.load(Ordering::Relaxed);
         let mut extra_jvm = extra_jvm;
@@ -365,6 +371,7 @@ impl LauncherCore {
                 java: &java.path,
                 java_major: java.major,
                 extra_jvm: &extra_jvm,
+                join,
             },
             log_tx,
         )

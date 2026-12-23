@@ -61,6 +61,8 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   let r = /^\/v1\/friends\/requests\/(\d+)\/(accept|decline)$/.exec(pathname);
   if (r && m === "POST") return friends.respond(env, user, Number(r[1]), r[2] === "accept");
+  r = /^\/v1\/friends\/([A-Za-z0-9_]{3,16})\/join$/.exec(pathname);
+  if (r && m === "GET") return friends.join(env, user, r[1]!);
   r = /^\/v1\/friends\/([A-Za-z0-9_]{3,16})$/.exec(pathname);
   if (r && m === "DELETE") return friends.remove(env, user, r[1]!);
 

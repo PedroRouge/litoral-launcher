@@ -37,6 +37,8 @@ pub struct Shared {
     cached: Mutex<Option<(Instant, Value)>>,
     /// Tunnel approval in progress: (code, page the player opens).
     claim: Mutex<Option<(String, String)>>,
+    /// What friends can join through the tunnel, if anything.
+    pub(crate) offer: Mutex<Option<crate::hosting_offer::Offer>>,
     /// Serializes `share` so two clicks never start two tunnel programs.
     share_gate: tokio::sync::Mutex<()>,
 }
@@ -49,6 +51,13 @@ pub async fn start(app: AppHandle, shared: Arc<Shared>) -> Result<LocalApi, Stri
     launcher_core::localapi::start(handler).await.map_err(|e| e.to_string())
 }
 
+impl Shared {
+    /// Whether something is still carrying the tunnel.
+    pub(crate) fn tunnel_up(&self) -> bool {
+        lock(&self.relay).is_some() || lock(&self.daemon).as_ref().is_some_and(|d| d.is_running())
+    }
+}
+
 /// Stops the tunnel program when the game closes.
 pub fn stop(shared: &Shared) {
     if let Some(d) = lock(&shared.daemon).take() {
@@ -58,6 +67,7 @@ pub fn stop(shared: &Shared) {
         r.stop();
     }
     *lock(&shared.cached) = None;
+    *lock(&shared.offer) = None;
 }
 
 fn bad(e: impl std::fmt::Display) -> ApiResponse {
@@ -159,7 +169,10 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
     };
     // The game must never hang on the browser step: it gets "needs approval" plus the page and asks again.
     match open_world(app, shared, port, false).await {
-        Ok(address) => ApiResponse::ok(json!({ "address": address })),
+        Ok(address) => {
+            crate::hosting_offer::set(app, &address, port, None);
+            ApiResponse::ok(json!({ "address": address }))
+        }
         Err(r) => r,
     }
 }

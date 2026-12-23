@@ -84,7 +84,7 @@ fn toml_mod_ids(text: &str) -> Vec<String> {
 }
 
 /// The mod ids a jar declares (empty when it cannot be read).
-fn mod_ids(path: &Path) -> Vec<String> {
+pub(crate) fn mod_ids(path: &Path) -> Vec<String> {
     let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
     let Ok(mut zip) = zip::ZipArchive::new(file) else { return Vec::new() };
     let mut read = |name: &str| {

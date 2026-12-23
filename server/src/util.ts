@@ -92,6 +92,18 @@ export async function rateLimit(env: Env, key: string, limit: number, windowSec:
   await env.DB.prepare("UPDATE rate_limits SET count = count + 1 WHERE key = ?").bind(key).run();
 }
 
+/** Host name (as a tunnel gives it) with an optional port. Nothing else is ever shown to a friend or passed to the game. */
+const ADDRESS_RE = /^[a-z0-9]([a-z0-9.-]{0,78}[a-z0-9])?(:\d{1,5})?$/;
+
+export function parseAddress(v: unknown): string {
+  const address = typeof v === "string" ? v.trim().toLowerCase() : "";
+  const port = address.split(":")[1];
+  if (!ADDRESS_RE.test(address) || (port && (Number(port) < 1 || Number(port) > 65535))) {
+    throw new ApiError(400, "bad_address", "That is not a valid server address.");
+  }
+  return address;
+}
+
 export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 
 export function parseEmail(v: unknown): string | null {

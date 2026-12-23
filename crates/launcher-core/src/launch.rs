@@ -211,6 +211,24 @@ pub struct LaunchInput<'a> {
     pub java_major: u32,
     /// Extra JVM system properties, placed right after our own flags.
     pub extra_jvm: &'a [String],
+    /// Server to connect to as soon as the game opens (`host` or `host:port`).
+    pub join: Option<&'a str>,
+}
+
+/// The game arguments that open straight into a server: quick play where the version has it (1.20+),
+/// the older `--server` / `--port` pair otherwise.
+fn join_args(version: &VersionJson, address: &str) -> Vec<String> {
+    let quick = version.arguments.as_ref().is_some_and(|a| {
+        a.game.iter().any(|arg| match arg {
+            ArgValue::Plain(s) => s == "--quickPlayMultiplayer",
+            ArgValue::Conditional { value, .. } => value.items().contains(&"--quickPlayMultiplayer"),
+        })
+    });
+    if quick {
+        return vec!["--quickPlayMultiplayer".into(), address.into()];
+    }
+    let (host, port) = address.split_once(':').unwrap_or((address, "25565"));
+    vec!["--server".into(), host.into(), "--port".into(), port.into()]
 }
 
 pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<RunningGame> {
@@ -222,7 +240,12 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
         java,
         java_major,
         extra_jvm,
+        join,
     } = input;
+
+    if join.is_some_and(|a| !crate::join::address_ok(a)) {
+        return Err(Error::Invalid("that is not a valid server address".into()));
+    }
 
     let client_jar = paths.client_jar(&version.base_id)?;
     if !tokio::fs::try_exists(&client_jar).await? {
@@ -304,6 +327,9 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
     if let Some(legacy) = version.minecraft_arguments.as_deref() {
         args.extend(legacy.split_whitespace().map(|t| substitute(t, &vars)));
     }
+    if let Some(address) = join {
+        args.extend(join_args(version, address));
+    }
 
     emit(
         &log_tx,
@@ -379,6 +405,23 @@ mod tests {
         assert!(is_module_bootstrap(&v));
         v.main_class = "net.fabricmc.loader.impl.launch.knot.KnotClient".into();
         assert!(!is_module_bootstrap(&v));
+    }
+
+    #[test]
+    fn joining_uses_quick_play_only_where_the_version_has_it() {
+        let version = |game: &str| {
+            let raw: crate::manifest::RawVersion = serde_json::from_str(&format!(
+                r#"{{"id":"x","mainClass":"m","assetIndex":{{"id":"1","sha1":"a","size":1,"url":"u"}},
+                "downloads":{{"client":{{"sha1":"a","size":1,"url":"u"}}}},"arguments":{{"game":[{game}],"jvm":[]}}}}"#
+            ))
+            .expect("raw");
+            crate::manifest::resolve(raw, None).expect("resolve")
+        };
+        let modern = version(r#"{"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]}"#);
+        assert_eq!(join_args(&modern, "a.example:4000"), ["--quickPlayMultiplayer", "a.example:4000"]);
+        let old = version(r#""--username""#);
+        assert_eq!(join_args(&old, "a.example:4000"), ["--server", "a.example", "--port", "4000"]);
+        assert_eq!(join_args(&old, "a.example"), ["--server", "a.example", "--port", "25565"]);
     }
 
     #[test]

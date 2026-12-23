@@ -1,10 +1,8 @@
 import type { AuthUser } from "./auth";
-import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
+import { ApiError, type Env, json, now, parseAddress, parseUsername, rateLimit, readJson } from "./util";
 
 /** An invite is only useful while the world is open, so it dies quickly. */
 const INVITE_TTL = 15 * 60;
-/** Host name (as playit gives it) with an optional port. Nothing else is ever shown to the friend or passed to the game. */
-const ADDRESS_RE = /^[a-z0-9]([a-z0-9.-]{0,78}[a-z0-9])?(:\d{1,5})?$/;
 
 const cleanText = (v: unknown, max: number): string | null => {
   if (v == null) return null;
@@ -18,10 +16,7 @@ export async function create(req: Request, env: Env, user: AuthUser): Promise<Re
   await rateLimit(env, `ginv:${user.id}`, 40, 3600);
   const body = await readJson(req);
   const target = parseUsername(body.username);
-  const address = typeof body.address === "string" ? body.address.trim().toLowerCase() : "";
-  if (!ADDRESS_RE.test(address)) throw new ApiError(400, "bad_address", "That is not a valid server address.");
-  const port = address.split(":")[1];
-  if (port && (Number(port) < 1 || Number(port) > 65535)) throw new ApiError(400, "bad_address", "That is not a valid server address.");
+  const address = parseAddress(body.address);
   const world = cleanText(body.world, 40);
   const version = cleanText(body.version, 16);
 
