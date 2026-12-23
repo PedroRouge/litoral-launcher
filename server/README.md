@@ -65,6 +65,10 @@ Sessions are random tokens and only their SHA-256 is stored.
 | GET | `/v1/friends` | | `{friends, incoming, outgoing}` in one call |
 | POST / GET | `/v1/messages` | `{username, text \| instance, replyTo?}` / `?with=&after=&v=2` | `v=2` adds `reactions`, `typing` and `files` (whether uploads work) |
 | GET | `/v1/messages/unread` | | Unread count per friend |
+| GET | `/v1/calls?after=` | | My voice call, if any, and the WebRTC signals sent to me. 90 per minute per user, counted in memory. One indexed read with no call |
+| POST | `/v1/calls` | `{username}` | Calls an online friend, or adds them to my call (up to 4, all friends with each other). 12 per minute |
+| POST | `/v1/calls/accept`, `/v1/calls/leave` | `{id}` | Answer; hang up or decline. Ringing lasts 45 s, a silent member is dropped after 40 s |
+| POST | `/v1/calls/signal` | `{id, to, kind, sdp}` | One `offer` and one `answer` per pair, up to 12 KB. 60 per minute. Audio never passes through the server |
 | POST | `/v1/messages/reactions` | `{username, id, emoji, on}` | One emoji; up to 6 per message and person |
 | POST | `/v1/messages/typing` | `{username}` | Lasts 6 s |
 | POST | `/v1/messages/files?with=&replyTo=&durationMs=` | raw file | Headers `content-type`, `x-file-name`, `x-caption` (percent-encoded). 10 MB; png, jpg, gif, webp, webm, ogg, mp3, m4a, wav, pdf, zip, txt, log, json. 20 per 10 min, 200 MB kept per account |

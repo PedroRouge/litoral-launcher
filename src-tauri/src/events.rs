@@ -24,12 +24,20 @@ pub fn emit_progress(app: &AppHandle, p: LaunchProgress) {
         && app.state::<AppState>().low_power.load(Ordering::Relaxed);
     let _ = app.emit("launch-progress", &p);
     if enter_low_power {
-        if let Some(win) = app.get_webview_window(MAIN) {
-            // Tray first so the process never ends up with no way back in.
-            // `destroy`, not `close`: closing by hand with a server running only hides the window.
-            if tray::show(app).is_ok() {
-                let _ = win.destroy();
-            }
+        close_for_low_power(app);
+    }
+}
+
+/// Destroys the window, leaving the tray icon. A call lives in the window: it stays while there is one.
+pub fn close_for_low_power(app: &AppHandle) {
+    if app.state::<AppState>().call_active.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(win) = app.get_webview_window(MAIN) {
+        // Tray first so the process never ends up with no way back in.
+        // `destroy`, not `close`: closing by hand with a server running only hides the window.
+        if tray::show(app).is_ok() {
+            let _ = win.destroy();
         }
     }
 }

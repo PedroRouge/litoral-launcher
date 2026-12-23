@@ -628,3 +628,35 @@ export interface RamAdvice {
   partnerMb: number | null;
   over: boolean;
 }
+
+/* ---------- voice calls (`crates/launcher-core/src/calls.rs`) ---------- */
+
+export interface CallMember {
+  username: string;
+  state: "ringing" | "joined";
+  /** Changes when someone leaves and comes back. */
+  joinedAt: number;
+}
+
+export interface Call {
+  id: number;
+  /** `ringing` is an incoming call. */
+  state: "ringing" | "joined";
+  /** Who invited me; empty when they already left. */
+  from: string;
+  members: CallMember[];
+}
+
+export type CallSignalKind = "offer" | "answer";
+
+export interface CallSignal {
+  id: number;
+  from: string;
+  kind: CallSignalKind;
+  sdp: string;
+}
+
+export interface CallPoll {
+  call: Call | null;
+  signals: CallSignal[];
+}

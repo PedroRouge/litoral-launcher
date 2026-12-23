@@ -13,6 +13,10 @@ pub const MAX_LOG_LINES: usize = 2000;
 pub struct AppState {
     /// Close the webview while a game runs (set from Settings).
     pub low_power: AtomicBool,
+    /// A voice call is ringing or on: the window must stay.
+    pub call_active: AtomicBool,
+    /// Global shortcuts registered for push-to-talk.
+    pub ptt: Mutex<Vec<tauri_plugin_global_shortcut::Shortcut>>,
     /// Tray and notification choices pushed by the UI.
     pub background: Mutex<crate::background::Prefs>,
     /// Instance id of the game currently starting or running.

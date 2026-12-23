@@ -3,6 +3,7 @@ use launcher_core as _;
 
 mod background;
 mod bridge;
+mod calls;
 mod chat;
 mod commands;
 mod events;
@@ -62,6 +63,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init());
     #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     let app = builder
@@ -76,9 +79,18 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { bridge::java_prefetch(&handle).await });
             tauri::async_runtime::spawn(bridge::presence_heartbeat(app.handle().clone()));
             tauri::async_runtime::spawn(chat::watch(app.handle().clone()));
+            tauri::async_runtime::spawn(calls::watch(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            calls::call_poll,
+            calls::call_start,
+            calls::call_accept,
+            calls::call_leave,
+            calls::call_signal,
+            calls::call_set_active,
+            calls::call_announce,
+            calls::call_ptt_key,
             commands::list_instances,
             commands::create_instance,
             commands::delete_instance,

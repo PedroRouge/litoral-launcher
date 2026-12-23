@@ -248,3 +248,39 @@ export const FileIcon = (p: P) => (
     <path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 3v5h5" />
   </svg>
 );
+
+export const MicOffIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 5.5a3 3 0 0 1 6 .5v4M15 13.5A3 3 0 0 1 9 11V9M5.5 11.5a6.5 6.5 0 0 0 10.6 5M18.5 11.5a6.5 6.5 0 0 1-.5 2.5M12 18v3M4 4l16 16" />
+  </svg>
+);
+
+export const HeadphonesIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 4 0v3a2 2 0 0 1-4 0zM16 15a2 2 0 0 1 4 0v3a2 2 0 0 1-4 0z" />
+  </svg>
+);
+
+export const HeadphonesOffIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 15v-3a8 8 0 0 1 2.3-5.6M9.5 4.4A8 8 0 0 1 20 12v3M4 15a2 2 0 0 1 4 0v3a2 2 0 0 1-4 0zM16 16v2a2 2 0 0 0 3.5 1.3M4 4l16 16" />
+  </svg>
+);
+
+export const PhoneIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4.5 6.2 2 2 0 0 1 6.5 4Z" />
+  </svg>
+);
+
+export const HangUpIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 14.5c5-5 13-5 18 0l-2.3 2.3-3.2-1.6v-2.4a11 11 0 0 0-7 0v2.4l-3.2 1.6L3 14.5Z" />
+  </svg>
+);
+
+export const SlidersIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0" />
+  </svg>
+);

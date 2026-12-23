@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
+import { CallSettings } from "../components/call/CallSettings";
 import { ExternalLink } from "../components/cf/ExternalLink";
 import { Button, Segmented, Toggle } from "../components/glass/Glass";
 import { useLauncher } from "../hooks/useLauncher";
@@ -145,17 +146,21 @@ export function SettingsView() {
           <div className="row">
             <span className="row-text">
               <b>{tx(language, "Keep running when the window is closed", "Seguir encendido al cerrar la ventana")}</b>
-              <small>{tx(language, "With a server running, closing leaves the launcher in the system tray. Quit from its icon.", "Con un servidor en marcha, al cerrar el launcher queda en la bandeja del sistema. Para salir, usá su ícono.")}</small>
+              <small>{tx(language, "With a server running or during a call, closing leaves the launcher in the system tray. Quit from its icon.", "Con un servidor en marcha o durante una llamada, al cerrar el launcher queda en la bandeja del sistema. Para salir, usá su ícono.")}</small>
             </span>
             <Toggle label={tx(language, "Keep running when the window is closed", "Seguir encendido al cerrar la ventana")} checked={settings.closeToTray} onChange={(v) => updateSettings({ closeToTray: v })} />
           </div>
           <div className="row">
             <span className="row-text">
               <b>{tx(language, "Windows notifications", "Avisos de Windows")}</b>
-              <small>{tx(language, "Windows notifies you when a friend writes, a player joins or a server crashes.", "Windows te avisa cuando un amigo te escribe, entra un jugador o se cae un servidor.")}</small>
+              <small>{tx(language, "Windows notifies you when a friend writes or calls, a player joins or a server crashes.", "Windows te avisa cuando un amigo te escribe o te llama, entra un jugador o se cae un servidor.")}</small>
             </span>
             <Toggle label={tx(language, "Windows notifications", "Avisos de Windows")} checked={settings.serverNotifications} onChange={(v) => updateSettings({ serverNotifications: v })} />
           </div>
+        </section>
+        <section className="group enter" style={{ "--i": 4 } as CSSProperties} aria-labelledby="g-voice">
+          <h2 id="g-voice">{tx(language, "Voice calls", "Llamadas de voz")}</h2>
+          <CallSettings />
         </section>
         <UpdatesGroup />
         <AboutGroup />

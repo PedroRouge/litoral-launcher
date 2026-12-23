@@ -2,6 +2,7 @@
 
 pub mod assets;
 pub mod backups;
+pub mod calls;
 pub mod control;
 pub mod profiles;
 pub mod share;

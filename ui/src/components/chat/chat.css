@@ -155,3 +155,6 @@
   .conv-upload { margin-left: 10px; margin-right: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .chat, .cemoji, .conv-skeleton i, .conv-typing b, .composer-rec i { animation: none; } }
+
+/* The chat hides its log while the call screen is open. */
+.conv-log[hidden], .conv-foot[hidden] { display: none; }

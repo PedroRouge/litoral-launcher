@@ -6,6 +6,7 @@
  */
 import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
+import { mockCalls } from "./mockCalls";
 import { mockControl } from "./mockControl";
 import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
 import { mockSkin } from "./mockSkin";
@@ -13,6 +14,8 @@ import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
 import type {
+  CallPoll,
+  CallSignalKind,
   Accounts,
   AppSettings,
   CfFile,
@@ -379,7 +382,26 @@ const mockBackendServerStop = async (id: string): Promise<void> => {
   mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status: "stopped", exitCode: null });
 };
 
+/** Push-to-talk in the browser: the key only counts while this page has the focus. */
+let mockPttKey: string | null = null;
+for (const type of ["keydown", "keyup"] as const) {
+  if (typeof window === "undefined") break;
+  window.addEventListener(type, (e) => {
+    if (e.code === mockPttKey && !e.repeat) mockBus.emit<boolean>("ptt", type === "keydown");
+  });
+}
+
 const mockBackend = {
+  callPoll: (after: number) => mockCalls.poll(after),
+  callStart: (username: string) => mockCalls.start(username),
+  callAccept: (id: number) => mockCalls.accept(id),
+  callLeave: (id: number) => mockCalls.leave(id),
+  callSignal: (id: number, to: string, kind: CallSignalKind, sdp: string) => mockCalls.signal(id, to, kind, sdp),
+  callSetActive: async (_active: boolean): Promise<void> => undefined,
+  callAnnounce: async (_from: string): Promise<void> => undefined,
+  callPttKey: async (key: string | null): Promise<void> => {
+    mockPttKey = key;
+  },
   listLoaderVersions: async (loader: Loader, mc: string): Promise<LoaderVersion[]> => {
     await mockDelay(700);
     devFail("listLoaderVersions");
@@ -885,6 +907,14 @@ async function tauriListen<T>(event: string, cb: (p: T) => void): Promise<Unlist
 }
 
 const real = {
+  callPoll: (after: number) => tauriInvoke<CallPoll>("call_poll", { after }),
+  callStart: (username: string) => tauriInvoke<number>("call_start", { username }),
+  callAccept: (id: number) => tauriInvoke<void>("call_accept", { id }),
+  callLeave: (id: number) => tauriInvoke<void>("call_leave", { id }),
+  callSignal: (id: number, to: string, kind: CallSignalKind, sdp: string) => tauriInvoke<void>("call_signal", { id, to, kind, sdp }),
+  callSetActive: (active: boolean) => tauriInvoke<void>("call_set_active", { active }),
+  callAnnounce: (from: string) => tauriInvoke<void>("call_announce", { from }),
+  callPttKey: (key: string | null) => tauriInvoke<void>("call_ptt_key", { key }),
   listInstances: () => tauriInvoke<Instance[]>("list_instances"),
   createInstance: (n: NewInstance) => tauriInvoke<Instance>("create_instance", { data: n }),
   deleteInstance: (id: string) => tauriInvoke<void>("delete_instance", { id }),
@@ -1073,6 +1103,15 @@ const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
   };
 
 export const ipc = {
+  callPoll: wrap((after: number) => backend().callPoll(after)),
+  callStart: wrap((username: string) => backend().callStart(username)),
+  callAccept: wrap((id: number) => backend().callAccept(id)),
+  callLeave: wrap((id: number) => backend().callLeave(id)),
+  callSignal: wrap((id: number, to: string, kind: CallSignalKind, sdp: string) => backend().callSignal(id, to, kind, sdp)),
+  callSetActive: wrap((active: boolean) => backend().callSetActive(active)),
+  callAnnounce: wrap((from: string) => backend().callAnnounce(from)),
+  callPttKey: wrap((key: string | null) => backend().callPttKey(key)),
+  onPtt: (cb: (down: boolean) => void) => listen<boolean>("ptt", cb),
   diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
   saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
