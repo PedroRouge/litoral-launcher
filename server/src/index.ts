@@ -4,6 +4,7 @@ import * as cf from "./cf";
 import { download } from "./download";
 import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
+import * as messages from "./messages";
 import * as relay from "./relay";
 import * as skins from "./skins";
 import * as yggdrasil from "./yggdrasil";
@@ -29,7 +30,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/");
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname === "/v1/messages/unread" || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/");
   const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
@@ -50,6 +51,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/game-invites" && m === "GET") return gameInvites.listMine(env, user);
   const gi = /^\/v1\/game-invites\/(\d+)$/.exec(pathname);
   if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
+  if (pathname === "/v1/messages" && m === "POST") return messages.send(req, env, user);
+  if (pathname === "/v1/messages" && m === "GET") return messages.conversation(env, user, url);
+  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user);
   if (pathname === "/v1/relay/ticket" && m === "POST") return relay.ticket(env, user);
   if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user);
   if (pathname === "/v1/friends" && m === "GET") return friends.list(env, user);

@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod backups;
 pub mod profiles;
+pub mod share;
 pub mod auth;
 pub mod curseforge;
 pub mod download;
@@ -69,6 +70,8 @@ pub struct LauncherCore {
     paths: Paths,
     downloader: Downloader,
     cf: CfClient,
+    /// Modrinth API root (tests point it at a local mock server).
+    modrinth_base: String,
     /// The in-game invites mod is wanted (set while a Litoral account is signed in).
     invites_mod: Arc<AtomicBool>,
 }
@@ -92,6 +95,7 @@ impl LauncherCore {
             paths,
             downloader: Downloader::new(client),
             cf,
+            modrinth_base: curseforge::MODRINTH_API.to_string(),
             invites_mod: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -99,6 +103,12 @@ impl LauncherCore {
     /// Replace the CurseForge client (tests point it at a local mock server).
     pub fn with_curseforge(mut self, cf: CfClient) -> Self {
         self.cf = cf;
+        self
+    }
+
+    /// Point the Modrinth catalog at another API root (tests).
+    pub fn with_modrinth_base(mut self, base: &str) -> Self {
+        self.modrinth_base = base.trim_end_matches('/').to_string();
         self
     }
 
