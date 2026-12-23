@@ -1,6 +1,8 @@
 //! Litoral Launcher core: vanilla download, Java management, offline auth and launch.
 
 pub mod assets;
+pub mod backups;
+pub mod profiles;
 pub mod auth;
 pub mod curseforge;
 pub mod download;
@@ -37,7 +39,9 @@ pub use curseforge::{
     ModpackInstallResult,
 };
 pub use download::{Progress, ProgressTx};
+pub use backups::WorldBackup;
 pub use error::{Error, Result};
+pub use profiles::{java_major_for, recommend, recommend_all, PerfProfile, Recommendation};
 pub use instance::{Instance, Loader};
 pub use java::JavaInstall;
 pub use jvm_flags::{build_flags, JvmPreset};
@@ -365,6 +369,11 @@ impl LauncherCore {
         };
         let authlib = injector.as_deref().zip(api_root);
         hosting::start(&self.paths, &server, &java.path, java.major, authlib, log_tx).await
+    }
+
+    /// Makes sure a Java of this major is on disk (downloads Mojang's runtime if none is found).
+    pub async fn ensure_java_major(&self, major: u32, tx: Option<ProgressTx>) -> Result<JavaInstall> {
+        java::ensure_java(&self.downloader, &self.paths, major, None, tx).await
     }
 
     pub fn playit(&self) -> tunnel::Playit {

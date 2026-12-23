@@ -110,6 +110,10 @@ export function SettingsView() {
             aria-label="JVM flags"
             onChange={(e) => updateSettings({ jvmFlags: e.target.value, jvmPreset: "custom" })}
           />
+          <div className="row">
+            <span className="row-text"><b>{tx(language, "Back up worlds when the game closes", "Copia de mundos al cerrar el juego")}</b><small>{tx(language, "Saves a compressed copy of every world that changed. Keeps the last 5 per world.", "Guarda una copia comprimida de cada mundo que cambió. Conserva las últimas 5 por mundo.")}</small></span>
+            <Toggle label={tx(language, "Back up worlds when the game closes", "Copia de mundos al cerrar el juego")} checked={settings.autoBackup} onChange={(v) => updateSettings({ autoBackup: v })} />
+          </div>
         </section>
 
         <section className="group enter" style={{ "--i": 4 } as CSSProperties} aria-labelledby="g-look">

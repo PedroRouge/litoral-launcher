@@ -99,6 +99,12 @@ export const ImportIcon = (p: P) => (
   </svg>
 );
 
+export const GaugeIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 17a8 8 0 1 1 16 0M12 17l4-5M8 17h.01M16 17h.01" />
+  </svg>
+);
+
 export const SearchIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="11" cy="11" r="6.5" />

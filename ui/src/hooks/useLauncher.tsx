@@ -280,6 +280,11 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
         setLogs((prev) => [...prev, ...batch].slice(-2000));
       }, 90);
     });
+    const offJava = ipc.onJavaPrefetch((e) => {
+      if (e.state === "installing") flash(`Installing Java ${e.major}\u2026 you can keep using the launcher.`);
+      else if (e.state === "done") flash(`Java ${e.major} is ready.`);
+      else flash(`Could not install Java ${e.major}: ${e.message}`, "err");
+    });
     const offExit = ipc.onGameExit((e) => {
       setLaunch({ phase: "idle" });
       ipc.listInstances().then(setInstances).catch(() => undefined);
@@ -299,6 +304,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       offInstall();
       offLog();
       offExit();
+      offJava();
       window.clearTimeout(logTimer.current);
     };
   }, [flash]);
@@ -311,9 +317,9 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     ipc
-      .setGameSettings({ javaPath: settings.javaPath, jvmPreset: settings.jvmPreset, jvmFlags: settings.jvmFlags })
+      .setGameSettings({ javaPath: settings.javaPath, jvmPreset: settings.jvmPreset, jvmFlags: settings.jvmFlags, autoBackup: settings.autoBackup })
       .catch((e) => flash(`Could not save Java settings. ${msg(e)}`, "err"));
-  }, [settings.javaPath, settings.jvmPreset, settings.jvmFlags, flash]);
+  }, [settings.javaPath, settings.jvmPreset, settings.jvmFlags, settings.autoBackup, flash]);
 
   useEffect(() => {
     ipc.setLowPower(settings.lowPower).catch((e) => flash(`Could not save low power mode. ${msg(e)}`, "err"));

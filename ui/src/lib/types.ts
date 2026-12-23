@@ -15,7 +15,32 @@ export interface Instance {
   /** Epoch ms or null when never played. */
   lastPlayedAt: number | null;
   ramMb: number;
+  /** Performance profile applied to this instance; absent = memory set by hand. */
+  perfProfile?: PerfProfile | null;
   scene: SceneId;
+}
+
+export type PerfProfile = "light" | "balanced" | "max";
+
+export interface PerfRec {
+  profile: PerfProfile;
+  ramMb: number;
+  preset: "aikar" | "zgc";
+}
+
+export interface WorldBackup {
+  id: string;
+  world: string;
+  reason: "manual" | "auto" | "before-restore";
+  /** Unix seconds */
+  created: number;
+  size: number;
+}
+
+export interface JavaPrefetch {
+  state: "installing" | "done" | "error";
+  major: number;
+  message: string;
 }
 
 export interface NewInstance {
@@ -74,6 +99,8 @@ export interface AppSettings {
   lowPower: boolean;
   /** Download new versions in the background as soon as they are found. */
   autoUpdate: boolean;
+  /** Back up worlds that changed when the game closes. */
+  autoBackup: boolean;
 }
 
 export interface Accounts {

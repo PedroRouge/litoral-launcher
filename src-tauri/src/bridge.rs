@@ -12,7 +12,7 @@ use launcher_core::{
     yggdrasil, AuthProvider, Instance as CoreInstance, JvmPreset as CoreJvmPreset, LauncherCore, LogLine,
     LogStream, OfflineAuth, Progress, Session,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
@@ -65,6 +65,56 @@ fn loader_to_core(l: Loader) -> launcher_core::Loader {
     }
 }
 
+fn profile_name(p: launcher_core::PerfProfile) -> String {
+    match p {
+        launcher_core::PerfProfile::Light => "light",
+        launcher_core::PerfProfile::Balanced => "balanced",
+        launcher_core::PerfProfile::Max => "max",
+    }
+    .to_string()
+}
+
+fn profile_from(s: &str) -> Result<launcher_core::PerfProfile, String> {
+    match s {
+        "light" => Ok(launcher_core::PerfProfile::Light),
+        "balanced" => Ok(launcher_core::PerfProfile::Balanced),
+        "max" => Ok(launcher_core::PerfProfile::Max),
+        _ => Err("unknown performance profile".into()),
+    }
+}
+
+fn to_rec(r: launcher_core::Recommendation) -> crate::model::PerfRec {
+    crate::model::PerfRec {
+        profile: profile_name(r.profile),
+        ram_mb: r.ram_mb,
+        preset: if r.preset == CoreJvmPreset::Zgc { "zgc" } else { "aikar" }.to_string(),
+    }
+}
+
+/// The three profiles with the numbers this PC and this instance would get.
+pub async fn perf_recommend(app: &AppHandle, id: &str) -> Result<Vec<crate::model::PerfRec>, String> {
+    let core = core(app);
+    let inst = core.get_instance(id).await.map_err(err)?;
+    let java = launcher_core::java_major_for(&inst.mc_version);
+    Ok(launcher_core::recommend_all(core.total_ram_mb(), inst.mod_count, java).into_iter().map(to_rec).collect())
+}
+
+/// Applies a profile (memory now; the GC preset at launch) or clears it with `None`.
+pub async fn perf_apply(app: &AppHandle, id: &str, profile: Option<String>) -> Result<Instance, String> {
+    let core = core(app);
+    let mut inst = core.get_instance(id).await.map_err(err)?;
+    match profile.as_deref() {
+        None | Some("") => inst.perf_profile = None,
+        Some(p) => {
+            let p = profile_from(p)?;
+            let r = launcher_core::recommend(p, core.total_ram_mb(), inst.mod_count, launcher_core::java_major_for(&inst.mc_version));
+            inst.ram_mb = r.ram_mb;
+            inst.perf_profile = Some(p);
+        }
+    }
+    Ok(to_model(&core.update_instance(inst).await.map_err(err)?))
+}
+
 fn to_model(i: &CoreInstance) -> Instance {
     let loader = loader_from_core(i.loader);
     Instance {
@@ -78,6 +128,7 @@ fn to_model(i: &CoreInstance) -> Instance {
         playtime_min: i.playtime_secs / 60,
         last_played_at: i.last_played.map(|s| s.saturating_mul(1000)),
         ram_mb: i.ram_mb,
+        perf_profile: i.perf_profile.map(profile_name),
         scene: scene_for(loader),
     }
 }
@@ -165,6 +216,11 @@ async fn apply_settings(core: &LauncherCore, mut inst: CoreInstance, s: &GameSet
             (CoreJvmPreset::None, (!flags.is_empty()).then(|| flags.to_string()))
         }
     };
+    // A performance profile picks the GC preset unless the player changed the global one from the default.
+    let preset = match (s.jvm_preset, inst.perf_profile) {
+        (JvmPreset::Aikar, Some(p)) => launcher_core::recommend(p, core.total_ram_mb(), inst.mod_count, launcher_core::java_major_for(&inst.mc_version)).preset,
+        _ => preset,
+    };
     if inst.java_path == java_path && inst.jvm_preset == preset && inst.jvm_args == args {
         return Ok(inst);
     }
@@ -210,7 +266,66 @@ async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who) {
         }
     };
     let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
-    events::emit_exit(&app, id, if killed { None } else { code });
+    events::emit_exit(&app, id.clone(), if killed { None } else { code });
+    if lock(&app.state::<AppState>().settings).auto_backup {
+        let paths = core.paths().clone();
+        let made = tokio::task::spawn_blocking(move || launcher_core::backups::backup_changed_worlds(&paths, &id)).await;
+        if let Ok(Ok(list)) = made {
+            if !list.is_empty() {
+                events::emit_log(&app, format!("[backup] Saved {} world backup(s)", list.len()), LogLevel::Info);
+            }
+        }
+    }
+}
+
+fn wb(b: launcher_core::WorldBackup) -> crate::model::WorldBackup {
+    crate::model::WorldBackup { id: b.id, world: b.world, reason: b.reason, created: b.created, size: b.size }
+}
+
+pub async fn backup_worlds(app: &AppHandle, id: &str) -> Result<Vec<String>, String> {
+    launcher_core::backups::list_worlds(core(app).paths(), id).map_err(err)
+}
+
+pub async fn backup_list(app: &AppHandle, id: &str) -> Result<Vec<crate::model::WorldBackup>, String> {
+    launcher_core::backups::list_backups(core(app).paths(), id).map(|v| v.into_iter().map(wb).collect()).map_err(err)
+}
+
+pub async fn backup_create(app: &AppHandle, id: &str, world: String) -> Result<crate::model::WorldBackup, String> {
+    let (paths, id) = (core(app).paths().clone(), id.to_string());
+    tokio::task::spawn_blocking(move || launcher_core::backups::backup_world(&paths, &id, &world, "manual"))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(wb)
+        .map_err(err)
+}
+
+pub async fn backup_restore(app: &AppHandle, id: &str, backup: String) -> Result<crate::model::WorldBackup, String> {
+    let (paths, id) = (core(app).paths().clone(), id.to_string());
+    tokio::task::spawn_blocking(move || launcher_core::backups::restore_backup(&paths, &id, &backup))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(wb)
+        .map_err(err)
+}
+
+pub async fn backup_delete(app: &AppHandle, id: &str, backup: &str) -> Result<(), String> {
+    launcher_core::backups::delete_backup(core(app).paths(), id, backup).map_err(err)
+}
+
+/// Downloads Java 21 and 17 in the background the first time the launcher runs, so the first launch does not wait for it.
+pub async fn java_prefetch(app: &AppHandle) {
+    let core = core(app);
+    for major in [21u32, 17] {
+        if launcher_core::java::find_java(core.paths(), major).await.is_some() {
+            continue;
+        }
+        let _ = app.emit("java-prefetch", &crate::model::JavaPrefetch { state: "installing".into(), major, message: format!("Installing Java {major}") });
+        let (state, message) = match core.ensure_java_major(major, None).await {
+            Ok(_) => ("done", format!("Java {major} ready")),
+            Err(e) => ("error", e.to_string()),
+        };
+        let _ = app.emit("java-prefetch", &crate::model::JavaPrefetch { state: state.into(), major, message });
+    }
 }
 
 fn progress(app: &AppHandle, id: &str, phase: LaunchPhase, progress: f32, message: impl Into<String>) {

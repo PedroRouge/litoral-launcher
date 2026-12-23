@@ -36,12 +36,17 @@ import type {
   ModInstallResult,
   ModpackInstallResult,
   NewInstance,
+  PerfProfile,
+  PerfRec,
+  WorldBackup,
+  JavaPrefetch,
 } from "./types";
 
 export interface GameSettingsPayload {
   javaPath: string;
   jvmPreset: JvmPreset;
   jvmFlags: string;
+  autoBackup: boolean;
 }
 
 export type Unlisten = () => void;
@@ -125,6 +130,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   blur: 28,
   lowPower: true,
   autoUpdate: true,
+  autoBackup: true,
 };
 
 /* ------------------------------------------------------------------ */
@@ -303,6 +309,9 @@ let mockFriends: FriendsState = {
 };
 
 let mockServers: ServerInfo[] = [];
+const mockBackups: WorldBackup[] = [
+  { id: "1700000000000", world: "Mi mundo", reason: "auto", created: 1700000000, size: 21_300_000 },
+];
 const mockBackendServerStop = async (id: string): Promise<void> => {
   const s = mockServers.find((x) => x.id === id);
   if (s) s.status = "stopped";
@@ -464,6 +473,39 @@ const mockBackend = {
   },
   serverUnshare: async (): Promise<void> => undefined,
   exportInstance: async (_id: string, dest: string, _w: boolean, _p: boolean): Promise<ExportSummary> => ({ path: dest, files: 0, bytes: 0 }),
+  perfRecommend: async (id: string): Promise<PerfRec[]> => {
+    const mods = mockInstances.find((i) => i.id === id)?.modCount ?? 0;
+    const base = mods === 0 ? 3072 : mods < 50 ? 4096 : mods < 150 ? 6144 : 8192;
+    return [
+      { profile: "light", ramMb: Math.floor((base * 3) / 4 / 256) * 256, preset: "aikar" },
+      { profile: "balanced", ramMb: base, preset: "aikar" },
+      { profile: "max", ramMb: base * 1.5, preset: "zgc" },
+    ];
+  },
+  perfApply: async (id: string, profile: PerfProfile | null): Promise<Instance> => {
+    const inst = mockInstances.find((i) => i.id === id);
+    if (!inst) throw new Error("Instance not found");
+    const rec = profile ? (await mockBackend.perfRecommend(id)).find((r) => r.profile === profile) : undefined;
+    if (rec) inst.ramMb = rec.ramMb;
+    inst.perfProfile = profile;
+    return structuredClone(inst);
+  },
+  backupWorlds: async (_id: string): Promise<string[]> => ["Mi mundo", "Survival 2"],
+  backupList: async (_id: string): Promise<WorldBackup[]> => structuredClone(mockBackups),
+  backupCreate: async (_id: string, world: string): Promise<WorldBackup> => {
+    const b: WorldBackup = { id: String(Date.now()), world, reason: "manual", created: Math.floor(Date.now() / 1000), size: 18_400_000 };
+    mockBackups.unshift(b);
+    return b;
+  },
+  backupRestore: async (_id: string, backup: string): Promise<WorldBackup> => {
+    const b = mockBackups.find((x) => x.id === backup);
+    if (!b) throw new Error("Backup not found");
+    return b;
+  },
+  backupDelete: async (_id: string, backup: string): Promise<void> => {
+    const i = mockBackups.findIndex((x) => x.id === backup);
+    if (i >= 0) mockBackups.splice(i, 1);
+  },
   friendsList: async (): Promise<FriendsState | null> => {
     if (!window.sessionStorage.getItem("mockLitoral")) return null;
     await new Promise((r) => setTimeout(r, 250));
@@ -604,6 +646,13 @@ const real = {
   },
   exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
     tauriInvoke<ExportSummary>("export_instance", { instanceId, dest, includeWorlds, includePersonal }),
+  perfRecommend: (id: string) => tauriInvoke<PerfRec[]>("perf_recommend", { id }),
+  perfApply: (id: string, profile: PerfProfile | null) => tauriInvoke<Instance>("perf_apply", { id, profile }),
+  backupWorlds: (id: string) => tauriInvoke<string[]>("backup_worlds", { id }),
+  backupList: (id: string) => tauriInvoke<WorldBackup[]>("backup_list", { id }),
+  backupCreate: (id: string, world: string) => tauriInvoke<WorldBackup>("backup_create", { id, world }),
+  backupRestore: (id: string, backup: string) => tauriInvoke<WorldBackup>("backup_restore", { id, backup }),
+  backupDelete: (id: string, backup: string) => tauriInvoke<void>("backup_delete", { id, backup }),
   serverList: () => tauriInvoke<ServerInfo[]>("server_list"),
   serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
@@ -712,6 +761,13 @@ export const ipc = {
   saveAs: wrap((defaultName: string) => backend().saveAs(defaultName)),
   exportInstance: wrap((instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
     backend().exportInstance(instanceId, dest, includeWorlds, includePersonal)),
+  perfRecommend: wrap((id: string) => backend().perfRecommend(id)),
+  perfApply: wrap((id: string, profile: PerfProfile | null) => backend().perfApply(id, profile)),
+  backupWorlds: wrap((id: string) => backend().backupWorlds(id)),
+  backupList: wrap((id: string) => backend().backupList(id)),
+  backupCreate: wrap((id: string, world: string) => backend().backupCreate(id, world)),
+  backupRestore: wrap((id: string, backup: string) => backend().backupRestore(id, backup)),
+  backupDelete: wrap((id: string, backup: string) => backend().backupDelete(id, backup)),
   serverList: wrap(() => backend().serverList()),
   serverCreate: wrap((p: NewServerParams) => backend().serverCreate(p)),
   serverDelete: wrap((id: string) => backend().serverDelete(id)),
@@ -783,6 +839,7 @@ export const ipc = {
   onLaunchProgress: (cb: (p: LaunchProgress) => void) => listen<LaunchProgress>("launch-progress", cb),
   onGameLog: (cb: (l: GameLog) => void) => listen<GameLog>("game-log", cb),
   onGameExit: (cb: (e: GameExit) => void) => listen<GameExit>("game-exit", cb),
+  onJavaPrefetch: (cb: (e: JavaPrefetch) => void) => listen<JavaPrefetch>("java-prefetch", cb),
   onInstallProgress: (cb: (p: InstallProgress) => void) => listen<InstallProgress>("install-progress", cb),
 };
 

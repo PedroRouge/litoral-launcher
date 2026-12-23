@@ -440,3 +440,40 @@ pub async fn server_share(app: AppHandle, id: String) -> CmdResult<String> {
 pub fn server_unshare(app: AppHandle) {
     crate::bridge::world_unshare(&app);
 }
+
+#[tauri::command]
+pub async fn perf_recommend(app: AppHandle, id: String) -> CmdResult<Vec<crate::model::PerfRec>> {
+    bridge::perf_recommend(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn perf_apply(app: AppHandle, state: State<'_, AppState>, id: String, profile: Option<String>) -> CmdResult<Instance> {
+    ensure_stopped(&state, &id)?;
+    bridge::perf_apply(&app, &id, profile).await
+}
+
+#[tauri::command]
+pub async fn backup_worlds(app: AppHandle, id: String) -> CmdResult<Vec<String>> {
+    bridge::backup_worlds(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn backup_list(app: AppHandle, id: String) -> CmdResult<Vec<crate::model::WorldBackup>> {
+    bridge::backup_list(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn backup_create(app: AppHandle, id: String, world: String) -> CmdResult<crate::model::WorldBackup> {
+    bridge::backup_create(&app, &id, world).await
+}
+
+#[tauri::command]
+pub async fn backup_restore(app: AppHandle, state: State<'_, AppState>, id: String, backup: String) -> CmdResult<crate::model::WorldBackup> {
+    ensure_stopped(&state, &id)?;
+    bridge::backup_restore(&app, &id, backup).await
+}
+
+#[tauri::command]
+pub async fn backup_delete(app: AppHandle, id: String, backup: String) -> CmdResult<()> {
+    bridge::backup_delete(&app, &id, &backup).await
+}

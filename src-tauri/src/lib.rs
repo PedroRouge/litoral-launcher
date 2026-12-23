@@ -56,6 +56,8 @@ pub fn run() {
             // Sign the catalog in early so Mods works as soon as the player opens it.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { bridge::sync_catalog(&handle).await });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move { bridge::java_prefetch(&handle).await });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -64,6 +66,13 @@ pub fn run() {
             commands::delete_instance,
             commands::update_instance,
             commands::system_ram_mb,
+            commands::perf_recommend,
+            commands::perf_apply,
+            commands::backup_worlds,
+            commands::backup_list,
+            commands::backup_create,
+            commands::backup_restore,
+            commands::backup_delete,
             commands::play,
             commands::kill_game,
             commands::set_low_power,

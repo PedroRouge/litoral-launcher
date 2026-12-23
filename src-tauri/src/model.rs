@@ -38,6 +38,8 @@ pub struct Instance {
     /// Epoch milliseconds.
     pub last_played_at: Option<u64>,
     pub ram_mb: u32,
+    /// `light`, `balanced` or `max`; absent = memory chosen by hand.
+    pub perf_profile: Option<String>,
     pub scene: SceneId,
 }
 
@@ -126,7 +128,7 @@ pub enum JvmPreset {
 }
 
 /// Global Java settings from the Settings view. Applied to the instance on `play`.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameSettings {
     /// Empty = automatic (managed Java 17 / 21).
@@ -134,6 +136,14 @@ pub struct GameSettings {
     pub jvm_preset: JvmPreset,
     /// Only used when `jvm_preset` is `custom`.
     pub jvm_flags: String,
+    /// Back up worlds that changed when the game closes.
+    pub auto_backup: bool,
+}
+
+impl Default for GameSettings {
+    fn default() -> Self {
+        GameSettings { java_path: String::new(), jvm_preset: JvmPreset::Aikar, jvm_flags: String::new(), auto_backup: true }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -340,4 +350,34 @@ pub struct ExportSummary {
     pub path: String,
     pub files: u32,
     pub bytes: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PerfRec {
+    pub profile: String,
+    pub ram_mb: u32,
+    /// `aikar` or `zgc`.
+    pub preset: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldBackup {
+    pub id: String,
+    pub world: String,
+    pub reason: String,
+    /// Unix seconds.
+    pub created: u64,
+    pub size: u64,
+}
+
+/// Progress of the first-run Java download.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaPrefetch {
+    /// `installing`, `done` or `error`.
+    pub state: String,
+    pub major: u32,
+    pub message: String,
 }

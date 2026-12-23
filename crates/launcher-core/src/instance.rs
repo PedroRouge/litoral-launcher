@@ -60,6 +60,9 @@ pub struct Instance {
     pub jvm_args: Option<String>,
     #[serde(default)]
     pub jvm_preset: JvmPreset,
+    /// Performance profile chosen for this instance (sets RAM; Max also asks for ZGC on Java 21+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perf_profile: Option<crate::profiles::PerfProfile>,
     pub created: u64,
     #[serde(default)]
     pub playtime_secs: u64,
@@ -185,6 +188,7 @@ pub async fn create(
         java_path: None,
         jvm_args: None,
         jvm_preset: JvmPreset::default(),
+        perf_profile: None,
         created: now_secs(),
         playtime_secs: 0,
         last_played: None,
@@ -234,6 +238,7 @@ pub async fn update(paths: &Paths, new: Instance) -> Result<Instance> {
     cur.java_path = new.java_path;
     cur.jvm_args = new.jvm_args;
     cur.jvm_preset = new.jvm_preset;
+    cur.perf_profile = new.perf_profile;
     save(paths, &cur).await?;
     Ok(cur)
 }

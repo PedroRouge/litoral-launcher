@@ -3,11 +3,12 @@ import type { CSSProperties, FormEvent } from "react";
 import { BlockedDialog } from "../components/cf/BlockedDialog";
 import { ExportInstanceDialog } from "../components/cf/ExportInstanceDialog";
 import { ImportPackDialog } from "../components/cf/ImportPackDialog";
+import { InstanceToolsDialog } from "../components/cf/InstanceToolsDialog";
 import { InstalledModsDialog } from "../components/cf/InstalledModsDialog";
 import { Button, Dialog, Field, Segmented } from "../components/glass/Glass";
 import type { RadioOption } from "../components/glass/Glass";
 import { RamSlider } from "../components/glass/RamSlider";
-import { AlertIcon, ImportIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
+import { AlertIcon, GaugeIcon, ImportIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { Scene } from "../components/glass/Scene";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatGb, formatMods } from "../lib/format";
@@ -243,6 +244,7 @@ export function InstancesView() {
     | { kind: "blocked"; instanceId: string }
     | { kind: "import"; path: string }
     | { kind: "export"; inst: Instance }
+    | { kind: "tools"; inst: Instance }
     | null
   >(null);
   const locked = launch.phase !== "idle";
@@ -293,6 +295,9 @@ export function InstancesView() {
               <div className="gcard-actions">
                 <button type="button" className="icon-btn" aria-label={`Edit ${i.name}`} onClick={() => setDialog({ kind: "edit", inst: i })}>
                   <PencilIcon width={16} height={16} />
+                </button>
+                <button type="button" className="icon-btn" aria-label={`Tools for ${i.name}`} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
+                  <GaugeIcon width={16} height={16} />
                 </button>
                 <button type="button" className="icon-btn" aria-label={`Export ${i.name}`} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
                   <ImportIcon width={16} height={16} style={{ transform: "scaleY(-1)" }} />
@@ -348,6 +353,7 @@ export function InstancesView() {
         />
       )}
       {dialog?.kind === "mods" && <InstalledModsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "tools" && <InstanceToolsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "export" && <ExportInstanceDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "blocked" && <BlockedDialog instanceId={dialog.instanceId} onClose={() => setDialog(null)} />}
       {dialog?.kind === "import" && (
