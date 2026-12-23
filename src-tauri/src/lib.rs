@@ -8,7 +8,9 @@ mod events;
 mod hosting_offer;
 mod ingame;
 mod model;
+mod server_copies;
 mod server_progress;
+mod server_stats;
 mod servers;
 mod state;
 mod tray;
@@ -169,6 +171,10 @@ pub fn run() {
             commands::server_backup_create,
             commands::server_backup_restore,
             commands::server_backup_delete,
+            commands::server_backup_now,
+            commands::server_set_backup_hours,
+            commands::server_stats,
+            commands::server_player_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the launcher");

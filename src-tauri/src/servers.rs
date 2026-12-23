@@ -5,16 +5,19 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use launcher_core::hosting::{HostedServer, NewServer, RunningServer};
+use launcher_core::server_panel::{self, Health};
 use launcher_core::server_watch::{self, RestartPolicy, MAX_RESTARTS};
 use launcher_core::{yggdrasil, LauncherCore, LogLine, LogStream};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::events::now_ms;
+use crate::server_copies;
 use crate::server_progress::{self, Plan};
 use crate::state::{lock, AppState};
 
@@ -36,7 +39,7 @@ pub struct ServerLog {
 #[serde(rename_all = "camelCase")]
 pub struct ServerStateEvent {
     pub server_id: String,
-    /// `stopped` | `preparing` | `starting` | `running` | `stopping` | `restarting`
+    /// `stopped` | `preparing` | `starting` | `running` | `stopping` | `saving` | `restarting`
     pub status: String,
     pub exit_code: Option<i32>,
 }
@@ -63,22 +66,36 @@ pub struct ServerInfo {
     /// Public address once "share" opened a tunnel to it.
     pub address: Option<String>,
     pub auto_restart: bool,
+    pub backup_hours: u32,
 }
 
 #[derive(Default)]
-struct Entry {
-    status: String,
-    handle: Option<RunningServer>,
+pub(crate) struct Entry {
+    pub(crate) status: String,
+    pub(crate) handle: Option<RunningServer>,
     logs: VecDeque<ServerLog>,
     address: Option<String>,
-    name: String,
+    pub(crate) name: String,
     /// The player asked it to stop: its exit is not a crash.
-    requested: bool,
+    pub(crate) requested: bool,
     /// Changes on every start and stop, so a restart waiting its turn knows it was called off.
-    generation: u64,
+    pub(crate) generation: u64,
     policy: RestartPolicy,
     /// Last fatal line printed by the current process.
     fatal: Option<String>,
+    /// Held while the world files are read or must not be: copies, restores and the start of a process.
+    pub(crate) world: Arc<tokio::sync::Mutex<()>>,
+    /// Fired when the console confirms a `save-all`.
+    pub(crate) saved: Option<oneshot::Sender<()>>,
+    pub(crate) health: Health,
+    /// When the current process started; `None` while there is none.
+    pub(crate) started_ms: Option<u64>,
+    /// The current process got as far as accepting players, so its world is worth copying.
+    ready: bool,
+    /// Being deleted: no copy on the way out.
+    deleting: bool,
+    pub(crate) last_copy_ms: Option<u64>,
+    pub(crate) copy_error: Option<String>,
 }
 
 /// Everything about running servers, keyed by server id.
@@ -86,22 +103,22 @@ struct Entry {
 pub struct Servers {
     inner: std::sync::Mutex<HashMap<String, Entry>>,
     /// The launcher is closing: nothing may start again.
-    quitting: AtomicBool,
+    pub(crate) quitting: AtomicBool,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn core(app: &AppHandle) -> LauncherCore {
+pub(crate) fn core(app: &AppHandle) -> LauncherCore {
     app.state::<LauncherCore>().inner().clone()
 }
 
-fn servers(app: &AppHandle) -> std::sync::Arc<Servers> {
+pub(crate) fn servers(app: &AppHandle) -> Arc<Servers> {
     app.state::<AppState>().servers.clone()
 }
 
-fn set_status(app: &AppHandle, id: &str, status: &str, code: Option<i32>) {
+pub(crate) fn set_status(app: &AppHandle, id: &str, status: &str, code: Option<i32>) {
     {
         let s = servers(app);
         let mut m = lock(&s.inner);
@@ -115,11 +132,11 @@ fn active(status: &str) -> bool {
     !matches!(status, "" | "stopped")
 }
 
-fn with_entry<T>(app: &AppHandle, id: &str, f: impl FnOnce(&mut Entry) -> T) -> T {
+pub(crate) fn with_entry<T>(app: &AppHandle, id: &str, f: impl FnOnce(&mut Entry) -> T) -> T {
     f(lock(&servers(app).inner).entry(id.to_string()).or_default())
 }
 
-fn push_log(app: &AppHandle, id: &str, line: String, level: &str) {
+pub(crate) fn push_log(app: &AppHandle, id: &str, line: String, level: &str) {
     let entry = ServerLog { server_id: id.to_string(), line, level: level.into(), ts: now_ms() };
     {
         let s = servers(app);
@@ -176,6 +193,7 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         pending_mods,
         address,
         auto_restart: s.auto_restart,
+        backup_hours: s.backup_hours,
     }
 }
 
@@ -213,7 +231,7 @@ fn is_active(app: &AppHandle, id: &str) -> bool {
 }
 
 /// A launcher message in the language of the UI.
-fn say(app: &AppHandle, en: impl Into<String>, es: impl Into<String>) -> String {
+pub(crate) fn say(app: &AppHandle, en: impl Into<String>, es: impl Into<String>) -> String {
     if crate::background::prefs(app).spanish { es.into() } else { en.into() }
 }
 
@@ -238,6 +256,8 @@ async fn stop_and_wait(app: &AppHandle, id: &str) -> Result<(), String> {
     mark_requested(app, id);
     let Ok(h) = handle_of(app, id) else { return Ok(()) };
     let mut exit = h.exit_watch();
+    // A copy in progress finishes before the server is told to write again.
+    drop(world_lock(app, id).lock_owned().await);
     h.stop();
     if tokio::time::timeout(Duration::from_secs(20), exit.wait_for(|v| v.is_some())).await.is_err() {
         h.kill();
@@ -252,10 +272,19 @@ pub async fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
     if lock(&servers(app).inner).get(id).is_some_and(|e| e.status == "preparing") {
         return Err("The server is still starting: wait a moment and try again".into());
     }
-    stop_and_wait(app, id).await?;
-    core(app).server_delete(id).await.map_err(err)?;
-    lock(&servers(app).inner).remove(id);
-    Ok(())
+    with_entry(app, id, |e| e.deleting = true);
+    let result = async {
+        stop_and_wait(app, id).await?;
+        let _world = world_lock(app, id).lock_owned().await;
+        core(app).server_delete(id).await.map_err(err)
+    }
+    .await;
+    if result.is_ok() {
+        lock(&servers(app).inner).remove(id);
+    } else {
+        with_entry(app, id, |e| e.deleting = false);
+    }
+    result
 }
 
 pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
@@ -288,11 +317,17 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
         e.handle = None;
         e.fatal = None;
         e.name = server.name.clone();
+        e.health = Health::default();
+        e.saved = None;
+        e.started_ms = None;
+        e.ready = false;
     });
     set_status(app, id, "preparing", None);
     push_log(app, id, say(app, "[launcher] Preparing the server (Java and files)", "[launcher] Preparando el servidor (Java y archivos)"), "info");
     let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
     let (ptx, forwarder) = server_progress::channel(app, Some(format!("server:{id}")), Plan::Start);
+    // Waits for a copy or a restore that is still touching the world.
+    drop(world_lock(app, id).lock_owned().await);
     let started = c.server_start(id, api_root.as_deref(), tx, Some(ptx)).await;
     server_progress::finish(forwarder).await;
     let handle = match started {
@@ -307,6 +342,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     let unwanted = servers(app).quitting.load(Ordering::SeqCst)
         || with_entry(app, id, |e| {
             e.handle = Some(handle.clone());
+            e.started_ms = Some(now_ms());
             e.requested
         });
     set_status(app, id, "starting", None);
@@ -326,9 +362,21 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
                 let name = with_entry(&a1, &id1, |e| e.name.clone());
                 crate::background::player_joined(&a1, &name, player);
             }
-            push_log(&a1, &id1, l.line, level);
+            let (hidden, saved) = with_entry(&a1, &id1, |e| {
+                let hidden = e.health.observe(&l.line, now_ms());
+                let saved = if server_panel::is_save_confirmation(&l.line) { e.saved.take() } else { None };
+                (hidden, saved)
+            });
+            if let Some(saved) = saved {
+                let _ = saved.send(());
+            }
+            if !hidden {
+                push_log(&a1, &id1, l.line, level);
+            }
             if done {
+                with_entry(&a1, &id1, |e| e.ready = true);
                 set_status(&a1, &id1, "running", None);
+                server_copies::schedule(&a1, &id1);
                 // Whitelist and operators are typed into the console once the server accepts commands.
                 apply_access(&a1, &id1).await;
             }
@@ -362,6 +410,10 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
     let (requested, fatal, name, generation) = with_entry(app, id, |e| (e.requested, e.fatal.take(), e.name.clone(), e.generation));
     let quitting = servers(app).quitting.load(Ordering::SeqCst);
     if quitting || !server_watch::is_crash(requested, code, fatal.is_some()) {
+        // Only a clean exit leaves a world worth keeping.
+        if code == Some(0) && with_entry(app, id, |e| e.ready && !e.deleting) {
+            server_copies::after_stop(app, id).await;
+        }
         with_entry(app, id, |e| e.address = None);
         set_status(app, id, "stopped", code);
         return;
@@ -497,6 +549,10 @@ pub async fn access_set(app: &AppHandle, id: &str, enabled: bool, whitelist: Vec
     Ok(AccessSaved { access, unknown, check })
 }
 
+pub(crate) fn world_lock(app: &AppHandle, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    with_entry(app, id, |e| e.world.clone())
+}
+
 /// World files must not change under a running server.
 pub fn ensure_stopped(app: &AppHandle, id: &str) -> Result<(), String> {
     if is_active(app, id) {
@@ -505,7 +561,7 @@ pub fn ensure_stopped(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {
+pub(crate) fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {
     let sv = servers(app);
     let m = lock(&sv.inner);
     m.get(id)
@@ -522,7 +578,12 @@ pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
     }
     let h = handle_of(app, id)?;
     set_status(app, id, "stopping", None);
-    h.stop();
+    let world = world_lock(app, id);
+    tauri::async_runtime::spawn(async move {
+        // A copy in progress finishes before the server is told to write again.
+        drop(world.lock_owned().await);
+        h.stop();
+    });
     Ok(())
 }
 
@@ -536,7 +597,9 @@ pub fn kill(app: &AppHandle, id: &str) -> Result<(), String> {
 pub fn command(app: &AppHandle, id: &str, line: &str) -> Result<(), String> {
     let h = handle_of(app, id)?;
     if line.trim().trim_start_matches('/') == "stop" {
-        mark_requested(app, id);
+        // Same path as the button, so it cannot cut into a copy.
+        push_log(app, id, format!("> {}", line.trim()), "info");
+        return stop(app, id);
     }
     h.command(line).map_err(err)?;
     push_log(app, id, format!("> {}", line.trim()), "info");
@@ -566,10 +629,17 @@ async fn stop_all(app: &AppHandle, max: Duration) -> bool {
     for id in &ids {
         mark_requested(app, id);
     }
+    let deadline = tokio::time::Instant::now() + max;
+    // Copies of running servers finish before anything is told to stop. No new one can begin now.
+    let worlds: Vec<_> = lock(&servers(app).inner).values().map(|e| e.world.clone()).collect();
+    for world in worlds {
+        if tokio::time::timeout_at(deadline, world.lock_owned()).await.is_err() {
+            return false;
+        }
+    }
     let running = || -> Vec<RunningServer> { lock(&servers(app).inner).values().filter_map(|e| e.handle.clone()).filter(|h| h.is_running()).collect() };
-    // A server still being prepared is stopped by `launch` as soon as its process exists.
-    let preparing = || lock(&servers(app).inner).values().any(|e| e.status == "preparing");
-    server_watch::stop_cleanly(running, preparing, max).await
+    // Also waits for servers still being prepared (`launch` stops them) and for the copy made on stop.
+    server_watch::stop_cleanly(running, || any_active(app), deadline.saturating_duration_since(tokio::time::Instant::now())).await
 }
 
 /// Used when the launcher quits: a server that does not stop in time is killed.
@@ -579,6 +649,13 @@ pub async fn stop_all_and_wait(app: &AppHandle, max: Duration) {
         for h in handles.iter().filter(|h| h.is_running()) {
             h.kill();
         }
+        // A copy made on stop may still be writing its zip.
+        let copies_done = async {
+            while any_active(app) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(5 * 60), copies_done).await;
     }
 }
 

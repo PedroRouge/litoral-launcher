@@ -53,6 +53,14 @@ pub fn server_crashed(app: &AppHandle, server: &str, restarting: bool) {
     show(app, server, body);
 }
 
+pub fn copy_failed(app: &AppHandle, server: &str) {
+    let p = prefs(app);
+    if p.notify {
+        let body = if p.spanish { "No se pudo copiar el mundo. Mirá la consola." } else { "The world copy failed. Check the console." };
+        show(app, server, body);
+    }
+}
+
 /// Said once ever, the first time the window goes to the tray.
 fn tray_notice(app: &AppHandle) {
     let marker = app.state::<launcher_core::LauncherCore>().paths().root().join("tray-notice-shown");

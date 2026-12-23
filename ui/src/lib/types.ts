@@ -360,7 +360,7 @@ export interface ExportSummary {
   bytes: number;
 }
 
-export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping" | "restarting";
+export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping" | "saving" | "restarting";
 
 export interface ServerInfo {
   id: string;
@@ -382,6 +382,26 @@ export interface ServerInfo {
   address: string | null;
   /** Start it again when it crashes. */
   autoRestart: boolean;
+  /** Hours between automatic world copies; 0 = off. */
+  backupHours: number;
+}
+
+export type PlayerAction = "kick" | "op" | "deop";
+
+export interface ServerStats {
+  players: { name: string; op: boolean }[];
+  /** Resident memory of the Java process, when it can be read. */
+  memoryMb: number | null;
+  uptimeMs: number;
+  /** Only on Minecraft 1.20.3+, where `tick query` exists. */
+  tickMs: number | null;
+  tps: number | null;
+  /** "Can't keep up" warnings of the last ten minutes. */
+  lagWarnings: number;
+  lastLagMs: number | null;
+  lastCopyMs: number | null;
+  copyError: string | null;
+  copying: boolean;
 }
 
 /** What a mod sync changed, by file name. */

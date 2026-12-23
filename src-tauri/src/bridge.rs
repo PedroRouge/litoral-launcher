@@ -333,10 +333,6 @@ pub async fn server_backup_list(app: &AppHandle, id: &str) -> Result<Vec<crate::
     server_store(app, id, |s| Ok(s.list_backups()?.into_iter().map(wb).collect())).await
 }
 
-pub async fn server_backup_create(app: &AppHandle, id: &str, world: String) -> Result<crate::model::WorldBackup, String> {
-    server_store(app, id, move |s| s.backup_world(&world, "manual").map(wb)).await
-}
-
 pub async fn server_backup_restore(app: &AppHandle, id: &str, backup: String) -> Result<crate::model::WorldBackup, String> {
     server_store(app, id, move |s| s.restore_backup(&backup).map(wb)).await
 }

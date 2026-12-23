@@ -41,15 +41,34 @@ fn message(line: &str) -> Option<(&str, &str)> {
 /// The player who just joined, if this line is the server announcing it. Chat cannot fake it: the
 /// whole message must be the announcement, and chat messages start with `<name>`.
 pub fn joined_player(line: &str) -> Option<&str> {
+    announced(line, " joined the game")
+}
+
+/// The player who just left, under the same rules as [`joined_player`].
+pub fn left_player(line: &str) -> Option<&str> {
+    announced(line, " left the game")
+}
+
+/// A message the server itself printed (not chat, which starts with `<name>`).
+pub(crate) fn server_message(line: &str) -> Option<&str> {
+    let (head, msg) = message(line.trim_end())?;
+    head.contains("Server thread/").then_some(msg)
+}
+
+fn announced<'a>(line: &'a str, suffix: &str) -> Option<&'a str> {
     let (head, msg) = message(line.trim_end())?;
     if !head.contains("Server thread/INFO") {
         return None;
     }
-    let who = msg.strip_suffix(" joined the game")?;
+    let who = msg.strip_suffix(suffix)?;
     // A renamed account is announced as `New (formerly known as Old)`.
     let name = who.split_once(" (formerly known as ").map_or(who, |(n, _)| n);
-    let valid = (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    valid.then_some(name)
+    valid_player_name(name).then_some(name)
+}
+
+/// What can safely be typed as a player name in the console.
+pub fn valid_player_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// The text of a line that only shows up when the server is going down on its own.

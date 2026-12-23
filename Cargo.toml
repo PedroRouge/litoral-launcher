@@ -21,7 +21,7 @@ hex = "0.4"
 futures = "0.3"
 tracing = "0.1"
 dirs = "6"
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 async-trait = "0.1"
 

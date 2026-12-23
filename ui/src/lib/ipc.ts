@@ -7,6 +7,7 @@
 import { createMockCf } from "./mockCf";
 import { mockControl } from "./mockControl";
 import { mockSkin } from "./mockSkin";
+import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
 import type {
@@ -24,6 +25,8 @@ import type {
   ServerInfo,
   ServerLog,
   ServerStateEvent,
+  ServerStats,
+  PlayerAction,
   SyncReport,
   InstalledMod,
   ModBackup,
@@ -494,7 +497,7 @@ const mockBackend = {
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
     await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
     mockServers.push(s);
     return structuredClone(s);
   },
@@ -503,6 +506,26 @@ const mockBackend = {
   },
   serversStopForUpdate: async (): Promise<void> => {
     for (const s of mockServers.filter((x) => x.status !== "stopped")) await mockBackendServerStop(s.id);
+  },
+  serverStats: async (id: string): Promise<ServerStats> => {
+    devFail("server_stats");
+    return mockPanel.stats(id);
+  },
+  serverPlayerAction: async (id: string, action: PlayerAction, name: string): Promise<void> => {
+    await mockDelay(300);
+    devFail("server_player_action");
+    mockPanel.act(action, name);
+    mockBus.emit<ServerLog>("server-log", { serverId: id, line: `> ${action} ${name}`, level: "info", ts: Date.now() });
+  },
+  serverBackupNow: async (_id: string): Promise<number> => {
+    await mockDelay(1200);
+    devFail("server_backup_now");
+    return mockPanel.copy();
+  },
+  serverSetBackupHours: async (id: string, hours: number): Promise<void> => {
+    devFail("server_set_backup_hours");
+    const s = mockServers.find((x) => x.id === id);
+    if (s) s.backupHours = hours;
   },
   serverSetAutoRestart: async (id: string, enabled: boolean): Promise<void> => {
     const s = mockServers.find((x) => x.id === id);
@@ -884,6 +907,10 @@ const real = {
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
   serversStopForUpdate: () => tauriInvoke<void>("servers_stop_for_update"),
   serverSetAutoRestart: (id: string, enabled: boolean) => tauriInvoke<void>("server_set_auto_restart", { id, enabled }),
+  serverStats: (id: string) => tauriInvoke<ServerStats>("server_stats", { id }),
+  serverPlayerAction: (id: string, action: PlayerAction, name: string) => tauriInvoke<void>("server_player_action", { id, action, name }),
+  serverBackupNow: (id: string) => tauriInvoke<number>("server_backup_now", { id }),
+  serverSetBackupHours: (id: string, hours: number) => tauriInvoke<void>("server_set_backup_hours", { id, hours }),
   serverStart: (id: string) => tauriInvoke<void>("server_start", { id }),
   serverSyncMods: (id: string, instanceId: string | null) => tauriInvoke<SyncReport>("server_sync_mods", { id, instanceId }),
   serverStop: (id: string) => tauriInvoke<void>("server_stop", { id }),
@@ -1036,6 +1063,10 @@ export const ipc = {
   setBackgroundPrefs: wrap((closeToTray: boolean, notify: boolean, language: string) => backend().setBackgroundPrefs(closeToTray, notify, language)),
   serversStopForUpdate: wrap(() => backend().serversStopForUpdate()),
   serverSetAutoRestart: wrap((id: string, enabled: boolean) => backend().serverSetAutoRestart(id, enabled)),
+  serverStats: wrap((id: string) => backend().serverStats(id)),
+  serverPlayerAction: wrap((id: string, action: PlayerAction, name: string) => backend().serverPlayerAction(id, action, name)),
+  serverBackupNow: wrap((id: string) => backend().serverBackupNow(id)),
+  serverSetBackupHours: wrap((id: string, hours: number) => backend().serverSetBackupHours(id, hours)),
   serverCreate: wrap((p: NewServerParams) => backend().serverCreate(p)),
   serverDelete: wrap((id: string) => backend().serverDelete(id)),
   serverStart: wrap((id: string) => backend().serverStart(id)),

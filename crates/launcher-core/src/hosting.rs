@@ -52,6 +52,16 @@ pub struct HostedServer {
     /// Start it again when it crashes.
     #[serde(default = "yes")]
     pub auto_restart: bool,
+    /// Hours between automatic world copies (one more is made on stop); 0 turns them off.
+    #[serde(default = "default_backup_hours")]
+    pub backup_hours: u32,
+}
+
+pub const DEFAULT_BACKUP_HOURS: u32 = 3;
+pub const MAX_BACKUP_HOURS: u32 = 24;
+
+fn default_backup_hours() -> u32 {
+    DEFAULT_BACKUP_HOURS
 }
 
 fn yes() -> bool {
@@ -149,6 +159,42 @@ pub async fn set_auto_restart(paths: &Paths, id: &str, enabled: bool) -> Result<
     write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
 }
 
+pub async fn set_backup_hours(paths: &Paths, id: &str, hours: u32) -> Result<()> {
+    if hours > MAX_BACKUP_HOURS {
+        return Err(Error::Invalid(format!("automatic copies can be at most {MAX_BACKUP_HOURS} hours apart")));
+    }
+    let mut s = get(paths, id).await?;
+    s.backup_hours = hours;
+    write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
+}
+
+/// Keeps the saved operator list in step with an `op` / `deop` typed from the server panel. A name
+/// too short for the lists is only sent to the console.
+pub async fn access_set_op(paths: &Paths, id: &str, name: &str, op: bool) -> Result<()> {
+    let dir = server_dir(paths, id)?;
+    if clean_names(&[name.to_string()]).is_err() {
+        return Ok(());
+    }
+    let mut a = access_get(paths, id).await?;
+    for list in [&mut a.ops, &mut a.applied_ops] {
+        list.retain(|n| !n.eq_ignore_ascii_case(name));
+        if op {
+            list.push(name.to_string());
+        }
+    }
+    write_atomic(&access_path(&dir), &serde_json::to_vec_pretty(&a)?).await
+}
+
+/// Names the running server lists as operators (`ops.json`).
+pub async fn operators(paths: &Paths, id: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Op {
+        name: String,
+    }
+    let bytes = tokio::fs::read(server_dir(paths, id)?.join("ops.json")).await.unwrap_or_default();
+    Ok(serde_json::from_slice::<Vec<Op>>(&bytes).unwrap_or_default().into_iter().map(|o| o.name).collect())
+}
+
 fn slug(name: &str) -> String {
     let s: String = name
         .to_lowercase()
@@ -202,6 +248,7 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
             skipped_mods: Vec::new(),
             source_instance_id: None,
             auto_restart: true,
+            backup_hours: DEFAULT_BACKUP_HOURS,
         };
         write_atomic(&dir.join("eula.txt"), EULA).await?;
         write_properties(&dir, &server).await?;
@@ -579,7 +626,7 @@ mod tests {
 
     #[test]
     fn litoral_only_servers_get_the_agent_and_open_ones_do_not() {
-        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None, auto_restart: true };
+        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None, auto_restart: true, backup_hours: 3 };
         let jar: Vec<String> = vec!["-jar".into(), "server.jar".into()];
         let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")), &jar);
         assert!(with.iter().any(|a| a == "-javaagent:/x/ali.jar=https://api.test/yggdrasil/"));
