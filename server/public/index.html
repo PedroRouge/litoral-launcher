@@ -14,14 +14,15 @@
 <body>
   <a class="skip" href="#app">Ir al contenido</a>
   <header class="top">
-    <a class="brand" href="/" aria-label="Litoral Launcher, inicio">
+    <a class="brand" href="#/" aria-label="Litoral Launcher, inicio">
       <img src="/mark.svg" alt="" width="30" height="34">
       <span>Litoral Launcher</span>
     </a>
-    <a class="btn btn-lime btn-sm" href="/download" rel="noopener">Descargar</a>
+    <nav class="mainnav" id="mainnav" aria-label="Principal"></nav>
+    <div class="top-end" id="topend"></div>
   </header>
 
-  <main id="app" aria-live="polite"><p class="muted">Cargando…</p></main>
+  <main id="app" tabindex="-1"><p class="muted">Cargando…</p></main>
 
   <footer class="promo">
     <div class="promo-in">
