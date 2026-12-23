@@ -1,7 +1,7 @@
 //! Manual end-to-end check (needs internet and a desktop): starts a real vanilla 1.21.1 game through the
 //! launcher with the invites mod, answers its local-API calls and reports what it asked for.
 //!
-//!   cargo run -p launcher-core --example invites_e2e -- <empty data dir>
+//!   cargo run -p launcher-core --example invites_e2e -- <empty data dir> [minecraft version]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,10 +14,11 @@ use tokio::sync::mpsc;
 #[tokio::main]
 async fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("data dir"));
+    let mc = std::env::args().nth(2).unwrap_or_else(|| "1.21.1".into());
     let core = launcher_core::LauncherCore::new(Some(dir)).await.expect("core");
     core.set_invites_mod(true);
     println!("bundled mod: {}", launcher_core::invitesmod::bundled());
-    let inst = core.create_instance_with("e2e", "1.21.1", Loader::Vanilla, None, Some(3072)).await.expect("instance");
+    let inst = core.create_instance_with("e2e", &mc, Loader::Vanilla, None, Some(3072)).await.expect("instance");
 
     let (ptx, mut prx) = mpsc::unbounded_channel();
     tokio::spawn(async move {

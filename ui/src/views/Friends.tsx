@@ -5,7 +5,7 @@ import { SkinHead } from "../components/glass/Sidebar";
 import { useLauncher } from "../hooks/useLauncher";
 import { ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
-import type { Friend } from "../lib/types";
+import type { Friend, GameInvite } from "../lib/types";
 
 type Note = { tone: "ok" | "err"; text: string } | null;
 
@@ -20,6 +20,11 @@ function friendly(language: ReturnType<typeof useLanguage>["language"], code: st
     case "friend_limit": return t("Your friends list is full.", "Tu lista de amigos está llena.");
     case "bad_username": return t("Usernames have 3 to 16 letters, numbers or underscores.", "Los nombres tienen de 3 a 16 letras, números o guiones bajos.");
     case "auth_session_expired": return t("Your session expired. Sign out and sign in again.", "Tu sesión venció. Cerrá sesión y volvé a entrar.");
+    case "bad_port": return t("Type the port the game shows after \"Open to LAN\" (a number between 1024 and 65535).", "Escribí el puerto que muestra el juego al \"Abrir a LAN\" (un número entre 1024 y 65535).");
+    case "signed_out": return t("Sign in with your Litoral account first.", "Primero entrá con tu cuenta Litoral.");
+    case "link_timeout": return t("The tunnel was not approved in time. Try again.", "No se aprobó el túnel a tiempo. Probá de nuevo.");
+    case "link_rejected": return t("The tunnel was not approved.", "No se aprobó el túnel.");
+    case "not_friends": return t("You can only invite your friends.", "Solo podés invitar a tus amigos.");
     case "auth_rate_limited": return t("Too many requests. Wait a few minutes.", "Demasiadas solicitudes. Esperá unos minutos.");
     default: return fallback;
   }
@@ -34,7 +39,7 @@ function lastSeen(language: ReturnType<typeof useLanguage>["language"], seconds:
   return tx(language, `Last seen ${Math.round(hours / 24)} days ago`, `Visto hace ${Math.round(hours / 24)} días`);
 }
 
-function FriendRow({ f, onRemove }: { f: Friend; onRemove: () => void }) {
+function FriendRow({ f, onRemove, onInvite }: { f: Friend; onRemove: () => void; onInvite?: () => void }) {
   const { language } = useLanguage();
   const status = !f.online ? "offline" : f.status === "away" ? "away" : "online";
   const sub = f.online
@@ -48,6 +53,7 @@ function FriendRow({ f, onRemove }: { f: Friend; onRemove: () => void }) {
         <span className="friend-sub">{sub}</span>
       </span>
       <i className="friend-dot" data-s={status} aria-hidden="true" />
+      {onInvite && f.online && <Button variant="primary" onClick={onInvite}>{tx(language, "Invite", "Invitar")}</Button>}
       <Button variant="ghost" onClick={onRemove} aria-label={tx(language, `Remove ${f.username}`, `Quitar a ${f.username}`)}>
         {tx(language, "Remove", "Quitar")}
       </Button>
@@ -64,6 +70,40 @@ export function FriendsView() {
   const [note, setNote] = useState<Note>(null);
   const [loaded, setLoaded] = useState(friends !== null);
   const input = useRef<HTMLInputElement>(null);
+  const [port, setPort] = useState("");
+  const [address, setAddress] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [invites, setInvites] = useState<GameInvite[]>([]);
+
+  // Invitations from friends are checked while this tab is open.
+  useEffect(() => {
+    if (!litoral) return;
+    let alive = true;
+    const load = () => ipc.gameInvites().then((list) => alive && setInvites(list), () => undefined);
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [litoral]);
+
+  const share = async (e: FormEvent) => {
+    e.preventDefault();
+    const n = Number(port);
+    if (sharing) return;
+    setSharing(true);
+    setNote({ tone: "ok", text: t("Opening the tunnel… the first time, approve it in the browser that opens.", "Abriendo el túnel… la primera vez, aprobalo en el navegador que se abre.") });
+    try {
+      setAddress(await ipc.worldShare(n));
+      setNote({ tone: "ok", text: t("Your world is open. Invite your friends below.", "Tu mundo está abierto. Invitá a tus amigos abajo.") });
+    } catch (err) {
+      const a = toAppError(err);
+      setAddress(null);
+      setNote({ tone: "err", text: friendly(language, a.code, a.message) });
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => setNote({ tone: "ok", text: t("Address copied. Paste it in Multiplayer > Add Server.", "Dirección copiada. Pegala en Multijugador > Añadir servidor.") }), () => undefined);
 
   useEffect(() => {
     if (!litoral) return;
@@ -155,6 +195,38 @@ export function FriendsView() {
       </form>
       <p className="friends-note" role="status" data-tone={note?.tone}>{note?.text}</p>
 
+      <section className="friends-group enter" style={{ "--i": 2 } as CSSProperties}>
+        <h2>{t("Share my world", "Compartir mi mundo")}</h2>
+        <p className="friend-sub">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos.")}</p>
+        <form className="friends-add" onSubmit={share}>
+          <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} autoComplete="off" />
+          <Button type="submit" variant="primary" disabled={sharing || port.length < 4}>{sharing ? t("Opening…", "Abriendo…") : t("Open tunnel", "Abrir túnel")}</Button>
+          {address && <Button type="button" variant="ghost" onClick={() => copy(address)}>{t("Copy address", "Copiar dirección")}</Button>}
+        </form>
+        {address && <p className="friend-sub">{t("Friends join at", "Tus amigos entran a")} <b>{address}</b></p>}
+      </section>
+
+      {invites.length > 0 && (
+        <section className="friends-group enter" style={{ "--i": 3 } as CSSProperties}>
+          <h2>{t("Invitations", "Invitaciones")}</h2>
+          <ul>
+            {invites.map((i) => (
+              <li className="friend-row" key={i.id}>
+                <SkinHead name={i.from} size={38} />
+                <span className="friend-main">
+                  <span className="friend-name">{i.from}</span>
+                  <span className="friend-sub">{t("invited you to", "te invitó a")} {i.world ?? t("their world", "su mundo")} · {i.address}</span>
+                </span>
+                <span className="friend-actions">
+                  <Button variant="primary" onClick={() => copy(i.address)}>{t("Copy address", "Copiar dirección")}</Button>
+                  <Button variant="ghost" onClick={() => ipc.gameInviteDismiss(i.id).then(() => setInvites((l) => l.filter((x) => x.id !== i.id)), () => undefined)}>{t("Dismiss", "Descartar")}</Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <div className="friends-cols">
         {incoming.length > 0 && (
           <section className="friends-group">
@@ -177,7 +249,7 @@ export function FriendsView() {
         {online.length > 0 && (
           <section className="friends-group">
             <h2>{t("Online", "En línea")}</h2>
-            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} />)}</ul>
+            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
           </section>
         )}
 

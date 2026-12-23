@@ -1,0 +1,28 @@
+// Shared by every Fabric target. The target's gradle.properties says which Minecraft it is.
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // Mojang's own names: the same source reads the same on every loader.
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+sourceSets.main {
+    java.srcDirs = ["$rootDir/common/java", "$rootDir/fabric/java", "$rootDir/compat/${project.compat}"]
+    resources.srcDirs = ["$rootDir/fabric/resources"]
+}
+
+version = project.mod_version
+group = 'gg.litoral'
+base { archivesName = "litoral-invites-fabric-${project.mc_names}" }
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching(['fabric.mod.json', '*.mixins.json']) {
+        expand 'version': project.version, 'mc_range': project.mc_range, 'java': project.java_version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = project.java_version.toInteger()
+    options.encoding = 'UTF-8'
+}

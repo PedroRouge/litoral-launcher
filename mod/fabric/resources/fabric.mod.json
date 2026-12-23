@@ -3,11 +3,12 @@
   "id": "litoral_invites",
   "version": "${version}",
   "name": "Litoral Invites",
-  "description": "Invite your Litoral friends to your world from the pause menu.",
+  "description": "Part of Litoral Launcher. Invite your friends to your world from the pause menu.",
   "authors": ["Litoral Labs"],
   "license": "All-Rights-Reserved",
   "environment": "client",
   "entrypoints": { "client": ["gg.litoral.invites.LitoralInvites"] },
   "mixins": ["litoral_invites.mixins.json"],
-  "depends": { "fabricloader": ">=0.15.0", "minecraft": ">=1.21 <=1.21.1", "java": ">=21" }
+  "depends": { "fabricloader": ">=0.14.0", "minecraft": "${mc_range}", "java": ">=${java}" },
+  "custom": { "modmenu": { "badges": ["library"] } }
 }

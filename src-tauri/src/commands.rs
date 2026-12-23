@@ -289,3 +289,28 @@ pub async fn litoral_login(app: AppHandle, server: String, username: String, pas
 pub async fn litoral_logout(app: AppHandle) -> CmdResult<()> {
     bridge::litoral_logout(&app).await
 }
+
+#[tauri::command]
+pub async fn world_share(app: AppHandle, port: u16) -> CmdResult<String> {
+    bridge::world_share(&app, port).await
+}
+
+#[tauri::command]
+pub fn world_unshare(app: AppHandle) {
+    bridge::world_unshare(&app)
+}
+
+#[tauri::command]
+pub async fn game_invites(app: AppHandle) -> CmdResult<Vec<launcher_core::friends::GameInvite>> {
+    bridge::game_invites(&app).await
+}
+
+#[tauri::command]
+pub async fn game_invite_send(app: AppHandle, username: String, address: String, world: Option<String>) -> CmdResult<()> {
+    bridge::game_invite_send(&app, username, address, world).await
+}
+
+#[tauri::command]
+pub async fn game_invite_dismiss(app: AppHandle, id: i64) -> CmdResult<()> {
+    bridge::game_invite_dismiss(&app, id).await
+}
