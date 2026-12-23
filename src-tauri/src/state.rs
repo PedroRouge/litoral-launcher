@@ -25,6 +25,8 @@ pub struct AppState {
     pub settings: Mutex<GameSettings>,
     /// Tunnel program and caches behind the in-game invites mod.
     pub ingame: std::sync::Arc<crate::ingame::Shared>,
+    /// Servers hosted on this PC (processes, console buffers, tunnel addresses).
+    pub servers: std::sync::Arc<crate::servers::Servers>,
     /// Ring buffer so a re-opened window can replay the log.
     pub logs: Mutex<VecDeque<GameLog>>,
 }

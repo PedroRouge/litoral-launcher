@@ -15,6 +15,10 @@ import type {
   GameLog,
   InstallProgress,
   ExportSummary,
+  NewServerParams,
+  ServerInfo,
+  ServerLog,
+  ServerStateEvent,
   InstalledMod,
   ModBackup,
   ModUpdate,
@@ -298,6 +302,13 @@ let mockFriends: FriendsState = {
   outgoing: [{ id: 42, username: "Mateo", createdAt: Math.floor(Date.now() / 1000) - 3600 }],
 };
 
+let mockServers: ServerInfo[] = [];
+const mockBackendServerStop = async (id: string): Promise<void> => {
+  const s = mockServers.find((x) => x.id === id);
+  if (s) s.status = "stopped";
+  mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status: "stopped", exitCode: null });
+};
+
 const mockBackend = {
   listLoaderVersions: async (loader: Loader, mc: string): Promise<LoaderVersion[]> => {
     await mockDelay(700);
@@ -414,6 +425,44 @@ const mockBackend = {
   pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
     window.prompt(`Browser preview: type a ${kind} path`, current),
   saveAs: async (defaultName: string): Promise<string | null> => window.prompt("Browser preview: type a file path", defaultName),
+  serverList: async (): Promise<ServerInfo[]> => structuredClone(mockServers),
+  serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
+    await new Promise((r) => setTimeout(r, 600));
+    if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null };
+    mockServers.push(s);
+    return structuredClone(s);
+  },
+  serverDelete: async (id: string): Promise<void> => {
+    mockServers = mockServers.filter((s) => s.id !== id);
+  },
+  serverStart: async (id: string): Promise<void> => {
+    const set = (status: ServerInfo["status"]) => {
+      const s = mockServers.find((x) => x.id === id);
+      if (s) s.status = status;
+      mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status, exitCode: null });
+    };
+    const log = (line: string) => mockBus.emit<ServerLog>("server-log", { serverId: id, line, level: "info", ts: Date.now() });
+    set("starting");
+    log("[Server thread/INFO]: Starting minecraft server (browser preview)");
+    setTimeout(() => { log("[Server thread/INFO]: Done (2.1s)! For help, type \"help\""); set("running"); }, 1200);
+  },
+  serverStop: async (id: string): Promise<void> => {
+    const s = mockServers.find((x) => x.id === id);
+    if (s) { s.status = "stopped"; s.address = null; }
+    mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status: "stopped", exitCode: 0 });
+  },
+  serverKill: async (id: string): Promise<void> => mockBackendServerStop(id),
+  serverCommand: async (id: string, line: string): Promise<void> => {
+    mockBus.emit<ServerLog>("server-log", { serverId: id, line: `> ${line}`, level: "info", ts: Date.now() });
+  },
+  serverLogs: async (_id: string): Promise<ServerLog[]> => [],
+  serverShare: async (id: string): Promise<string> => {
+    const s = mockServers.find((x) => x.id === id);
+    if (s) s.address = "preview.example.net:12345";
+    return "preview.example.net:12345";
+  },
+  serverUnshare: async (): Promise<void> => undefined,
   exportInstance: async (_id: string, dest: string, _w: boolean, _p: boolean): Promise<ExportSummary> => ({ path: dest, files: 0, bytes: 0 }),
   friendsList: async (): Promise<FriendsState | null> => {
     if (!window.sessionStorage.getItem("mockLitoral")) return null;
@@ -555,6 +604,16 @@ const real = {
   },
   exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
     tauriInvoke<ExportSummary>("export_instance", { instanceId, dest, includeWorlds, includePersonal }),
+  serverList: () => tauriInvoke<ServerInfo[]>("server_list"),
+  serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
+  serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
+  serverStart: (id: string) => tauriInvoke<void>("server_start", { id }),
+  serverStop: (id: string) => tauriInvoke<void>("server_stop", { id }),
+  serverKill: (id: string) => tauriInvoke<void>("server_kill", { id }),
+  serverCommand: (id: string, line: string) => tauriInvoke<void>("server_command", { id, line }),
+  serverLogs: (id: string) => tauriInvoke<ServerLog[]>("server_logs", { id }),
+  serverShare: (id: string) => tauriInvoke<string>("server_share", { id }),
+  serverUnshare: () => tauriInvoke<void>("server_unshare"),
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
   litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
   friendsList: () => tauriInvoke<FriendsState | null>("friends_list"),
@@ -653,6 +712,19 @@ export const ipc = {
   saveAs: wrap((defaultName: string) => backend().saveAs(defaultName)),
   exportInstance: wrap((instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
     backend().exportInstance(instanceId, dest, includeWorlds, includePersonal)),
+  serverList: wrap(() => backend().serverList()),
+  serverCreate: wrap((p: NewServerParams) => backend().serverCreate(p)),
+  serverDelete: wrap((id: string) => backend().serverDelete(id)),
+  serverStart: wrap((id: string) => backend().serverStart(id)),
+  serverStop: wrap((id: string) => backend().serverStop(id)),
+  serverKill: wrap((id: string) => backend().serverKill(id)),
+  serverCommand: wrap((id: string, line: string) => backend().serverCommand(id, line)),
+  serverLogs: wrap((id: string) => backend().serverLogs(id)),
+  /** Opens a tunnel to the server's port and returns the address friends use. */
+  serverShare: wrap((id: string) => backend().serverShare(id)),
+  serverUnshare: wrap(() => backend().serverUnshare()),
+  onServerLog: (cb: (l: ServerLog) => void) => listen<ServerLog>("server-log", cb),
+  onServerState: (cb: (e: ServerStateEvent) => void) => listen<ServerStateEvent>("server-state", cb),
   litoralStatus: wrap(() => backend().litoralStatus()),
   /** PNG data URL of the signed-in account's skin, or null. */
   litoralSkin: wrap(() => backend().litoralSkin()),

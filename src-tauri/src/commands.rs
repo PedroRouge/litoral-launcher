@@ -377,3 +377,66 @@ pub async fn game_invite_send(app: AppHandle, username: String, address: String,
 pub async fn game_invite_dismiss(app: AppHandle, id: i64) -> CmdResult<()> {
     bridge::game_invite_dismiss(&app, id).await
 }
+
+// ----- servers hosted on this PC -----
+
+#[tauri::command]
+pub async fn server_list(app: AppHandle) -> CmdResult<Vec<crate::servers::ServerInfo>> {
+    crate::servers::list(&app).await
+}
+
+/// `acceptEula` must be true: the host accepts https://aka.ms/MinecraftEULA in the UI.
+#[tauri::command]
+pub async fn server_create(
+    app: AppHandle,
+    name: String,
+    mc_version: String,
+    ram_mb: u32,
+    litoral_only: bool,
+    accept_eula: bool,
+) -> CmdResult<crate::servers::ServerInfo> {
+    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula }).await
+}
+
+#[tauri::command]
+pub async fn server_delete(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::delete(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_start(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::start(&app, &id).await
+}
+
+/// Asks the server to save and stop.
+#[tauri::command]
+pub fn server_stop(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::stop(&app, &id)
+}
+
+/// Kills the process without saving.
+#[tauri::command]
+pub fn server_kill(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::kill(&app, &id)
+}
+
+#[tauri::command]
+pub fn server_command(app: AppHandle, id: String, line: String) -> CmdResult<()> {
+    crate::servers::command(&app, &id, &line)
+}
+
+#[tauri::command]
+pub fn server_logs(app: AppHandle, id: String) -> Vec<crate::servers::ServerLog> {
+    crate::servers::logs(&app, &id)
+}
+
+/// Opens the tunnel to the server and returns the address friends use.
+#[tauri::command]
+pub async fn server_share(app: AppHandle, id: String) -> CmdResult<String> {
+    crate::servers::share(&app, &id).await
+}
+
+#[tauri::command]
+pub fn server_unshare(app: AppHandle) {
+    crate::bridge::world_unshare(&app);
+}

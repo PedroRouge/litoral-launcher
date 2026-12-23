@@ -262,3 +262,39 @@ export interface ExportSummary {
   files: number;
   bytes: number;
 }
+
+export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping";
+
+export interface ServerInfo {
+  id: string;
+  name: string;
+  mcVersion: string;
+  ramMb: number;
+  port: number;
+  litoralOnly: boolean;
+  maxPlayers: number;
+  status: ServerStatus;
+  /** Public address once a tunnel was opened to it. */
+  address: string | null;
+}
+
+export interface ServerLog {
+  serverId: string;
+  line: string;
+  level: "info" | "warn" | "error";
+  ts: number;
+}
+
+export interface ServerStateEvent {
+  serverId: string;
+  status: ServerStatus;
+  exitCode: number | null;
+}
+
+export interface NewServerParams {
+  name: string;
+  mcVersion: string;
+  ramMb: number;
+  litoralOnly: boolean;
+  acceptEula: boolean;
+}

@@ -24,7 +24,8 @@
         { "url": "https://litoralabs.vexy.host/" },
         { "url": "https://litoralabs.vexy.host/**" },
         { "url": "https://www.instagram.com/litorallabs/" },
-        { "url": "https://github.com/PedroRouge/litoral-launcher/**" }
+        { "url": "https://github.com/PedroRouge/litoral-launcher/**" },
+        { "url": "https://aka.ms/MinecraftEULA" }
       ]
     }
   ]
