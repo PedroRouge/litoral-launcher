@@ -93,6 +93,22 @@ pub fn set_low_power(state: State<'_, AppState>, enabled: bool) {
 }
 
 #[tauri::command]
+pub fn set_background_prefs(app: AppHandle, state: State<'_, AppState>, close_to_tray: bool, notify: bool, language: String) {
+    *lock(&state.background) = crate::background::Prefs { close_to_tray, notify, spanish: language == "es" };
+    crate::tray::refresh(&app);
+}
+
+#[tauri::command]
+pub async fn server_set_auto_restart(app: AppHandle, id: String, enabled: bool) -> CmdResult<()> {
+    crate::servers::set_auto_restart(&app, &id, enabled).await
+}
+
+#[tauri::command]
+pub async fn servers_stop_for_update(app: AppHandle) -> CmdResult<()> {
+    crate::servers::stop_for_update(&app).await
+}
+
+#[tauri::command]
 pub fn get_logs(state: State<'_, AppState>) -> Vec<GameLog> {
     lock(&state.logs).iter().cloned().collect()
 }

@@ -161,6 +161,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lowPower: true,
   autoUpdate: true,
   autoBackup: true,
+  closeToTray: true,
+  serverNotifications: true,
 };
 
 /* ------------------------------------------------------------------ */
@@ -491,9 +493,17 @@ const mockBackend = {
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
     await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [] };
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
     mockServers.push(s);
     return structuredClone(s);
+  },
+  setBackgroundPrefs: async (): Promise<void> => undefined,
+  serversStopForUpdate: async (): Promise<void> => {
+    for (const s of mockServers.filter((x) => x.status !== "stopped")) await mockBackendServerStop(s.id);
+  },
+  serverSetAutoRestart: async (id: string, enabled: boolean): Promise<void> => {
+    const s = mockServers.find((x) => x.id === id);
+    if (s) s.autoRestart = enabled;
   },
   serverDelete: async (id: string): Promise<void> => {
     mockServers = mockServers.filter((s) => s.id !== id);
@@ -535,6 +545,16 @@ const mockBackend = {
   },
   serverCommand: async (id: string, line: string): Promise<void> => {
     mockBus.emit<ServerLog>("server-log", { serverId: id, line: `> ${line}`, level: "info", ts: Date.now() });
+    const s = mockServers.find((x) => x.id === id);
+    if (line === "crash" && s) {
+      const set = (status: ServerInfo["status"]) => {
+        s.status = status;
+        mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status, exitCode: 1 });
+      };
+      mockBus.emit<ServerLog>("server-log", { serverId: id, line: "[launcher] The server crashed: exit code 1", level: "error", ts: Date.now() });
+      set(s.autoRestart ? "restarting" : "stopped");
+      if (s.autoRestart) setTimeout(() => s.status === "restarting" && set("running"), 4000);
+    }
   },
   serverLogs: async (_id: string): Promise<ServerLog[]> => [],
   serverShare: async (id: string): Promise<string> => {
@@ -824,6 +844,8 @@ const real = {
     tauriInvoke<void>("play", { instanceId, username, online: online ?? false, server: server ?? null }),
   killGame: () => tauriInvoke<void>("kill_game"),
   setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
+  setBackgroundPrefs: (closeToTray: boolean, notify: boolean, language: string) =>
+    tauriInvoke<void>("set_background_prefs", { closeToTray, notify, language }),
   listVersions: () => tauriInvoke<string[]>("list_versions"),
   listLoaderVersions: (loader: Loader, mcVersion: string) =>
     tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
@@ -856,6 +878,8 @@ const real = {
   serverList: () => tauriInvoke<ServerInfo[]>("server_list"),
   serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
+  serversStopForUpdate: () => tauriInvoke<void>("servers_stop_for_update"),
+  serverSetAutoRestart: (id: string, enabled: boolean) => tauriInvoke<void>("server_set_auto_restart", { id, enabled }),
   serverStart: (id: string) => tauriInvoke<void>("server_start", { id }),
   serverSyncMods: (id: string, instanceId: string | null) => tauriInvoke<SyncReport>("server_sync_mods", { id, instanceId }),
   serverStop: (id: string) => tauriInvoke<void>("server_stop", { id }),
@@ -1005,6 +1029,9 @@ export const ipc = {
   backupRestore: wrap((id: string, backup: string) => backend().backupRestore(id, backup)),
   backupDelete: wrap((id: string, backup: string) => backend().backupDelete(id, backup)),
   serverList: wrap(() => backend().serverList()),
+  setBackgroundPrefs: wrap((closeToTray: boolean, notify: boolean, language: string) => backend().setBackgroundPrefs(closeToTray, notify, language)),
+  serversStopForUpdate: wrap(() => backend().serversStopForUpdate()),
+  serverSetAutoRestart: wrap((id: string, enabled: boolean) => backend().serverSetAutoRestart(id, enabled)),
   serverCreate: wrap((p: NewServerParams) => backend().serverCreate(p)),
   serverDelete: wrap((id: string) => backend().serverDelete(id)),
   serverStart: wrap((id: string) => backend().serverStart(id)),

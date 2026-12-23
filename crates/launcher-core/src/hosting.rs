@@ -49,6 +49,13 @@ pub struct HostedServer {
     /// Instance the server was made from; its mods are kept in step with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_instance_id: Option<String>,
+    /// Start it again when it crashes.
+    #[serde(default = "yes")]
+    pub auto_restart: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn vanilla() -> Loader {
@@ -136,6 +143,12 @@ pub async fn get(paths: &Paths, id: &str) -> Result<HostedServer> {
     serde_json::from_slice(&bytes).map_err(|e| Error::Invalid(format!("server {id} is damaged: {e}")))
 }
 
+pub async fn set_auto_restart(paths: &Paths, id: &str, enabled: bool) -> Result<()> {
+    let mut s = get(paths, id).await?;
+    s.auto_restart = enabled;
+    write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
+}
+
 fn slug(name: &str) -> String {
     let s: String = name
         .to_lowercase()
@@ -188,6 +201,7 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
             loader_version: None,
             skipped_mods: Vec::new(),
             source_instance_id: None,
+            auto_restart: true,
         };
         write_atomic(&dir.join("eula.txt"), EULA).await?;
         write_properties(&dir, &server).await?;
@@ -565,7 +579,7 @@ mod tests {
 
     #[test]
     fn litoral_only_servers_get_the_agent_and_open_ones_do_not() {
-        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None };
+        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None, auto_restart: true };
         let jar: Vec<String> = vec!["-jar".into(), "server.jar".into()];
         let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")), &jar);
         assert!(with.iter().any(|a| a == "-javaagent:/x/ali.jar=https://api.test/yggdrasil/"));
@@ -591,6 +605,9 @@ mod tests {
         let b = create(&dl, &paths, new_req("Otro", false, true), &fref, None).await.unwrap();
         assert_eq!((a.port, b.port), (25565, 25566));
         assert!(a.id.starts_with("mi-server-"));
+        assert!(a.auto_restart, "on by default");
+        set_auto_restart(&paths, &a.id, false).await.unwrap();
+        assert!(!get(&paths, &a.id).await.unwrap().auto_restart);
         let dir = server_dir(&paths, &a.id).unwrap();
         assert_eq!(std::fs::read(dir.join("server.jar")).unwrap(), jar);
         assert!(std::fs::read_to_string(dir.join("eula.txt")).unwrap().contains("eula=true"));

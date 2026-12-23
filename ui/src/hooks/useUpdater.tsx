@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { toAppError } from "../lib/ipc";
+import { ipc, toAppError } from "../lib/ipc";
 import { appVersion, checkForUpdate } from "../lib/updater";
 import type { UpdateHandle, UpdateInfo } from "../lib/updater";
 import { useLauncher } from "./useLauncher";
@@ -47,7 +47,7 @@ export function useUpdater(): UpdaterCtx {
 }
 
 export function UpdaterProvider({ children }: { children: ReactNode }) {
-  const { settings, launch } = useLauncher();
+  const { settings, launch, notify } = useLauncher();
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
   const [currentVersion, setCurrentVersion] = useState("");
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -127,11 +127,16 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     if (!handle || busyRef.current || gameRef.current) return;
     busyRef.current = true;
     setState({ kind: "restarting", info: handle.info });
-    handle.installAndRestart().catch((e: unknown) => {
-      busyRef.current = false;
-      setState({ kind: "error", info: handle.info, stage: "install", message: toAppError(e).message });
-    });
-  }, []);
+    // Installing closes the app: hosted servers save and stop first, or nothing is installed.
+    ipc.serversStopForUpdate()
+      .then(() => handle.installAndRestart())
+      .catch((e: unknown) => {
+        busyRef.current = false;
+        const { message } = toAppError(e);
+        setState({ kind: "error", info: handle.info, stage: "install", message });
+        notify(message, "err");
+      });
+  }, [notify]);
 
   const retry = useCallback(() => {
     const s = stateRef.current;

@@ -31,6 +31,7 @@ pub mod yggdrasil;
 mod removal;
 pub mod serverfiles;
 pub mod serversync;
+pub mod server_watch;
 mod util;
 
 use std::path::PathBuf;

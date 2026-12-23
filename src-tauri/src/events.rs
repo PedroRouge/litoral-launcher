@@ -26,8 +26,9 @@ pub fn emit_progress(app: &AppHandle, p: LaunchProgress) {
     if enter_low_power {
         if let Some(win) = app.get_webview_window(MAIN) {
             // Tray first so the process never ends up with no way back in.
+            // `destroy`, not `close`: closing by hand with a server running only hides the window.
             if tray::show(app).is_ok() {
-                let _ = win.close();
+                let _ = win.destroy();
             }
         }
     }
@@ -66,7 +67,6 @@ pub fn emit_exit(app: &AppHandle, instance_id: String, code: Option<i32>) {
         *lock(&state.task) = None;
         *lock(&state.game) = None;
     }
-    tray::hide(app);
     let _ = show_window(app);
     let _ = app.emit("game-exit", &GameExit { instance_id, code });
 }
@@ -82,6 +82,7 @@ pub fn show_window(app: &AppHandle) -> tauri::Result<()> {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        tray::hide(app);
     }
     Ok(())
 }
