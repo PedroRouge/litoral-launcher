@@ -105,33 +105,27 @@ async fn connect_tcp(addr: &str) -> io::Result<TcpStream> {
     Ok(s)
 }
 
+/// Both halves of the control connection: it closes only when both are dropped.
+type Control = BufReader<TcpStream>;
+
 async fn connect_control(
     relay: &str,
     tickets: &TicketSource,
     want_port: Option<u16>,
-) -> Result<(BufReader<tokio::net::tcp::OwnedReadHalf>, u16, String), String> {
+) -> Result<(Control, u16, String), String> {
     let ticket = tickets().await.map_err(|e| format!("relay_ticket: {e}"))?;
-    let stream = connect_tcp(relay).await.map_err(|e| format!("relay_unreachable: {e}"))?;
-    let (rd, mut wr) = stream.into_split();
-    // The write half stays open for as long as the reader lives: it is parked in a task that ends when it closes.
-    wr.write_all(&to_line(&ClientMsg::Hello { ticket, want_port })).await.map_err(|e| format!("relay_unreachable: {e}"))?;
-    let mut rd = BufReader::new(rd);
+    let mut stream = connect_tcp(relay).await.map_err(|e| format!("relay_unreachable: {e}"))?;
+    stream.write_all(&to_line(&ClientMsg::Hello { ticket, want_port })).await.map_err(|e| format!("relay_unreachable: {e}"))?;
+    let mut rd = BufReader::new(stream);
     match read_msg::<ServerMsg, _>(&mut rd).await {
-        Ok(ServerMsg::Ready { port, host }) => {
-            tokio::spawn(async move {
-                // Hold the write half so the relay does not see the host disconnect; ends when the reader drops.
-                let _wr = wr;
-                tokio::time::sleep(Duration::from_secs(60 * 60 * 24 * 365)).await;
-            });
-            Ok((rd, port, host))
-        }
+        Ok(ServerMsg::Ready { port, host }) => Ok((rd, port, host)),
         Ok(ServerMsg::Error { code, message }) => Err(format!("{code}: {message}")),
         Ok(_) => Err("relay_protocol: unexpected answer".into()),
         Err(e) => Err(format!("relay_unreachable: {e}")),
     }
 }
 
-async fn control_loop(rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, relay: &str, local_port: u16, stop: &Notify) -> Ended {
+async fn control_loop(rd: &mut Control, relay: &str, local_port: u16, stop: &Notify) -> Ended {
     loop {
         let line = tokio::select! {
             _ = stop.notified() => return Ended::Stopped,

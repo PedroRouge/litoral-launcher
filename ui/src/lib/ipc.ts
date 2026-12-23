@@ -455,7 +455,7 @@ const mockBackend = {
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     await new Promise((r) => setTimeout(r, 600));
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null };
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [] };
     mockServers.push(s);
     return structuredClone(s);
   },

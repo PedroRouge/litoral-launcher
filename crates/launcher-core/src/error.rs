@@ -24,6 +24,9 @@ pub enum Error {
     Invalid(String),
     #[error("java: {0}")]
     Java(String),
+    /// A folder that something still holds open. Starts with `folder_in_use: `.
+    #[error("{0}")]
+    Busy(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("task: {0}")]

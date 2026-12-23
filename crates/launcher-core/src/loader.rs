@@ -3,7 +3,7 @@
 //! vanilla launcher layout: `libraries/` + `versions/<id>/<id>.json`).
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -259,7 +259,7 @@ pub async fn list_versions(dl: &Downloader, paths: &Paths, loader: Loader, mc: &
 }
 
 /// The pinned version, or the newest stable (falling back to newest of any kind).
-async fn pick_version(
+pub(crate) async fn pick_version(
     dl: &Downloader,
     paths: &Paths,
     loader: Loader,
@@ -377,7 +377,41 @@ async fn ensure_installer(
         }
     }
 
-    let (url, file) = installer_spec(loader, mc, &lv)?;
+    let jar = fetch_installer(dl, paths, loader, mc, &lv, tx).await?;
+
+    let version_id = installer_version_id(&jar).await?;
+    // Validates the id as a path component before anything is written under it.
+    paths.version_json(&version_id)?;
+
+    let root = paths.root();
+    let profiles = root.join("launcher_profiles.json");
+    if !tokio::fs::try_exists(&profiles).await? {
+        write_atomic(&profiles, br#"{"profiles":{},"settings":{},"version":3}"#).await?;
+    }
+
+    emit(tx, format!("Installing {loader} {lv} (this can take a few minutes)"));
+    run_installer(java, &jar, "--installClient", root, tx).await?;
+
+    if !installed_ok(paths, &version_id).await {
+        return Err(Error::Invalid(format!(
+            "{loader} installer finished but {version_id} is incomplete on disk"
+        )));
+    }
+    let marker = serde_json::to_vec(&Marker { version_id: version_id.clone() })?;
+    write_atomic(&marker_path, &marker).await?;
+    Ok(Installed { version_id, loader_version: lv })
+}
+
+/// Downloads (or reuses) the official Forge/NeoForge installer jar.
+pub(crate) async fn fetch_installer(
+    dl: &Downloader,
+    paths: &Paths,
+    loader: Loader,
+    mc: &str,
+    lv: &str,
+    tx: Option<&ProgressTx>,
+) -> Result<PathBuf> {
+    let (url, file) = installer_spec(loader, mc, lv)?;
     let jar = paths.loaders().join(&file);
     emit(tx, format!("Downloading {loader} installer {lv}"));
     // Maven publishes `<file>.sha1`: verify when reachable (best effort).
@@ -393,28 +427,7 @@ async fn ensure_installer(
         Tracker::new("loader", None),
     )
     .await?;
-
-    let version_id = installer_version_id(&jar).await?;
-    // Validates the id as a path component before anything is written under it.
-    paths.version_json(&version_id)?;
-
-    let root = paths.root();
-    let profiles = root.join("launcher_profiles.json");
-    if !tokio::fs::try_exists(&profiles).await? {
-        write_atomic(&profiles, br#"{"profiles":{},"settings":{},"version":3}"#).await?;
-    }
-
-    emit(tx, format!("Installing {loader} {lv} (this can take a few minutes)"));
-    run_installer(java, &jar, root, tx).await?;
-
-    if !installed_ok(paths, &version_id).await {
-        return Err(Error::Invalid(format!(
-            "{loader} installer finished but {version_id} is incomplete on disk"
-        )));
-    }
-    let marker = serde_json::to_vec(&Marker { version_id: version_id.clone() })?;
-    write_atomic(&marker_path, &marker).await?;
-    Ok(Installed { version_id, loader_version: lv })
+    Ok(jar)
 }
 
 /// `id` of the profile the installer will create (`version.json` inside the jar).
@@ -450,11 +463,12 @@ async fn lines<R: AsyncRead + Unpin>(r: R, tx: mpsc::UnboundedSender<String>) {
     }
 }
 
-async fn run_installer(java: &Path, jar: &Path, root: &Path, tx: Option<&ProgressTx>) -> Result<()> {
+/// Runs the installer headless; `mode` is `--installClient` or `--installServer`.
+pub(crate) async fn run_installer(java: &Path, jar: &Path, mode: &str, root: &Path, tx: Option<&ProgressTx>) -> Result<()> {
     let mut cmd = tokio::process::Command::new(java);
     cmd.arg("-jar")
         .arg(jar)
-        .arg("--installClient")
+        .arg(mode)
         .arg(root)
         .current_dir(root)
         .stdin(Stdio::null())

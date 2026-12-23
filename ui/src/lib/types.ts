@@ -301,6 +301,9 @@ export interface ServerInfo {
   litoralOnly: boolean;
   maxPlayers: number;
   status: ServerStatus;
+  loader: Loader;
+  /** Client-only mods of the source instance that the server does not have. */
+  skippedMods: string[];
   /** Public address once a tunnel was opened to it. */
   address: string | null;
 }
@@ -324,6 +327,8 @@ export interface NewServerParams {
   ramMb: number;
   litoralOnly: boolean;
   acceptEula: boolean;
+  /** Instance whose loader and mods the server is made from; null = plain Minecraft. */
+  instanceId: string | null;
 }
 
 // ----- Modrinth -----

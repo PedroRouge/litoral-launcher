@@ -2210,6 +2210,7 @@ name = "litoral-launcher-app"
 version = "0.1.19"
 dependencies = [
  "base64 0.22.1",
+ "dirs 6.0.0",
  "launcher-core",
  "serde",
  "serde_json",

@@ -267,11 +267,9 @@ pub async fn cf_install_modpack(
 }
 
 /// Copies files the user downloaded by hand (matched by SHA-1 / name) into the instance.
+/// An empty `dir` means the Downloads folder.
 #[tauri::command]
 pub async fn cf_import_manual_files(app: AppHandle, instance_id: String, dir: String) -> CmdResult<ManualImportResult> {
-    if dir.trim().is_empty() {
-        return Err("Pick the folder where you downloaded the files".into());
-    }
     bridge::cf_import_manual_files(&app, &instance_id, dir.trim()).await
 }
 
@@ -394,8 +392,9 @@ pub async fn server_create(
     ram_mb: u32,
     litoral_only: bool,
     accept_eula: bool,
+    instance_id: Option<String>,
 ) -> CmdResult<crate::servers::ServerInfo> {
-    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula }).await
+    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula, instance_id }).await
 }
 
 #[tauri::command]

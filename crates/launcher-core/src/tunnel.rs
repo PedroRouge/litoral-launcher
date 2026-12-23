@@ -298,6 +298,40 @@ pub async fn start_daemon(paths: &Paths, exe: &Path, log_tx: LogTx) -> Result<Ru
     Ok(RunningDaemon { kill_tx, exit_rx })
 }
 
+/// How much the daemon has written so far; pass it to `wait_until_loaded` for a daemon started afterwards.
+pub async fn log_mark(paths: &Paths) -> u64 {
+    tokio::fs::metadata(tunnel_dir(paths).join("daemon.log")).await.map_or(0, |m| m.len())
+}
+
+/// True when the log says the daemon is carrying at least one tunnel.
+fn log_has_tunnel(log: &str) -> bool {
+    log.lines().any(|l| {
+        l.split_whitespace()
+            .filter_map(|w| w.strip_prefix("tunnel_count="))
+            .any(|n| n.parse::<u32>().is_ok_and(|n| n > 0))
+    })
+}
+
+/// playit lists a tunnel before the daemon on this PC carries it, and whoever connects in that
+/// gap is disconnected. Waits for the daemon to report it; `false` if it never did in time.
+pub async fn wait_until_loaded(paths: &Paths, mark: u64, wait: Duration) -> bool {
+    let path = tunnel_dir(paths).join("daemon.log");
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            // A log shorter than the mark was rotated: read it whole.
+            let new = usize::try_from(mark).ok().and_then(|m| bytes.get(m..)).unwrap_or(&bytes);
+            if log_has_tunnel(&String::from_utf8_lossy(new)) {
+                return true;
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Putting it together                                                 */
 /* ------------------------------------------------------------------ */
@@ -378,6 +412,20 @@ mod tests {
         assert_eq!(tunnel_name("mi-server-1a2b"), "ll-mi-server-1a2b");
         let long = tunnel_name("a-very-long-server-name-x-1a2b");
         assert!(long.len() <= 24 && long.ends_with("1a2b"), "{long}");
+    }
+
+    #[tokio::test]
+    async fn waits_for_the_daemon_to_carry_the_tunnel() {
+        let p = paths("loaded");
+        std::fs::create_dir_all(tunnel_dir(&p)).unwrap();
+        let log = tunnel_dir(&p).join("daemon.log");
+        std::fs::write(&log, "old session tunnel_count=1\n").unwrap();
+        let mark = log_mark(&p).await;
+        let before = "old session tunnel_count=1\nplayit connected; tunnels loaded tunnel_count=0 pending_tunnel_count=1\n";
+        std::fs::write(&log, before).unwrap();
+        assert!(!wait_until_loaded(&p, mark, Duration::from_millis(10)).await, "pending is not loaded");
+        std::fs::write(&log, format!("{before}tunnel state updated tunnel_count=1 pending_tunnel_count=0\n")).unwrap();
+        assert!(wait_until_loaded(&p, mark, Duration::from_millis(10)).await);
     }
 
     #[tokio::test]

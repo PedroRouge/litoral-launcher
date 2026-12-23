@@ -374,7 +374,8 @@ export function createMockCf(deps: MockDeps) {
       await deps.delay(700);
       deps.devFail("cf_import_manual_files");
       instanceFor(instanceId);
-      if (!dir.trim()) throw new Error("Pick the folder where you downloaded the files");
+      // An empty folder means Downloads, where the preview never has the files.
+      if (!dir.trim()) return { imported: [], remaining: blocked[instanceId] ?? [] };
       const pending = blocked[instanceId] ?? [];
       // First pass imports all but the last file, to review the "remaining" state.
       const take = dir.toLowerCase().includes("all") || pending.length <= 1 ? pending.length : pending.length - 1;

@@ -117,6 +117,8 @@ pub struct DownloadTask {
 pub struct Downloader {
     client: reqwest::Client,
     concurrency: usize,
+    /// Files saved from a failed install, named by SHA-1, reused instead of downloading again.
+    resume_dir: Option<PathBuf>,
 }
 
 impl Downloader {
@@ -124,7 +126,40 @@ impl Downloader {
         Self {
             client,
             concurrency: DEFAULT_CONCURRENCY,
+            resume_dir: None,
         }
+    }
+
+    pub fn with_resume_dir(mut self, dir: PathBuf) -> Self {
+        self.resume_dir = Some(dir);
+        self
+    }
+
+    pub fn resume_dir(&self) -> Option<&Path> {
+        self.resume_dir.as_deref()
+    }
+
+    /// Same downloader with fewer parallel transfers (second pass over files that failed).
+    pub fn gentle(&self) -> Self {
+        Self { concurrency: 4, ..self.clone() }
+    }
+
+    /// Moves the saved copy of this file into place when its hash still matches.
+    async fn restore(&self, t: &DownloadTask) -> bool {
+        let (Some(dir), Some(sha)) = (&self.resume_dir, &t.sha1) else { return false };
+        if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+        let saved = dir.join(sha.to_ascii_lowercase());
+        if !matches!(sha1_file(&saved).await, Ok(actual) if actual.eq_ignore_ascii_case(sha)) {
+            return false;
+        }
+        if let Some(parent) = t.path.parent() {
+            if tokio::fs::create_dir_all(parent).await.is_err() {
+                return false;
+            }
+        }
+        tokio::fs::rename(&saved, &t.path).await.is_ok()
     }
 
     pub fn client(&self) -> &reqwest::Client {
@@ -146,7 +181,7 @@ impl Downloader {
             .await;
             match res {
                 Ok(b) => return Ok(b),
-                Err(e) if attempt < MAX_RETRIES => {
+                Err(e) if attempt < MAX_RETRIES && retryable(&e) => {
                     tracing::warn!("fetch {url} failed ({e}), retry {attempt}");
                     backoff(attempt).await;
                     attempt += 1;
@@ -242,6 +277,11 @@ impl Downloader {
     }
 
     async fn download_one(&self, t: &DownloadTask, tracker: &Tracker) -> Result<()> {
+        if self.restore(t).await {
+            tracker.add_bytes(t.size.unwrap_or(0));
+            tracker.file_done();
+            return Ok(());
+        }
         let mut attempt = 0;
         loop {
             match self.try_once(t, tracker).await {
@@ -249,7 +289,7 @@ impl Downloader {
                     tracker.file_done();
                     return Ok(());
                 }
-                Err(e) if attempt < MAX_RETRIES => {
+                Err(e) if attempt < MAX_RETRIES && retryable(&e) => {
                     tracing::warn!("download {} failed ({e}), retry {attempt}", t.url);
                     backoff(attempt).await;
                     attempt += 1;
@@ -313,6 +353,15 @@ impl Downloader {
     }
 }
 
+/// A missing or forbidden file stays that way; everything else (network, 429, 5xx,
+/// truncated or corrupted body) is worth another try.
+fn retryable(e: &Error) -> bool {
+    match e {
+        Error::Http(h) => h.status().is_none_or(|s| !s.is_client_error() || s.as_u16() == 408 || s.as_u16() == 429),
+        _ => true,
+    }
+}
+
 async fn backoff(attempt: u32) {
     tokio::time::sleep(Duration::from_millis(500u64 << attempt.min(5))).await;
 }
@@ -353,4 +402,51 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
     })
     .await
     .map_err(|e| Error::Task(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::{self, Req, Resp};
+    use std::sync::atomic::AtomicU32;
+
+    fn tmp(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("litoral-dl-{tag}-{}", crate::util::now_ms()))
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_fails_at_once_and_a_busy_server_is_retried() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let c = calls.clone();
+        let srv = mock::start(move |r: &Req| match r.path.as_str() {
+            "/flaky" if c.fetch_add(1, Ordering::SeqCst) == 0 => Resp::status(503),
+            "/flaky" => Resp::bytes(b"ok".to_vec()),
+            _ => Resp::status(404),
+        })
+        .await;
+        let dir = tmp("retry");
+        let dl = Downloader::new(reqwest::Client::new());
+        assert!(dl.download_file(&format!("{}/gone", srv.base), &dir.join("gone"), None, None).await.is_err());
+        assert_eq!(srv.hit_count("/gone"), 1, "a 404 is not retried");
+        dl.download_file(&format!("{}/flaky", srv.base), &dir.join("flaky"), None, None).await.unwrap();
+        assert_eq!(srv.hit_count("/flaky"), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn files_saved_from_a_failed_install_are_not_downloaded_again() {
+        let srv = mock::start(|_: &Req| Resp::status(404)).await;
+        let dir = tmp("resume");
+        let resume = dir.join("resume");
+        std::fs::create_dir_all(&resume).unwrap();
+        let sha = hex::encode(Sha1::digest(b"mod"));
+        std::fs::write(resume.join(&sha), b"mod").unwrap();
+        let dl = Downloader::new(reqwest::Client::new()).with_resume_dir(resume.clone());
+        let target = dir.join("mods").join("a.jar");
+        dl.download_file(&format!("{}/a.jar", srv.base), &target, Some(&sha), Some(3)).await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"mod");
+        assert_eq!(srv.hit_count("/a.jar"), 0);
+        assert!(!resume.join(&sha).exists(), "the saved copy is consumed");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
