@@ -588,6 +588,7 @@ export interface RamAdvice {
   /** While the partner (client or server) also runs. */
   togetherMb: number;
   budgetMb: number;
+  partnerId: string | null;
   partnerName: string | null;
   partnerMb: number | null;
   over: boolean;

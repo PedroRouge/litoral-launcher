@@ -545,12 +545,12 @@ const mockBackend = {
       const s = mockServers.find((x) => x.id === id);
       if (!s) throw new Error(`Server ${id} not found`);
       const src = mockInstances.find((i) => i.id === s.sourceInstanceId);
-      return mockRamAdvice(total, src?.modCount ?? 0, s.ramMb, src ? { name: src.name, ramMb: src.ramMb } : null);
+      return mockRamAdvice(total, src?.modCount ?? 0, s.ramMb, src ? { id: src.id, name: src.name, ramMb: src.ramMb } : null);
     }
     const inst = mockInstances.find((i) => i.id === id);
     if (!inst) throw new Error(`Instance ${id} not found`);
     const srv = mockServers.find((x) => x.sourceInstanceId === id);
-    return mockRamAdvice(total, inst.modCount, inst.ramMb, srv ? { name: srv.name, ramMb: srv.ramMb } : null);
+    return mockRamAdvice(total, inst.modCount, inst.ramMb, srv ? { id: srv.id, name: srv.name, ramMb: srv.ramMb } : null);
   },
   serverSetRam: async (id: string, ramMb: number): Promise<void> => {
     const s = mockServers.find((x) => x.id === id);

@@ -41,6 +41,7 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
   const ramMb = server ? server.ramMb : instances.find((i) => i.id === target.id)?.ramMb ?? 0;
 
   const run = async (f: () => Promise<string | null>) => {
+    if (busy) return;
     setBusy(true);
     setErr(null);
     setNote(null);
@@ -67,7 +68,8 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
     if (mods && server && linked) {
       return (
         <Button
-          disabled={busy || server.status !== "stopped"}
+          disabled={server.status !== "stopped"}
+          aria-disabled={busy || undefined}
           title={server.status !== "stopped" ? t("Stop the server first", "Primero detené el servidor") : undefined}
           onClick={() => void run(async () => {
             const r = await ipc.serverSyncMods(server.id, null);
@@ -132,8 +134,8 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
       {err && <p className="form-err" role="alert">{err}</p>}
       {note && <p className="tools-note" role="status">{note}</p>}
       <div className="help-foot">
-        <Button disabled={busy} onClick={() => void exportZip()}>{t("Export diagnostic", "Exportar diagnóstico")}</Button>
-        <Button disabled={!report && !err} onClick={analyze}>{t("Analyze again", "Analizar de nuevo")}</Button>
+        <Button aria-disabled={busy || undefined} onClick={() => void exportZip()}>{t("Export diagnostic", "Exportar diagnóstico")}</Button>
+        <Button aria-disabled={(!report && !err) || undefined} onClick={() => { if (report || err) analyze(); }}>{t("Analyze again", "Analizar de nuevo")}</Button>
         <small>{t("Analyzed on this PC. The zip leaves out keys, accounts, IPs and your Windows user.", "Se analiza en esta PC. El zip no lleva claves, cuentas, IPs ni tu usuario de Windows.")}</small>
       </div>
     </div>

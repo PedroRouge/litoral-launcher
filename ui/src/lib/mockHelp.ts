@@ -27,7 +27,7 @@ export function mockDiagnosis(kind: TargetKind, unknown: boolean): CrashReport {
   };
 }
 
-export function mockRamAdvice(totalMb: number, modCount: number, currentMb: number, partner: { name: string; ramMb: number } | null): RamAdvice {
+export function mockRamAdvice(totalMb: number, modCount: number, currentMb: number, partner: { id: string; name: string; ramMb: number } | null): RamAdvice {
   const need = modCount === 0 ? 3072 : modCount < 50 ? 4096 : modCount < 150 ? 6144 : modCount < 300 ? 8192 : 12288;
   const budgetMb = totalMb - (totalMb >= 15 * 1024 ? 4096 : 3072);
   const recommendedMb = Math.min(need, budgetMb, Math.floor((totalMb * 2) / 3 / 256) * 256);
@@ -39,6 +39,7 @@ export function mockRamAdvice(totalMb: number, modCount: number, currentMb: numb
     recommendedMb,
     togetherMb,
     budgetMb,
+    partnerId: partner?.id ?? null,
     partnerName: partner?.name ?? null,
     partnerMb: partner?.ramMb ?? null,
     over: !!partner && currentMb + partner.ramMb > budgetMb,

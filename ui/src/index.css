@@ -873,3 +873,6 @@ button.pcard:active { transform: scale(0.985); }
 .help-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .help-foot small { flex-basis: 100%; font-size: 12px; color: var(--ink-3); }
 .play-fail-links { display: flex; justify-content: center; gap: 14px; }
+.ram-advice:focus:not(:focus-visible) { outline: none; }
+.ram-advice .link.ram-advice-partner { margin-left: 0; }
+.btn[aria-disabled="true"]:not(.is-soon), .ram-advice .link[aria-disabled="true"] { opacity: 0.42; }

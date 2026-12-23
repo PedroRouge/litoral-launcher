@@ -47,6 +47,7 @@ pub struct RamAdvice {
     pub together_mb: u32,
     /// Memory left for Minecraft once the system has its share.
     pub budget_mb: u32,
+    pub partner_id: Option<String>,
     pub partner_name: Option<String>,
     pub partner_mb: Option<u32>,
     /// Both at once, as configured now, do not fit.
@@ -71,6 +72,7 @@ pub fn advise(total_mb: u64, mod_count: u32, current_mb: u32, partner: Option<(S
         recommended_mb: recommended,
         together_mb: together,
         budget_mb: budget,
+        partner_id: None,
         partner_name: partner.map(|p| p.0),
         partner_mb,
         over: partner_mb.is_some_and(|p| current_mb.saturating_add(p) > budget),
@@ -306,21 +308,24 @@ impl LauncherCore {
                     .await?
                     .into_iter()
                     .filter(|s| s.source_instance_id.as_deref() == Some(id))
-                    .max_by_key(|s| s.ram_mb)
-                    .map(|s| (s.name, s.ram_mb));
-                Ok(advise(total, inst.mod_count, inst.ram_mb, partner))
+                    .max_by_key(|s| s.ram_mb);
+                let partner_id = partner.as_ref().map(|s| s.id.clone());
+                let advice = advise(total, inst.mod_count, inst.ram_mb, partner.map(|s| (s.name, s.ram_mb)));
+                Ok(RamAdvice { partner_id, ..advice })
             }
             TargetKind::Server => {
                 let server = hosting::get(paths, id).await?;
                 let partner = match &server.source_instance_id {
-                    Some(i) => instance::get(paths, i).await.ok().map(|i| (i.name, i.ram_mb)),
+                    Some(i) => instance::get(paths, i).await.ok(),
                     None => None,
                 };
                 let mods = match server.loader {
                     Loader::Vanilla => 0,
                     _ => jar_files(&hosting::server_dir(paths, id)?).len() as u32,
                 };
-                Ok(advise(total, mods, server.ram_mb, partner))
+                let partner_id = partner.as_ref().map(|i| i.id.clone());
+                let advice = advise(total, mods, server.ram_mb, partner.map(|i| (i.name, i.ram_mb)));
+                Ok(RamAdvice { partner_id, ..advice })
             }
         }
     }

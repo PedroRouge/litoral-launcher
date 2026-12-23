@@ -356,7 +356,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           </Button>
         )}
         {s.status === "stopped" && s.loader !== "vanilla" && (
-          <Button disabled={busy} onClick={() => (linked ? void run(async () => setReport(await sync(null))) : setChoosing(true))}>{t("Sync mods", "Sincronizar mods")}</Button>
+          <Button aria-disabled={busy || undefined} onClick={() => !busy && (linked ? void run(async () => setReport(await sync(null))) : setChoosing(true))}>{t("Sync mods", "Sincronizar mods")}</Button>
         )}
         <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
