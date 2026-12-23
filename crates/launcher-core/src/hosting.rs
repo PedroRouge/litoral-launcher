@@ -75,7 +75,9 @@ pub fn server_dir(paths: &Paths, id: &str) -> Result<PathBuf> {
     Ok(servers_dir(paths).join(id))
 }
 
-fn jar_path(dir: &Path) -> PathBuf {
+const EULA: &[u8] = b"# Accepted by the host in Litoral Launcher: https://aka.ms/MinecraftEULA\neula=true\n";
+
+pub(crate) fn jar_path(dir: &Path) -> PathBuf {
     dir.join("server.jar")
 }
 
@@ -183,7 +185,7 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
             loader_version: None,
             skipped_mods: Vec::new(),
         };
-        write_atomic(&dir.join("eula.txt"), b"# Accepted by the host in Litoral Launcher: https://aka.ms/MinecraftEULA\neula=true\n").await?;
+        write_atomic(&dir.join("eula.txt"), EULA).await?;
         write_properties(&dir, &server).await?;
         write_atomic(&dir.join("server.json"), &serde_json::to_vec_pretty(&server)?).await?;
         Ok::<_, Error>(server)
@@ -434,7 +436,8 @@ pub async fn start(
     log_tx: LogTx,
 ) -> Result<RunningServer> {
     let dir = server_dir(paths, &server.id)?;
-    if !jar_path(&dir).exists() {
+    // Only vanilla runs `server.jar`; the loaders start from their own files.
+    if server.loader == Loader::Vanilla && !jar_path(&dir).exists() {
         return Err(Error::NotFound(format!("server.jar of {}", server.name)));
     }
     let target = serverfiles::launch_target(&dir, server)
@@ -444,6 +447,10 @@ pub async fn start(
     }
     if server.litoral_only && authlib.is_none() {
         return Err(Error::Invalid("this server only accepts Litoral accounts, sign in with one to host it".into()));
+    }
+    // A server only exists once its EULA was accepted, so a lost file is written again.
+    if !dir.join("eula.txt").is_file() {
+        write_atomic(&dir.join("eula.txt"), EULA).await?;
     }
     // Keep the port in server.properties in step with server.json, in case a file was edited by hand.
     write_properties(&dir, server).await?;
@@ -597,6 +604,31 @@ mod tests {
         delete(&paths, &a.id).await.unwrap();
         assert_eq!(list(&paths).await.unwrap().len(), 1);
         assert!(delete(&paths, "../x").await.is_err());
+        let _ = std::fs::remove_dir_all(paths.root());
+    }
+
+    /// NeoForge and Forge start from their libraries: no `server.jar` is needed.
+    #[tokio::test]
+    async fn a_modded_server_starts_without_server_jar_and_restores_the_eula() {
+        let paths = tmp("modded-start");
+        let dl = Downloader::new(reqwest::Client::new());
+        let jar = b"x".to_vec();
+        let j2 = jar.clone();
+        let srv = mock_start(move |_: &Req| Resp::bytes(j2.clone())).await;
+        let mut s = create(&dl, &paths, new_req("Mods", false, true), &file_ref(format!("{}/server.jar", srv.base), &jar), None).await.unwrap();
+        s.loader = Loader::NeoForge;
+        s.loader_version = Some("21.1.1".into());
+        let dir = server_dir(&paths, &s.id).unwrap();
+        std::fs::remove_file(dir.join("server.jar")).unwrap();
+        std::fs::remove_file(dir.join("eula.txt")).unwrap();
+        let args = dir.join("libraries/net/neoforged/neoforge/21.1.1");
+        std::fs::create_dir_all(&args).unwrap();
+        std::fs::write(args.join(if cfg!(windows) { "win_args.txt" } else { "unix_args.txt" }), "").unwrap();
+
+        let missing_java = paths.root().join("no-java");
+        let err = start(&paths, &s, &missing_java, 21, None, mpsc::unbounded_channel().0).await.err().unwrap();
+        assert!(matches!(err, Error::Java(_)), "{err}");
+        assert!(dir.join("eula.txt").is_file());
         let _ = std::fs::remove_dir_all(paths.root());
     }
 

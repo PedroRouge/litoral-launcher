@@ -430,6 +430,15 @@ impl LauncherCore {
         } else {
             None
         };
+        // A vanilla server whose jar was deleted gets it downloaded again.
+        let jar = hosting::jar_path(&hosting::server_dir(&self.paths, id)?);
+        if server.loader == Loader::Vanilla && !jar.exists() {
+            if let Some(file) = version.downloads.server.as_ref() {
+                let sha1 = (!file.sha1.is_empty()).then(|| file.sha1.clone());
+                let task = download::DownloadTask { url: file.url.clone(), path: jar, sha1, size: (file.size > 0).then_some(file.size) };
+                self.downloader.download_all(vec![task], download::Tracker::new("server", progress.clone())).await?;
+            }
+        }
         // A loader whose files are missing (interrupted install, deleted by hand) is installed again.
         self.ensure_server_loader(&server, &java.path, progress).await?;
         let authlib = injector.as_deref().zip(api_root);

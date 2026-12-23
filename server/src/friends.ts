@@ -1,8 +1,8 @@
 import type { AuthUser } from "./auth";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
-/** Online = pinged presence in the last 150 s. Clients ping every 120 s (D1 free tier: ~100k writes/day). */
-const ONLINE_WINDOW = 150;
+/** Online = pinged presence in the last 200 s (a hidden window may ping late). Clients ping every 120 s (D1 free tier: ~100k writes/day). */
+const ONLINE_WINDOW = 200;
 const MAX_FRIENDS = 200;
 
 interface Row {

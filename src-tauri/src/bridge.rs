@@ -580,9 +580,44 @@ pub async fn friends_remove(app: &AppHandle, username: String) -> Result<(), Str
     launcher_core::friends::remove(&http, &a, &username).await.map_err(err)
 }
 
+/// "Jugando <instance>", within the 40 characters the server accepts (counted as JavaScript does).
+fn activity_label(name: &str) -> String {
+    let mut used = 0;
+    format!("Jugando {name}").chars().take_while(|c| {
+        used += c.len_utf16();
+        used <= 40
+    }).collect()
+}
+
+/// What the running game is, if there is one.
+async fn playing(app: &AppHandle) -> Option<String> {
+    let id = lock(&app.state::<AppState>().running).clone()?;
+    core(app).get_instance(&id).await.ok().map(|i| activity_label(&i.name))
+}
+
+/// Tells friends we are here. It runs in the app itself because the window is closed (low power)
+/// or throttled by Windows while the game runs, and friends would see the player as offline.
+pub async fn presence_heartbeat(app: AppHandle) {
+    let mut tick = tokio::time::interval(Duration::from_secs(20));
+    let mut last: Option<(Option<String>, tokio::time::Instant)> = None;
+    loop {
+        tick.tick().await;
+        let now_playing = playing(&app).await;
+        // Sent at once when a game starts or ends, then every minute while it runs.
+        let due = match &last {
+            None => now_playing.is_some(),
+            Some((sent, at)) => *sent != now_playing || (now_playing.is_some() && at.elapsed() >= Duration::from_secs(60)),
+        };
+        if due && friends_presence(&app, "online".into(), None).await.is_ok() {
+            last = Some((now_playing, tokio::time::Instant::now()));
+        }
+    }
+}
+
 /// Quietly does nothing without a Litoral account, so the UI can ping on a timer.
 pub async fn friends_presence(app: &AppHandle, status: String, activity: Option<String>) -> Result<(), String> {
     let Some(a) = friends_account(app).await? else { return Ok(()) };
+    let activity = playing(app).await.or(activity);
     let http = yggdrasil::http_client().map_err(err)?;
     launcher_core::friends::set_presence(&http, &a, &status, activity.as_deref()).await.map_err(err)
 }
@@ -1377,4 +1412,14 @@ pub async fn mr_list_installed(app: &AppHandle, instance_id: &str, check_updates
 
 pub async fn mr_remove(app: &AppHandle, instance_id: &str, project: &str) -> Result<(), String> {
     core(app).mr_remove(instance_id, project).await.map(|_| ()).map_err(err)
+}
+
+#[cfg(test)]
+mod presence_tests {
+    #[test]
+    fn the_activity_fits_the_server_limit() {
+        assert_eq!(super::activity_label("All the Mods 10"), "Jugando All the Mods 10");
+        let long = super::activity_label(&"\u{1F600}".repeat(40));
+        assert!(long.encode_utf16().count() <= 40 && long.starts_with("Jugando "));
+    }
 }

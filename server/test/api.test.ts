@@ -238,7 +238,7 @@ describe("friends", () => {
     expect(f).toMatchObject({ online: false, status: "offline", activity: null });
 
     await api("PUT", "/v1/presence", { token: b, body: { status: "away" } });
-    await env.DB.prepare("UPDATE users SET last_seen = last_seen - 200 WHERE username = 'bobby'").run();
+    await env.DB.prepare("UPDATE users SET last_seen = last_seen - 260 WHERE username = 'bobby'").run();
     f = (await api("GET", "/v1/friends", { token: a })).body.friends[0];
     expect(f).toMatchObject({ online: false, status: "offline", activity: null });
     expect(f.lastSeen).toBeGreaterThan(0);
