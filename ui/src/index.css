@@ -638,7 +638,9 @@ button.pcard:active { transform: scale(0.985); }
 .update-notice[data-state="downloading"] .update-glyph svg { animation: update-bob 1.2s var(--ease) infinite; }
 @keyframes update-bob { 0%, 100% { transform: translateY(-1.5px); } 50% { transform: translateY(1.5px); } }
 .update-notice { border: 1px solid rgba(212, 255, 0, 0.22); }
-.update-notice-text { flex: 1; }
+.update-notice { flex-wrap: wrap; }
+.update-notice-text { flex: 1 1 240px; }
+.update-notice-actions { margin-left: auto; }
 .update-notice .update-bar { width: 100%; margin-top: 6px; }
 .update-bar > span { background: #d4ff00; }
 .update-card { display: flex; align-items: center; gap: 14px; padding: 16px; margin: 4px 0 8px; border-radius: 16px; border: 1px solid var(--line-soft); background: rgba(6, 7, 8, 0.28); }

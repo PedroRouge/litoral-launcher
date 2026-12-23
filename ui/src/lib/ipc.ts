@@ -363,6 +363,7 @@ let mockFriends: FriendsState = {
 };
 
 let mockServers: ServerInfo[] = [];
+let mockSpanish = false;
 const mockBackups: WorldBackup[] = [
   { id: "1700000000000", world: "Mi mundo", reason: "auto", created: 1700000000, size: 21_300_000 },
 ];
@@ -497,7 +498,9 @@ const mockBackend = {
     mockServers.push(s);
     return structuredClone(s);
   },
-  setBackgroundPrefs: async (): Promise<void> => undefined,
+  setBackgroundPrefs: async (_closeToTray: boolean, _notify: boolean, language: string): Promise<void> => {
+    mockSpanish = language === "es";
+  },
   serversStopForUpdate: async (): Promise<void> => {
     for (const s of mockServers.filter((x) => x.status !== "stopped")) await mockBackendServerStop(s.id);
   },
@@ -551,8 +554,9 @@ const mockBackend = {
         s.status = status;
         mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status, exitCode: 1 });
       };
-      mockBus.emit<ServerLog>("server-log", { serverId: id, line: "[launcher] The server crashed: exit code 1", level: "error", ts: Date.now() });
+      mockBus.emit<ServerLog>("server-log", { serverId: id, line: mockSpanish ? "[launcher] El servidor se cayó: código de salida 1" : "[launcher] The server crashed: exit code 1", level: "error", ts: Date.now() });
       set(s.autoRestart ? "restarting" : "stopped");
+      if (s.autoRestart) mockBus.emit<ServerLog>("server-log", { serverId: id, line: mockSpanish ? "[launcher] Reiniciando en 5 segundos (intento 1 de 3)" : "[launcher] Restarting in 5 seconds (attempt 1 of 3)", level: "warn", ts: Date.now() });
       if (s.autoRestart) setTimeout(() => s.status === "restarting" && set("running"), 4000);
     }
   },

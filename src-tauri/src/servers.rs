@@ -212,6 +212,11 @@ fn is_active(app: &AppHandle, id: &str) -> bool {
     lock(&servers(app).inner).get(id).is_some_and(|e| active(&e.status))
 }
 
+/// A launcher message in the language of the UI.
+fn say(app: &AppHandle, en: impl Into<String>, es: impl Into<String>) -> String {
+    if crate::background::prefs(app).spanish { es.into() } else { en.into() }
+}
+
 /// Records that the player wants this server down, which also calls off a restart that is waiting.
 fn mark_requested(app: &AppHandle, id: &str) {
     let waiting = with_entry(app, id, |e| {
@@ -223,7 +228,7 @@ fn mark_requested(app: &AppHandle, id: &str) {
         e.status == "restarting"
     });
     if waiting {
-        push_log(app, id, "[launcher] Automatic restart cancelled".into(), "info");
+        push_log(app, id, say(app, "[launcher] Automatic restart cancelled", "[launcher] Reinicio automático cancelado"), "info");
         set_status(app, id, "stopped", None);
     }
 }
@@ -285,7 +290,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
         e.name = server.name.clone();
     });
     set_status(app, id, "preparing", None);
-    push_log(app, id, "[launcher] Preparing the server (Java and files)".into(), "info");
+    push_log(app, id, say(app, "[launcher] Preparing the server (Java and files)", "[launcher] Preparando el servidor (Java y archivos)"), "info");
     let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
     let (ptx, forwarder) = server_progress::channel(app, Some(format!("server:{id}")), Plan::Start);
     let started = c.server_start(id, api_root.as_deref(), tx, Some(ptx)).await;
@@ -293,7 +298,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     let handle = match started {
         Ok(h) => h,
         Err(e) => {
-            push_log(app, id, format!("[launcher] Could not start: {e}"), "error");
+            push_log(app, id, say(app, format!("[launcher] Could not start: {e}"), format!("[launcher] No se pudo iniciar: {e}")), "error");
             set_status(app, id, "stopped", None);
             return Err(err(e));
         }
@@ -361,8 +366,12 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
         set_status(app, id, "stopped", code);
         return;
     }
-    let reason = fatal.unwrap_or_else(|| code.map_or_else(|| "the process was ended".into(), |c| format!("exit code {c}")));
-    push_log(app, id, format!("[launcher] The server crashed: {reason}"), "error");
+    // A fatal line of the server is quoted as it was printed.
+    let reason = fatal.unwrap_or_else(|| match code {
+        Some(c) => say(app, format!("exit code {c}"), format!("código de salida {c}")),
+        None => say(app, "the process was ended", "el proceso fue terminado"),
+    });
+    push_log(app, id, say(app, format!("[launcher] The server crashed: {reason}"), format!("[launcher] El servidor se cayó: {reason}")), "error");
     let mut restarting = false;
     loop {
         let enabled = launcher_core::hosting::get(core(app).paths(), id).await.is_ok_and(|s| s.auto_restart);
@@ -386,13 +395,24 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
         }
         let Some(attempt) = attempt else {
             if enabled && with_entry(app, id, |e| e.generation == generation) {
-                push_log(app, id, format!("[launcher] It crashed too often ({MAX_RESTARTS} restarts in 10 minutes): automatic restart stopped"), "error");
+                let text = say(
+                    app,
+                    format!("[launcher] It crashed too often ({MAX_RESTARTS} restarts in 10 minutes): automatic restart stopped"),
+                    format!("[launcher] Se cayó demasiadas veces ({MAX_RESTARTS} reinicios en 10 minutos): no se reinicia más"),
+                );
+                push_log(app, id, text, "error");
             }
             break;
         };
         restarting = true;
         set_status(app, id, "restarting", code);
-        push_log(app, id, format!("[launcher] Restarting in {} seconds (attempt {attempt} of {MAX_RESTARTS})", RESTART_DELAY.as_secs()), "warn");
+        let secs = RESTART_DELAY.as_secs();
+        let text = say(
+            app,
+            format!("[launcher] Restarting in {secs} seconds (attempt {attempt} of {MAX_RESTARTS})"),
+            format!("[launcher] Reiniciando en {secs} segundos (intento {attempt} de {MAX_RESTARTS})"),
+        );
+        push_log(app, id, text, "warn");
         tokio::time::sleep(RESTART_DELAY).await;
         if servers(app).quitting.load(Ordering::SeqCst) || with_entry(app, id, |e| e.generation != generation) {
             return;
@@ -570,7 +590,11 @@ pub async fn stop_for_update(app: &AppHandle) -> Result<(), String> {
     if stopped {
         Ok(())
     } else {
-        Err("server_still_running: a hosted server has not finished stopping. Check its console and try the update again.".into())
+        Err(say(
+            app,
+            "server_still_running: a hosted server has not finished stopping. Check its console and try the update again.",
+            "server_still_running: un servidor todavía no terminó de detenerse. Revisá su consola y volvé a intentar la actualización.",
+        ))
     }
 }
 
