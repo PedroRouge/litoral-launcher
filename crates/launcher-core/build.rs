@@ -8,9 +8,12 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let mod_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir")).join("../../mod");
     println!("cargo:rerun-if-changed={}", mod_dir.display());
+    // Only bundled when asked for (LITORAL_BUNDLE_INVITES_MOD=1); the mod is switched off in the product for now.
+    let bundle = std::env::var("LITORAL_BUNDLE_INVITES_MOD").is_ok_and(|v| v == "1");
+    println!("cargo:rerun-if-env-changed=LITORAL_BUNDLE_INVITES_MOD");
     let mut table = String::from("pub static MODS: &[(&str, &[&str], &[u8])] = &[\n");
     let mut found = Vec::new();
-    if let Ok(targets) = std::fs::read_dir(&mod_dir) {
+    if let Some(targets) = bundle.then(|| std::fs::read_dir(&mod_dir).ok()).flatten() {
         for t in targets.filter_map(|e| e.ok()) {
             let libs = t.path().join("build/libs");
             println!("cargo:rerun-if-changed={}", libs.display());

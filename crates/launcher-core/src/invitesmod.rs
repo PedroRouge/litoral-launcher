@@ -15,6 +15,10 @@ include!(concat!(env!("OUT_DIR"), "/invites_table.rs"));
 
 pub const FILE_NAME: &str = "litoral-invites.jar";
 
+/// The in-game mod is switched off for now: sharing a world is done from the launcher (Friends tab), which works
+/// on every version and loader. The code and the mod project stay so it can be turned back on in one place.
+const ENABLED: bool = false;
+
 fn loader_key(l: Loader) -> &'static str {
     match l {
         Loader::Vanilla => "vanilla",
@@ -25,12 +29,15 @@ fn loader_key(l: Loader) -> &'static str {
 }
 
 fn jar_for(loader: Loader, mc_version: &str) -> Option<&'static [u8]> {
+    if !ENABLED {
+        return None;
+    }
     MODS.iter().find(|(l, versions, _)| *l == loader_key(loader) && versions.contains(&mc_version)).map(|(_, _, jar)| *jar)
 }
 
 /// True when this build of the launcher carries any mod at all.
 pub fn bundled() -> bool {
-    !MODS.is_empty()
+    ENABLED && !MODS.is_empty()
 }
 
 /// The loader the game really starts with: vanilla becomes Fabric when a Fabric build exists for its version.
