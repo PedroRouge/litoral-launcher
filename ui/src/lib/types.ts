@@ -93,7 +93,7 @@ export interface LitoralAccount {
 /* CurseForge                                                          */
 /* ------------------------------------------------------------------ */
 
-export type CfKind = "mods" | "modpacks";
+export type CfKind = "mods" | "modpacks" | "resourcepacks" | "shaders";
 export type CfSort = "popularity" | "updated" | "name";
 
 export interface CfProject {

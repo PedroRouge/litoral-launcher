@@ -64,6 +64,8 @@ const MRPACK_HOSTS: &[&str] = &["cdn.modrinth.com", "github.com", "raw.githubuse
 pub enum CfKind {
     Mods,
     Modpacks,
+    ResourcePacks,
+    Shaders,
 }
 
 impl CfKind {
@@ -71,7 +73,14 @@ impl CfKind {
         match self {
             CfKind::Mods => CLASS_MODS,
             CfKind::Modpacks => CLASS_MODPACKS,
+            CfKind::ResourcePacks => CLASS_RESOURCEPACKS,
+            CfKind::Shaders => CLASS_SHADERS,
         }
+    }
+
+    /// Resource packs and shaders have no mod loader, so a loader filter would hide all of them.
+    fn uses_loader(self) -> bool {
+        matches!(self, CfKind::Mods | CfKind::Modpacks)
     }
 }
 
@@ -81,7 +90,9 @@ impl std::str::FromStr for CfKind {
         match s.to_ascii_lowercase().as_str() {
             "mods" | "mod" => Ok(CfKind::Mods),
             "modpacks" | "modpack" | "packs" => Ok(CfKind::Modpacks),
-            o => Err(Error::Invalid(format!("unknown kind: {o} (use mods|modpacks)"))),
+            "resourcepacks" | "resourcepack" | "resources" => Ok(CfKind::ResourcePacks),
+            "shaders" | "shader" | "shaderpacks" => Ok(CfKind::Shaders),
+            o => Err(Error::Invalid(format!("unknown kind: {o} (use mods|modpacks|resourcepacks|shaders)"))),
         }
     }
 }
@@ -764,7 +775,7 @@ impl CfClient {
         if let Some(v) = mc_version {
             q.push(("gameVersion", v.to_string()));
         }
-        if let Some(t) = loader.and_then(loader_type) {
+        if let Some(t) = loader.filter(|_| kind.uses_loader()).and_then(loader_type) {
             q.push(("modLoaderType", t.to_string()));
         }
         let cache_key = format!("{q:?}");
@@ -1373,7 +1384,11 @@ impl LauncherCore {
         tx: Option<ProgressTx>,
     ) -> Result<ModInstallResult> {
         let inst = instance::get(&self.paths, instance_id).await?;
-        if inst.loader == Loader::Vanilla {
+        // Resource packs and shaders work on any instance and have no loader; only mods need one.
+        let class = self.cf.get_projects(&[project_id]).await?.get(&project_id).and_then(|p| p.class_id);
+        let needs_loader = !matches!(class, Some(CLASS_RESOURCEPACKS) | Some(CLASS_SHADERS));
+        let loader = if needs_loader { inst.loader } else { Loader::Vanilla };
+        if needs_loader && inst.loader == Loader::Vanilla {
             return Err(Error::cf("curseforge_vanilla_instance", "this instance has no mod loader; change it first"));
         }
         let game_dir = self.paths.game_dir(instance_id)?;
@@ -1382,16 +1397,16 @@ impl LauncherCore {
 
         let root = match file_id {
             Some(fid) => self.cf.get_file(project_id, fid).await?,
-            None => self.cf.compatible_file(project_id, &inst.mc_version, inst.loader).await?.ok_or_else(|| {
+            None => self.cf.compatible_file(project_id, &inst.mc_version, loader).await?.ok_or_else(|| {
                 Error::cf(
                     "curseforge_no_compatible_file",
-                    format!("no {} {} file for project {project_id}", inst.loader, inst.mc_version),
+                    format!("no {} file for Minecraft {} (project {project_id})", if needs_loader { inst.loader.to_string() } else { "compatible".into() }, inst.mc_version),
                 )
             })?,
         };
         let mut skip = installed_ids.clone();
         skip.remove(&project_id);
-        let plan = plan_install(&self.cf, root, &inst.mc_version, inst.loader, &skip, MAX_DEP_DEPTH).await?;
+        let plan = plan_install(&self.cf, root, &inst.mc_version, loader, &skip, MAX_DEP_DEPTH).await?;
 
         let ids: Vec<u32> = plan.items.iter().map(|i| i.file.project_id).collect();
         let projects = self.cf.get_projects(&ids).await?;
@@ -2403,6 +2418,50 @@ mod tests {
         // vanilla instance rejected
         let van = core.create_instance("V", "1.20.1", Loader::Vanilla, None).await.unwrap();
         assert!(core.cf_install_mod(&van.id, 100, None, None).await.unwrap_err().is_cf("curseforge_vanilla_instance"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Resource packs (class 12) and shaders (class 6552) install into their own folders, even on vanilla.
+    #[tokio::test]
+    async fn resource_packs_and_shaders_install_to_their_folders_without_a_loader() {
+        let pack = b"zip-pack-bytes".to_vec();
+        let shader = b"zip-shader-bytes".to_vec();
+        let (p2, s2) = (pack.clone(), shader.clone());
+        let (core, srv, dir) = core_with(
+            move |r: &Req| {
+                let base = format!("http://{}", r.header("host").unwrap_or(""));
+                let path = r.path.split('?').next().unwrap_or("");
+                match path {
+                    "/mods" => Resp::json(json!({"data": [raw_mod(500, "Faithful", 12, true), raw_mod(600, "Complementary", 6552, true)]})),
+                    "/mods/500/files" => Resp::json(json!({"data": [raw_file(5000, 500, &base, "faithful.zip", &p2, json!([]), 1, true)], "pagination": {"totalCount": 1}})),
+                    "/mods/600/files" => Resp::json(json!({"data": [raw_file(6000, 600, &base, "complementary.zip", &s2, json!([]), 1, true)], "pagination": {"totalCount": 1}})),
+                    "/dl/faithful.zip" => Resp::bytes(p2.clone()),
+                    "/dl/complementary.zip" => Resp::bytes(s2.clone()),
+                    "/mods/search" => Resp::json(json!({"data": [], "pagination": {"totalCount": 0}})),
+                    _ => Resp::status(404),
+                }
+            },
+            Some(KEY),
+        )
+        .await;
+        let van = core.create_instance("Vanilla", "1.20.1", Loader::Vanilla, None).await.unwrap();
+        let game = core.paths().game_dir(&van.id).unwrap();
+        core.cf_install_mod(&van.id, 500, None, None).await.unwrap();
+        core.cf_install_mod(&van.id, 600, None, None).await.unwrap();
+        assert_eq!(std::fs::read(game.join("resourcepacks/faithful.zip")).unwrap(), pack);
+        assert_eq!(std::fs::read(game.join("shaderpacks/complementary.zip")).unwrap(), shader);
+        assert!(!game.join("mods/faithful.zip").exists());
+        let listed = core.cf_list_installed_mods(&van.id).await.unwrap();
+        let mut folders: Vec<&str> = listed.iter().map(|m| m.folder.as_str()).collect();
+        folders.sort();
+        assert_eq!(folders, vec!["resourcepacks", "shaderpacks"]);
+
+        // searching them asks for the right class and never sends a loader filter
+        core.cf_search(CfKind::ResourcePacks, "faith", Some("1.20.1"), Some(Loader::Forge), CfSort::default(), 0).await.unwrap();
+        core.cf_search(CfKind::Shaders, "comp", Some("1.20.1"), Some(Loader::Fabric), CfSort::default(), 0).await.unwrap();
+        let hits = srv.hits.lock().unwrap().iter().filter(|h| h.contains("/mods/search")).cloned().collect::<Vec<_>>();
+        assert!(hits[0].contains("classId=12") && !hits[0].contains("modLoaderType"), "{}", hits[0]);
+        assert!(hits[1].contains("classId=6552") && !hits[1].contains("modLoaderType"), "{}", hits[1]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

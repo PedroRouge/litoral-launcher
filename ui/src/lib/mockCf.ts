@@ -104,21 +104,40 @@ const PACKS: Seed[] = [
   [902144, "Chronicles of the Deep", "tidewalker", "An ocean-focused survival pack with new biomes and structures.", 2_900_000, ["Exploration"]],
 ];
 
-function toProject(s: Seed, classId: 6 | 4471): CfProject {
+const RESOURCES: Seed[] = [
+  [394468001, "Faithful 32x", "Faithful Team", "A higher resolution take on the vanilla look that keeps every block recognisable.", 44_300_000, ["Faithful"]],
+  [394468002, "Bare Bones", "Mojang Dev", "A simple, flat look that stays out of the way and keeps the frame rate high.", 21_700_000, ["16x", "Vanilla-like"]],
+  [394468003, "Fresh Animations", "FreshLX", "Adds smooth animations to every mob in the game.", 18_900_000, ["Animated"]],
+  [394468004, "Stay True", "Stay True Team", "Vanilla, only better: subtle detail without changing the style.", 9_600_000, ["Vanilla-like", "16x"]],
+  [394468005, "Soartex Fanver", "SoarTex", "Smooth, painterly textures with a warm palette.", 4_100_000, ["Painterly"]],
+];
+
+const SHADERS: Seed[] = [
+  [394469001, "Complementary Reimagined", "EminGT", "A shader that keeps the vanilla feel while adding realistic lighting, water and clouds.", 65_200_000, ["Fantasy", "Medium"]],
+  [394469002, "BSL Shaders", "capttatsu", "Colourful, cinematic lighting with volumetric clouds and reflections.", 48_800_000, ["Cinematic", "High"]],
+  [394469003, "Rethinking Voxels", "gri573", "Path-traced global illumination in a shader pack.", 6_700_000, ["Realistic", "Ultra"]],
+  [394469004, "Photon", "sixthsurge", "Realistic shader with a focus on atmosphere and soft shadows.", 7_300_000, ["Realistic", "High"]],
+];
+
+type PlainClass = 12 | 6552;
+function toProject(s: Seed, classId: 6 | 4471 | PlainClass): CfProject {
   const [id, name, author, summary, downloadCount, categories] = s;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return {
     id, name, slug, summary, author, downloadCount, categories, classId,
     // A few entries have no art, and one points at a dead URL: both must fall back to a tile.
     logoUrl: id === 361402 ? null : id === 32274 ? "https://media.forgecdn.net/avatars/missing-logo.png" : logo(id),
-    websiteUrl: `https://www.curseforge.com/minecraft/${classId === 6 ? "mc-mods" : "modpacks"}/${slug}`,
+    websiteUrl: `https://www.curseforge.com/minecraft/${classId === 6 ? "mc-mods" : classId === 12 ? "texture-packs" : classId === 6552 ? "shaders" : "modpacks"}/${slug}`,
     allowModDistribution: id === 9001 ? false : null,
   };
 }
 
 const ALL_MODS = MODS.map((s) => toProject(s, 6));
 const ALL_PACKS = PACKS.map((s) => toProject(s, 4471));
-const byId = (id: number): CfProject | undefined => [...ALL_MODS, ...ALL_PACKS].find((p) => p.id === id);
+const ALL_RESOURCES = RESOURCES.map((s) => toProject(s, 12));
+const ALL_SHADERS = SHADERS.map((s) => toProject(s, 6552));
+const CATALOG = { mods: ALL_MODS, modpacks: ALL_PACKS, resourcepacks: ALL_RESOURCES, shaders: ALL_SHADERS } as const;
+const byId = (id: number): CfProject | undefined => [...ALL_MODS, ...ALL_PACKS, ...ALL_RESOURCES, ...ALL_SHADERS].find((p) => p.id === id);
 
 const VERSIONS = ["1.21.1", "1.20.1", "1.19.2", "1.16.5"];
 const LOADERS: Array<Exclude<Loader, "vanilla">> = ["neoforge", "fabric", "forge"];
@@ -129,19 +148,22 @@ function buildFiles(p: CfProject): CfFile[] {
   const files: CfFile[] = [];
   let n = 0;
   const packs = p.classId === 4471;
+  // Resource packs and shaders are plain zips with no loader.
+  const plain = p.classId === 12 || p.classId === 6552;
+  const zip = packs || plain;
   for (const v of VERSIONS) {
-    for (const l of packs ? (["neoforge"] as const) : LOADERS) {
-      if (!packs && v === "1.16.5" && l !== "forge") continue;
+    for (const l of zip ? (["neoforge"] as const) : LOADERS) {
+      if (!zip && v === "1.16.5" && l !== "forge") continue;
       if (!packs && v === "1.21.1" && l === "forge") continue;
       const tag = LOADER_TAG[l];
       const ver = `${1 + (n % 3)}.${(p.id % 9) + 2}.${n}`;
       const mk = (release: CfFile["releaseType"], suffix: string, k: number): CfFile => ({
         id: p.id * 100 + n * 10 + k,
         projectId: p.id,
-        displayName: packs ? `${p.name} ${ver}${suffix}` : `${p.slug}-${v}-${ver}${suffix}`,
-        fileName: `${p.slug}-${ver}${suffix}.${packs ? "zip" : "jar"}`,
+        displayName: zip ? `${p.name} ${ver}${suffix}` : `${p.slug}-${v}-${ver}${suffix}`,
+        fileName: `${p.slug}-${ver}${suffix}.${zip ? "zip" : "jar"}`,
         releaseType: release,
-        gameVersions: [tag, v],
+        gameVersions: plain ? [v] : [tag, v],
         downloadable: p.allowModDistribution !== false,
         date: new Date(Date.UTC(2026, 10 - (n % 9), 24 - (n % 20))).toISOString(),
         dependencies: [],
@@ -254,7 +276,7 @@ export function createMockCf(deps: MockDeps) {
       deps.devFail("cf_search");
       keyCheck();
       const q = p.query.trim().toLowerCase();
-      let list = (p.kind === "mods" ? ALL_MODS : ALL_PACKS).filter(
+      let list = CATALOG[p.kind].filter(
         (x) => !q || x.name.toLowerCase().includes(q) || x.summary.toLowerCase().includes(q) || x.author.toLowerCase().includes(q),
       );
       if (p.sort === "name") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
@@ -279,10 +301,12 @@ export function createMockCf(deps: MockDeps) {
       guardGame(instanceId);
       keyCheck();
       const inst = instanceFor(instanceId);
-      if (inst.loader === "vanilla") throw new Error("curseforge_vanilla_instance: this instance has no mod loader");
       const p = byId(projectId);
       if (!p) throw new Error("curseforge_http_404: project not found");
-      const files = buildFiles(p).filter((f) => f.gameVersions.includes(inst.mcVersion) && f.gameVersions.includes(LOADER_TAG[inst.loader]));
+      const plain = p.classId === 12 || p.classId === 6552;
+      const folder = p.classId === 12 ? "resourcepacks" : p.classId === 6552 ? "shaderpacks" : "mods";
+      if (!plain && inst.loader === "vanilla") throw new Error("curseforge_vanilla_instance: this instance has no mod loader");
+      const files = buildFiles(p).filter((f) => f.gameVersions.includes(inst.mcVersion) && (plain || f.gameVersions.includes(LOADER_TAG[inst.loader as Exclude<Loader, "vanilla">])));
       const file = files.find((f) => f.id === fileId) ?? files[0];
       progress("mods", 0.1, "Resolving dependencies", instanceId);
       await deps.delay(450);
@@ -299,8 +323,8 @@ export function createMockCf(deps: MockDeps) {
         progress("done", 1, "Done", instanceId);
         return { installed: [], blockedFiles: [], failedFiles: [{ projectId: p.id, fileId: file.id, name: p.name, reason: "Checksum mismatch after download" }], unresolvedDependencies: [] };
       }
-      const main: InstalledMod = { projectId: p.id, fileId: file.id, fileName: file.fileName, projectName: p.name, autoDependency: false, folder: "mods" };
-      const deps2: InstalledMod[] = p.id % 2 === 0
+      const main: InstalledMod = { projectId: p.id, fileId: file.id, fileName: file.fileName, projectName: p.name, autoDependency: false, folder };
+      const deps2: InstalledMod[] = !plain && p.id % 2 === 0
         ? [{ projectId: 419699, fileId: 4196990, fileName: "architectury-13.0.8.jar", projectName: "Architectury API", autoDependency: true, folder: "mods" }]
         : [];
       const list = installed[instanceId] ?? [];
