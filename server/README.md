@@ -63,6 +63,12 @@ Sessions are random tokens and only their SHA-256 is stored.
 | PUT | `/v1/presence` | `{status?, activity?, join?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat. `join` = `{address, manifest}` while hosting; leaving it out withdraws it. Up to 200 KB / 600 mods |
 | GET | `/v1/friends/:username/join` | | Accepted friends only: `{address, manifest, updatedAt}`, or `not_hosting` |
 | GET | `/v1/friends` | | `{friends, incoming, outgoing}` in one call |
+| POST / GET | `/v1/messages` | `{username, text \| instance, replyTo?}` / `?with=&after=&v=2` | `v=2` adds `reactions`, `typing` and `files` (whether uploads work) |
+| GET | `/v1/messages/unread` | | Unread count per friend |
+| POST | `/v1/messages/reactions` | `{username, id, emoji, on}` | One emoji; up to 6 per message and person |
+| POST | `/v1/messages/typing` | `{username}` | Lasts 6 s |
+| POST | `/v1/messages/files?with=&replyTo=&durationMs=` | raw file | Headers `content-type`, `x-file-name`, `x-caption` (percent-encoded). 10 MB; png, jpg, gif, webp, webm, ogg, mp3, m4a, wav, pdf, zip, txt, log, json. 20 per 10 min, 200 MB kept per account |
+| GET | `/v1/files/:id` | | Only the two people of that conversation |
 | POST | `/v1/friends/requests` | `{username}` | If they already asked you, this accepts |
 | POST | `/v1/friends/requests/:id/accept` or `/decline` | | Only the person who was asked |
 | DELETE | `/v1/friends/:username` | | Unfriend, or cancel a request you sent |
@@ -99,6 +105,19 @@ The same Worker is a Yggdrasil authentication server, mounted at `/yggdrasil/`, 
 - `OPEN_REGISTRATION = "true"` in `wrangler.toml`: anyone can create an account on the website with a username and
   password. Set it to `"false"` and redeploy to go back to invite-only.
 - The launcher's default server is `ui/src/lib/litoral.ts` (`DEFAULT_LITORAL_SERVER`).
+
+## Chat files (Supabase Storage, free plan)
+
+`SUPABASE_URL` is in `wrangler.toml`. The key is a secret, set once; the Worker creates the private bucket
+`chat-files` on the first upload. Without it chat works and attaching says it is not available yet.
+
+```powershell
+cd server
+npx wrangler secret put SUPABASE_SERVICE_KEY   # sb_secret_... or the legacy service_role key; paste when asked
+```
+
+A daily cron deletes files and messages older than 30 days. Free Supabase projects pause after a week without use;
+restore it from the dashboard if uploads start failing.
 
 ## Mod catalog proxy (`/cf/v1/*`)
 

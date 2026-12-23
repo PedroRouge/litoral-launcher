@@ -42,7 +42,7 @@ export interface LaunchError {
   message: string;
 }
 
-export type View = "play" | "instances" | "mods" | "friends" | "servers" | "settings" | "console";
+export type View = "play" | "instances" | "mods" | "friends" | "servers" | "settings" | "console" | "chat";
 
 const FAILED_KEY = "litoral.failedFiles";
 
@@ -81,6 +81,13 @@ interface LauncherCtx {
   litoralSkin: string | null;
   /** Unread chat messages across all friends (0 when signed out). */
   chatUnread: number;
+  /** The same, per friend. */
+  unreadBy: Record<string, number>;
+  refreshUnread: () => void;
+  /** Friend whose conversation the chat screen shows. */
+  chatPeer: string | null;
+  /** Opens the full-window chat. */
+  openChat: (username: string) => void;
   /** Reloads the skin shown in the profile head (after changing it in the launcher). */
   refreshSkin: () => void;
   /** Friends of the signed-in Litoral account; null until loaded or when signed out. */
@@ -168,7 +175,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
-  const [chatUnread, setChatUnread] = useState(0);
+  const [unreadBy, setUnreadBy] = useState<Record<string, number>>({});
+  const chatUnread = Object.values(unreadBy).reduce((n, c) => n + c, 0);
+  const [chatPeer, setChatPeer] = useState<string | null>(null);
+  const openChatRef = useRef<string | null>(null);
+  openChatRef.current = view === "chat" ? chatPeer : null;
+  const [unreadTick, setUnreadTick] = useState(0);
   const seenChat = useRef<Record<string, number>>({});
   const [friends, setFriends] = useState<FriendsState | null>(null);
   const [useLitoralPref, setUseLitoralPref] = useState<boolean>(() => prefs.loadUseLitoral());
@@ -556,34 +568,44 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // New chat messages: checked every 20 s while signed in, with a toast when a friend writes something new.
+  const openChat = useCallback((username: string) => {
+    setChatPeer(username);
+    setView("chat");
+  }, []);
+  const refreshUnread = useCallback(() => setUnreadTick((n) => n + 1), []);
+
+  // New chat messages: checked every 20 s while signed in and visible (in the tray the app itself notifies).
+  const unreadFirst = useRef(true);
   useEffect(() => {
     if (!litoral) {
-      setChatUnread(0);
+      setUnreadBy({});
       seenChat.current = {};
+      unreadFirst.current = true;
       return;
     }
     let alive = true;
-    let first = true;
-    const check = () =>
+    const check = () => {
+      if (document.hidden) return;
       ipc.chatUnread().then(
         (list) => {
           if (!alive) return;
-          setChatUnread(list.reduce((n, u) => n + u.count, 0));
-          if (!first) {
-            for (const u of list) {
-              if (u.lastId > (seenChat.current[u.username] ?? 0)) flash(`${u.username}: ${u.count === 1 ? "1 new message" : `${u.count} new messages`}`);
+          setUnreadBy(Object.fromEntries(list.filter((u) => u.username !== openChatRef.current).map((u) => [u.username, u.count])));
+          for (const u of list) {
+            if (!unreadFirst.current && u.username !== openChatRef.current && u.lastId > (seenChat.current[u.username] ?? 0)) {
+              flash(tx(languageRef.current, `New message from ${u.username}`, `Mensaje nuevo de ${u.username}`));
             }
+            seenChat.current[u.username] = Math.max(seenChat.current[u.username] ?? 0, u.lastId);
           }
-          for (const u of list) seenChat.current[u.username] = Math.max(seenChat.current[u.username] ?? 0, u.lastId);
-          first = false;
+          unreadFirst.current = false;
         },
         () => undefined,
       );
-    void check();
+    };
+    check();
     const timer = window.setInterval(check, 20_000);
-    return () => { alive = false; window.clearInterval(timer); };
-  }, [litoral, flash]);
+    document.addEventListener("visibilitychange", check);
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", check); };
+  }, [litoral, flash, unreadTick]);
 
   const refreshSkin = useCallback(() => {
     ipc.litoralSkin().then(setLitoralSkin, () => undefined);
@@ -638,9 +660,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     }
     let alive = true;
     const pull = () => ipc.friendsList().then((f) => alive && setFriends(f), () => undefined);
+    const pullIfVisible = () => !document.hidden && void pull();
     const ping = () => ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
     ping().then(pull);
-    const a = window.setInterval(pull, 60_000);
+    const a = window.setInterval(pullIfVisible, 60_000);
     const b = window.setInterval(ping, 120_000);
     const onFocus = () => document.visibilityState === "visible" && pull();
     document.addEventListener("visibilitychange", onFocus);
@@ -666,12 +689,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );
 

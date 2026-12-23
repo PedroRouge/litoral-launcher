@@ -47,6 +47,9 @@ jobs:
       - name: Typecheck and build
         working-directory: ui
         run: npm run build
+      - name: Unit tests
+        working-directory: ui
+        run: npm test
 
   ui-smoke:
     name: UI smoke test (browser)

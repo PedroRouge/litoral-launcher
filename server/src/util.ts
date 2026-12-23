@@ -14,6 +14,10 @@ export interface Env {
   RELAY_SECRET?: string;
   /** Public host:port of the relay's control port, handed to the launcher with each ticket. */
   RELAY_ADDR?: string;
+  /** Supabase project that stores chat files. */
+  SUPABASE_URL?: string;
+  /** Secret (`sb_secret_…` or legacy `service_role` JWT). Without it chat works and files are off. */
+  SUPABASE_SERVICE_KEY?: string;
 }
 
 export class ApiError extends Error {

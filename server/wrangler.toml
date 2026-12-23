@@ -7,6 +7,12 @@ compatibility_date = "2025-01-01"
 # "false": sign-up needs an invite code (create them in the admin panel).
 [vars]
 OPEN_REGISTRATION = "true"
+# Chat files. The key is a secret, never here: npx wrangler secret put SUPABASE_SERVICE_KEY
+SUPABASE_URL = "https://rxowototbepdgowqoctd.supabase.co"
+
+# Daily removal of chat files and messages older than 30 days.
+[triggers]
+crons = ["17 4 * * *"]
 
 [[d1_databases]]
 binding = "DB"

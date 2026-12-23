@@ -1,16 +1,9 @@
 import type { AuthUser } from "./auth";
+import { clean, friendOf, KEEP_SECONDS, pairKey, parseReplyTo, TEXT_MAX } from "./chat/common";
+import { filesEnabled } from "./chat/storage";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
-const KEEP_SECONDS = 30 * 24 * 3600;
-const TEXT_MAX = 500;
 const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
-
-const clean = (v: unknown, max: number, what: string): string => {
-  if (typeof v !== "string") throw new ApiError(400, "bad_message", `${what} must be text.`);
-  const t = v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
-  if (!t || t.length > max) throw new ApiError(400, "bad_message", `${what} must be 1-${max} characters.`);
-  return t;
-};
 
 /**
  * A shared instance is a recipe, not files: Minecraft version, loader and the exact CurseForge / Modrinth files.
@@ -41,47 +34,77 @@ export function parseRecipe(v: unknown): string {
   return JSON.stringify({ name, mcVersion, loader, loaderVersion, mods });
 }
 
-async function friendOf(env: Env, user: AuthUser, username: string): Promise<{ id: number; username: string }> {
-  const other = await env.DB.prepare("SELECT id, username FROM users WHERE username_lower = ?").bind(username.toLowerCase()).first<{ id: number; username: string }>();
-  if (!other) throw new ApiError(404, "user_not_found", "No user with that name.");
-  const pair = `${Math.min(user.id, other.id)}:${Math.max(user.id, other.id)}`;
-  const f = await env.DB.prepare("SELECT 1 AS ok FROM friendships WHERE pair_key = ? AND status = 'accepted'").bind(pair).first();
-  if (!f) throw new ApiError(403, "not_friends", "You can only message your friends.");
-  return other;
-}
-
 export async function send(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await rateLimit(env, `msg:${user.id}`, 60, 60);
   const body = await readJson(req, 40_000);
   const other = await friendOf(env, user, parseUsername(body.username));
   const kind = body.instance !== undefined ? "instance" : "text";
   const text = kind === "instance" ? parseRecipe(body.instance) : clean(body.text, TEXT_MAX, "Message");
+  const replyTo = await parseReplyTo(env, user.id, other.id, body.replyTo);
   const t = now();
-  await env.DB.prepare("DELETE FROM messages WHERE created_at < ?").bind(t - KEEP_SECONDS).run();
-  const r = await env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at) VALUES (?, ?, ?, ?, ?)").bind(user.id, other.id, kind, text, t).run();
+  // Old text goes on every send; files are removed by the daily cleanup, which also deletes their messages.
+  await env.DB.prepare("DELETE FROM messages WHERE created_at < ? AND file_id IS NULL").bind(t - KEEP_SECONDS).run();
+  const r = await env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to) VALUES (?, ?, ?, ?, ?, ?)").bind(user.id, other.id, kind, text, t, replyTo).run();
+  await env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id).run();
   return json({ ok: true, id: r.meta.last_row_id }, 201);
 }
 
-/** The conversation with one friend after `after`, oldest first. Reading marks their messages as read. */
+interface MessageRow {
+  id: number;
+  fromId: number;
+  kind: string;
+  body: string;
+  createdAt: number;
+  replyTo: number | null;
+  fileId: number | null;
+  name: string | null;
+  mime: string | null;
+  size: number | null;
+  durationMs: number | null;
+}
+
+function toMessage(m: MessageRow, me: number) {
+  const base = { id: m.id, mine: m.fromId === me, kind: m.kind, createdAt: m.createdAt, replyTo: m.replyTo };
+  if (m.kind === "instance") return { ...base, instance: JSON.parse(m.body) };
+  if (m.kind !== "file" || m.fileId === null) return { ...base, text: m.body };
+  return {
+    ...base,
+    // Launchers that predate files only show `text`.
+    text: m.body || `[Archivo: ${m.name}]`,
+    caption: m.body || null,
+    attachment: { id: m.fileId, name: m.name, mime: m.mime, size: m.size, durationMs: m.durationMs },
+  };
+}
+
+/**
+ * The conversation with one friend after `after`, oldest first. Reading marks their messages as read.
+ * `v=2` adds what can change on old messages or has no message at all: reactions, typing and whether files work.
+ */
 export async function conversation(env: Env, user: AuthUser, url: URL): Promise<Response> {
   const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
   const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
   const { results } = await env.DB.prepare(
-    `SELECT id, from_id AS fromId, kind, body, created_at AS createdAt FROM messages
-      WHERE ((from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)) AND id > ?3
-      ORDER BY id ASC LIMIT 100`,
+    `SELECT m.id AS id, m.from_id AS fromId, m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo,
+            a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
+       FROM messages m LEFT JOIN attachments a ON a.id = m.file_id
+      WHERE ((m.from_id = ?1 AND m.to_id = ?2) OR (m.from_id = ?2 AND m.to_id = ?1)) AND m.id > ?3
+      ORDER BY m.id ASC LIMIT 100`,
   )
     .bind(user.id, other.id, after)
-    .all<{ id: number; fromId: number; kind: string; body: string; createdAt: number }>();
+    .all<MessageRow>();
   await env.DB.prepare("UPDATE messages SET read_at = ? WHERE to_id = ? AND from_id = ? AND read_at IS NULL").bind(now(), user.id, other.id).run();
+  const messages = results.map((m) => toMessage(m, user.id));
+  if (url.searchParams.get("v") !== "2") return json({ messages });
+
+  const reactions = await env.DB.prepare("SELECT message_id AS messageId, emoji, user_id AS userId FROM reactions WHERE pair_key = ? ORDER BY created_at LIMIT 500")
+    .bind(pairKey(user.id, other.id))
+    .all<{ messageId: number; emoji: string; userId: number }>();
+  const typing = await env.DB.prepare("SELECT 1 AS ok FROM chat_typing WHERE from_id = ? AND to_id = ? AND until > ?").bind(other.id, user.id, now()).first();
   return json({
-    messages: results.map((m) => ({
-      id: m.id,
-      mine: m.fromId === user.id,
-      kind: m.kind,
-      createdAt: m.createdAt,
-      ...(m.kind === "instance" ? { instance: JSON.parse(m.body) } : { text: m.body }),
-    })),
+    messages,
+    reactions: reactions.results.map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
+    typing: !!typing,
+    files: filesEnabled(env),
   });
 }
 

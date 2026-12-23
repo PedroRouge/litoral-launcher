@@ -25,7 +25,7 @@ pub fn prefs(app: &AppHandle) -> Prefs {
     *lock(&app.state::<AppState>().background)
 }
 
-fn show(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn show(app: &AppHandle, title: &str, body: &str) {
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
         tracing::warn!("could not show a notification: {e}");
     }

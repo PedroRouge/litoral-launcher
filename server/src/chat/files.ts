@@ -1,0 +1,125 @@
+import type { AuthUser } from "../auth";
+import { ApiError, type Env, json, now, parseUsername, rateLimit } from "../util";
+import { areFriends, friendOf, KEEP_SECONDS, parseReplyTo, stripControls, TEXT_MAX } from "./common";
+import { detectType, MAX_FILE_BYTES, safeName } from "./filetypes";
+import { filesEnabled, getObject, putObject, removeObjects } from "./storage";
+
+/** What one account may keep stored at once; files expire after 30 days. */
+export const USER_QUOTA_BYTES = 200 * 1024 * 1024;
+/** Supabase's free plan holds 1 GB; stop before reaching it. */
+const TOTAL_LIMIT_BYTES = 900 * 1024 * 1024;
+
+const tooLarge = () => new ApiError(413, "too_large", "Files can be up to 10 MB.");
+
+const headerText = (req: Request, name: string): string => {
+  try {
+    return decodeURIComponent(req.headers.get(name) ?? "");
+  } catch {
+    throw new ApiError(400, "bad_message", `${name} is not valid.`);
+  }
+};
+
+/** `POST /v1/messages/files?with=&replyTo=&durationMs=` with the raw file as the body. */
+export async function upload(req: Request, env: Env, user: AuthUser, url: URL): Promise<Response> {
+  if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");
+  await rateLimit(env, `file:${user.id}`, 20, 600);
+  const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) throw tooLarge();
+  const caption = stripControls(headerText(req, "x-caption"));
+  if (caption.length > TEXT_MAX) throw new ApiError(400, "bad_message", `Message must be 1-${TEXT_MAX} characters.`);
+  const replyTo = await parseReplyTo(env, user.id, other.id, url.searchParams.get("replyTo"));
+  const duration = Math.round(Number(url.searchParams.get("durationMs") ?? 0));
+
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.length > MAX_FILE_BYTES) throw tooLarge();
+  if (!bytes.length) throw new ApiError(400, "empty_file", "That file is empty.");
+  const type = detectType(req.headers.get("content-type"), bytes);
+  const name = safeName(headerText(req, "x-file-name"), type);
+
+  const used = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total, COALESCE(SUM(CASE WHEN owner_id = ? THEN size END), 0) AS mine FROM attachments").bind(user.id).first<{ total: number; mine: number }>();
+  if ((used?.mine ?? 0) + bytes.length > USER_QUOTA_BYTES) throw new ApiError(409, "quota_exceeded", "You reached your file space. Old files free up after 30 days.");
+  if ((used?.total ?? 0) + bytes.length > TOTAL_LIMIT_BYTES) throw new ApiError(507, "storage_full", "The file space is full. Try again another day.");
+
+  const path = `${user.id}/${crypto.randomUUID()}.${type.exts[0]}`;
+  await putObject(env, path, bytes, type.mime);
+  const t = now();
+  try {
+    const [, message] = await env.DB.batch([
+      env.DB.prepare("INSERT INTO attachments (owner_id, peer_id, path, name, mime, size, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(user.id, other.id, path, name, type.mime, bytes.length, duration > 0 && duration <= 3_600_000 ? duration : null, t),
+      env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(user.id, other.id, caption, t, replyTo, path),
+      env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id),
+    ]);
+    return json({ ok: true, id: message!.meta.last_row_id }, 201);
+  } catch (e) {
+    await removeObjects(env, [path]).catch(() => undefined);
+    throw e;
+  }
+}
+
+/** The bytes, streamed through the Worker, only to the two people of that conversation while they are friends. */
+export async function download(env: Env, user: AuthUser, id: number): Promise<Response> {
+  const row = await env.DB.prepare("SELECT owner_id AS owner, peer_id AS peer, path, name, mime FROM attachments WHERE id = ?").bind(id).first<{ owner: number; peer: number; path: string; name: string; mime: string }>();
+  // Someone else's file answers exactly like one that does not exist.
+  if (!row || (row.owner !== user.id && row.peer !== user.id)) throw new ApiError(404, "file_gone", "That file is no longer available.");
+  if (!(await areFriends(env, row.owner, row.peer))) throw new ApiError(403, "not_friends", "You can only message your friends.");
+  if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");
+  const res = await getObject(env, row.path);
+  return new Response(res.body, {
+    headers: {
+      "content-type": row.mime,
+      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=86400",
+    },
+  });
+}
+
+interface Stored {
+  id: number;
+  path: string;
+}
+
+/** Storage first, rows second: if the service is down the rows stay and the next run tries again. */
+async function drop(env: Env, rows: Stored[]): Promise<void> {
+  await removeObjects(env, rows.map((r) => r.path));
+  const marks = rows.map(() => "?").join(",");
+  const ids = rows.map((r) => r.id);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM messages WHERE file_id IN (${marks})`).bind(...ids),
+    env.DB.prepare(`DELETE FROM attachments WHERE id IN (${marks})`).bind(...ids),
+  ]);
+}
+
+/** Deletes a leaving account's files, both sent and received. */
+export async function purgeUser(env: Env, userId: number): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM reactions WHERE pair_key LIKE ?1 || ':%' OR pair_key LIKE '%:' || ?1").bind(String(userId)),
+    env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ?1 OR to_id = ?1").bind(userId),
+  ]);
+  if (!filesEnabled(env)) return;
+  const { results } = await env.DB.prepare("SELECT id, path FROM attachments WHERE owner_id = ?1 OR peer_id = ?1 LIMIT 80").bind(userId).all<Stored>();
+  // A failure here is picked up by the daily cleanup, which removes files of accounts that no longer exist.
+  if (results.length) await drop(env, results).catch((e) => console.error("purge failed", e));
+}
+
+/** Daily: everything older than 30 days, plus files left behind by deleted accounts. */
+export async function cleanup(env: Env): Promise<void> {
+  const cutoff = now() - KEEP_SECONDS;
+  // D1 allows 100 bound values per query and a free Worker 50 outgoing requests per run.
+  for (let batch = 0; batch < 20 && filesEnabled(env); batch++) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, path FROM attachments WHERE created_at < ?
+          OR owner_id NOT IN (SELECT id FROM users) OR peer_id NOT IN (SELECT id FROM users) LIMIT 80`,
+    )
+      .bind(cutoff)
+      .all<Stored>();
+    if (!results.length) break;
+    await drop(env, results);
+    if (results.length < 80) break;
+  }
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM messages WHERE created_at < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM reactions WHERE message_id NOT IN (SELECT id FROM messages)"),
+    env.DB.prepare("DELETE FROM chat_typing WHERE until < ?").bind(now()),
+  ]);
+}

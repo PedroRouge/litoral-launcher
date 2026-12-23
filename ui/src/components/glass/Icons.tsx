@@ -198,3 +198,53 @@ export const CloseIcon = (p: P) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </svg>
 );
+
+export const BackIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M19 12H5M11 6l-6 6 6 6" />
+  </svg>
+);
+
+export const ReplyIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10 6 4 12l6 6M4 12h9a7 7 0 0 1 7 7" />
+  </svg>
+);
+
+export const SmileIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01" />
+  </svg>
+);
+
+export const ClipIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m20 11-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.6" />
+  </svg>
+);
+
+export const MicIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+  </svg>
+);
+
+export const SendIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 12 20 4l-5 16-3.5-6.5L4 12ZM11.5 13.5 20 4" />
+  </svg>
+);
+
+export const StopIcon = (p: P) => (
+  <svg {...base({ fill: "currentColor", stroke: "none", ...p })}>
+    <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" />
+  </svg>
+);
+
+export const FileIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 3v5h5" />
+  </svg>
+);

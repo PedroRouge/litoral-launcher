@@ -3,6 +3,7 @@ use launcher_core as _;
 
 mod background;
 mod bridge;
+mod chat;
 mod commands;
 mod events;
 mod help;
@@ -74,6 +75,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { bridge::java_prefetch(&handle).await });
             tauri::async_runtime::spawn(bridge::presence_heartbeat(app.handle().clone()));
+            tauri::async_runtime::spawn(chat::watch(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -93,9 +95,14 @@ pub fn run() {
             commands::mr_list_versions,
             commands::mr_install,
             commands::mr_install_modpack,
-            commands::chat_send,
-            commands::chat_conversation,
-            commands::chat_unread,
+            chat::chat_send,
+            chat::chat_conversation,
+            chat::chat_unread,
+            chat::chat_react,
+            chat::chat_typing,
+            chat::chat_upload,
+            chat::chat_file,
+            chat::chat_file_save,
             commands::share_preview,
             commands::share_send,
             commands::share_install,

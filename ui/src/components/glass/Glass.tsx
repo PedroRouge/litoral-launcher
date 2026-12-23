@@ -121,8 +121,8 @@ export function Button({ variant = "glass", className = "", soon, children, onCl
 }
 
 export function Dialog({
-  title, onClose, children, footer, wide,
-}: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean }) {
+  title, onClose, children, footer, wide, className,
+}: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean; className?: string }) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   // Keep the latest handler without re-running the focus setup when the parent re-renders
@@ -157,7 +157,7 @@ export function Dialog({
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
-      <div ref={ref} className={`dialog glass${wide ? " dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={ref} className={`dialog glass${wide ? " dialog-wide" : ""}${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <h2 id={titleId} className="dialog-title">{title}</h2>
         <div className="dialog-body">{children}</div>
         <div className="dialog-foot">{footer}</div>

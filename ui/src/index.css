@@ -810,13 +810,7 @@ button.pcard:active { transform: scale(0.985); }
 .src-tab[data-on="true"][data-src="modrinth"] { border-color: #1BD96A; background: rgba(27,217,106,.12); }
 .src-tab:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
-/* chat */
-.chat-box { display: flex; flex-direction: column; gap: 8px; max-height: 340px; min-height: 160px; overflow-y: auto; padding: 4px 2px 8px; }
-.chat-msg { display: flex; }
-.chat-msg[data-mine="true"] { justify-content: flex-end; }
-.chat-msg > p, .chat-inst { max-width: 80%; margin: 0; padding: 8px 12px; border-radius: 14px; background: rgba(255,255,255,.07); overflow-wrap: anywhere; }
-.chat-msg[data-mine="true"] > p, .chat-msg[data-mine="true"] .chat-inst { background: rgba(120,200,120,.18); }
-.chat-inst { display: flex; flex-direction: column; gap: 6px; }
+/* unread count on the friend row */
 .chat-badge { margin-left: 6px; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #e5484d; color: #fff; font-size: 11px; line-height: 18px; display: inline-block; text-align: center; }
 
 /* Six action buttons no longer fit beside the name: the name gets its own row, the buttons sit under it. */
