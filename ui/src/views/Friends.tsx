@@ -92,8 +92,12 @@ export function FriendsView() {
     setSharing(true);
     setNote({ tone: "ok", text: t("Opening the tunnel… the first time, approve it in the browser that opens.", "Abriendo el túnel… la primera vez, aprobalo en el navegador que se abre.") });
     try {
-      setAddress(await ipc.worldShare(n));
-      setNote({ tone: "ok", text: t("Your world is open. Invite your friends below.", "Tu mundo está abierto. Invitá a tus amigos abajo.") });
+      const addr = await ipc.worldShare(n);
+      setAddress(addr);
+      const copied = await copy(addr, true);
+      setNote({ tone: "ok", text: copied
+        ? t("Your world is open and the IP is copied. Invite your friends below or send them the IP.", "Tu mundo está abierto y la IP está copiada. Invitá a tus amigos abajo o pasales la IP.")
+        : t("Your world is open. Invite your friends below.", "Tu mundo está abierto. Invitá a tus amigos abajo.") });
     } catch (err) {
       const a = toAppError(err);
       setAddress(null);
@@ -103,7 +107,29 @@ export function FriendsView() {
     }
   };
 
-  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => setNote({ tone: "ok", text: t("Address copied. Paste it in Multiplayer > Add Server.", "Dirección copiada. Pegala en Multijugador > Añadir servidor.") }), () => undefined);
+  /** Clipboard with a fallback, because some webviews refuse `navigator.clipboard`. Says whether it worked. */
+  const copy = async (text: string, quiet = false): Promise<boolean> => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      const box = document.createElement("textarea");
+      box.value = text;
+      box.style.position = "fixed";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+      box.select();
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      box.remove();
+    }
+    if (!quiet) {
+      setNote(ok
+        ? { tone: "ok", text: t("IP copied. Send it to your friends: Multiplayer > Add Server.", "IP copiada. Pasásela a tus amigos: Multijugador > Añadir servidor.") }
+        : { tone: "err", text: t("Could not copy. Select the address and copy it by hand.", "No se pudo copiar. Seleccioná la dirección y copiala a mano.") });
+    }
+    return ok;
+  };
 
   useEffect(() => {
     if (!litoral) return;
@@ -201,9 +227,13 @@ export function FriendsView() {
         <form className="friends-add" onSubmit={share}>
           <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} autoComplete="off" />
           <Button type="submit" variant="primary" disabled={sharing || port.length < 4}>{sharing ? t("Opening…", "Abriendo…") : t("Open tunnel", "Abrir túnel")}</Button>
-          {address && <Button type="button" variant="ghost" onClick={() => copy(address)}>{t("Copy address", "Copiar dirección")}</Button>}
         </form>
-        {address && <p className="friend-sub">{t("Friends join at", "Tus amigos entran a")} <b>{address}</b></p>}
+        {address && (
+          <div className="friends-add" role="group" aria-label={t("Your world's IP", "IP de tu mundo")}>
+            <input className="input" readOnly value={address} onFocus={(e) => e.currentTarget.select()} aria-label={t("IP for your friends", "IP para tus amigos")} />
+            <Button type="button" variant="primary" onClick={() => copy(address)}>{t("Copy IP", "Copiar IP")}</Button>
+          </div>
+        )}
       </section>
 
       {invites.length > 0 && (
@@ -218,7 +248,7 @@ export function FriendsView() {
                   <span className="friend-sub">{t("invited you to", "te invitó a")} {i.world ?? t("their world", "su mundo")} · {i.address}</span>
                 </span>
                 <span className="friend-actions">
-                  <Button variant="primary" onClick={() => copy(i.address)}>{t("Copy address", "Copiar dirección")}</Button>
+                  <Button variant="primary" onClick={() => copy(i.address)}>{t("Copy IP", "Copiar IP")}</Button>
                   <Button variant="ghost" onClick={() => ipc.gameInviteDismiss(i.id).then(() => setInvites((l) => l.filter((x) => x.id !== i.id)), () => undefined)}>{t("Dismiss", "Descartar")}</Button>
                 </span>
               </li>
