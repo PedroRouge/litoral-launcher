@@ -600,6 +600,11 @@ button.pcard:active { transform: scale(0.985); }
 .imod-text small { font-family: var(--font-sans); }
 .imod-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(300px, 44vh); overflow-y: auto; scrollbar-width: thin; }
 .imod-actions { display: flex; gap: 6px; flex: none; }
+/* The dialog is the only scroller. */
+.dialog .imod-list { max-height: none; overflow: visible; flex: none; }
+.imod[data-confirm] { flex-wrap: wrap; justify-content: flex-end; }
+.imod[data-confirm] .imod-text { flex: 1 1 260px; }
+.imod[data-confirm] .imod-text strong, .imod[data-confirm] .imod-text small { white-space: normal; overflow: visible; }
 .imod-sub { margin-bottom: 4px; }
 .imod-sub b { color: var(--ink); }
 .imod-empty { margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
@@ -808,6 +813,7 @@ button.pcard:active { transform: scale(0.985); }
 .dl-track i { display: block; height: 100%; background: #d4ff00; transition: width 0.3s var(--ease); }
 .dl-side { margin-top: auto; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(212, 255, 0, 0.3); background: rgba(0, 0, 0, 0.25); color: inherit; cursor: pointer; }
 .dl-side + .profile-wrap { margin-top: 8px; }
+.dl-side .dl-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .dl-more { color: var(--ink-3); font-size: 11.5px; }
 .dl[data-paused] .dl-track i { background: var(--warn); }
 .dl-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

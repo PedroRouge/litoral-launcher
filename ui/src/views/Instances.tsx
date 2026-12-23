@@ -297,7 +297,7 @@ export function InstancesView() {
                 <span>v{i.mcVersion} &middot; {LOADER_LABEL[i.loader]}</span>
                 {job?.instanceId === i.id
                   ? <DownloadStatus title={tx(language, "Downloading", "Descargando")} />
-                  : <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>}
+                  : <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb, language)}</span>}
               </div>
               <div className="gcard-actions">
                 <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Edit ${i.name}`, `Editar ${i.name}`)} title={tx(language, "Edit", "Editar")} onClick={() => setDialog({ kind: "edit", inst: i })}>

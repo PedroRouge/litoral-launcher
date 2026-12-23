@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useLauncher } from "../../hooks/useLauncher";
 import { tx, useLanguage } from "../../lib/language";
 import { Button, Dialog } from "./Glass";
@@ -62,7 +63,8 @@ export function DownloadsDialog({ onClose }: { onClose: () => void }) {
   const { job, queued, removeQueued } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  return (
+  // The sidebar would trap the overlay (it has its own backdrop filter): render over the whole window.
+  return createPortal(
     <Dialog title={t("Downloads", "Descargas")} onClose={onClose} footer={<Button onClick={onClose}>{t("Close", "Cerrar")}</Button>}>
       <div className="tools-pane">
         {!job && queued.length === 0 && <p className="muted" role="status">{t("Nothing is downloading.", "No hay descargas en curso.")}</p>}
@@ -86,6 +88,7 @@ export function DownloadsDialog({ onClose }: { onClose: () => void }) {
           </>
         )}
       </div>
-    </Dialog>
+    </Dialog>,
+    document.querySelector(".window") ?? document.body,
   );
 }

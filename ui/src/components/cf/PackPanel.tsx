@@ -17,7 +17,7 @@ export function PackPanel({ inst }: { inst: Instance }) {
   const [confirm, setConfirm] = useState(false);
   const [result, setResult] = useState<PackUpdateResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const title = t(`Update of ${inst.name}`, `Actualización de ${inst.name}`);
+  const title = t(`Modpack: ${inst.name}`, `Modpack: ${inst.name}`);
   const updating = job?.title === title || queued.some((q) => q.title === title);
   const playing = gameBusy(inst.id);
 

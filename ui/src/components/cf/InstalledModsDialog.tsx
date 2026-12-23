@@ -30,7 +30,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
   const [note, setNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const title = t(`Mod updates of ${inst.name}`, `Actualización de mods de ${inst.name}`);
+  const title = t(`Mods: ${inst.name}`, `Mods: ${inst.name}`);
   const updating = job?.title === title || queued.some((q) => q.title === title);
   const running = gameBusy(inst.id);
   // Nothing may change the mods folder while the game or a download for this instance is using it.

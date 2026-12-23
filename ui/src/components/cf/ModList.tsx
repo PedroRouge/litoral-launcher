@@ -21,7 +21,7 @@ export function ModList({ rows, locked, removing, onUpdate, onRemove }: Props) {
   return (
     <ul className="imod-list" aria-label={t("Installed mods", "Mods instalados")}>
       {rows.map((m) => (
-        <li key={m.key} className="imod">
+        <li key={m.key} className="imod" data-confirm={confirm === m.key || undefined}>
           {confirm === m.key ? (
             <>
               <span className="imod-text">

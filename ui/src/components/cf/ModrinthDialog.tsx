@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
-import { LOADER_LABEL, formatBytes, formatCount, formatDate } from "../../lib/format";
+import { LOADER_LABEL, formatBytes, formatDownloads, formatDate } from "../../lib/format";
 import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { CfKind, ModpackInstallResult, MrInstallOut, MrProject, MrVersion } from "../../lib/types";
@@ -13,7 +13,7 @@ import { ProjectLogo } from "./ProjectLogo";
 const REL = { release: "Release", beta: "Beta", alpha: "Alpha" } as const;
 
 export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project: MrProject; kind: CfKind; mcVersion?: string; onClose: () => void }) {
-  const { instances, selected, select, setView, gameBusy, job, runInstall, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, job, queued, runInstall, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const isMod = kind !== "modpacks";
@@ -60,6 +60,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
   const canInstall = phase === "form" && !!ver && !busy && !vanilla && (!isMod || !!target);
 
   const jobTitle = isMod ? (target ? `${project.name} (${target.name})` : project.name) : packName.trim() || project.name;
+  const waiting = queued.some((q) => q.title === jobTitle);
 
   const run = async () => {
     if (!canInstall) return;
@@ -85,7 +86,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
       {phase !== "done" && (
         <Button variant="primary" disabled={!canInstall} onClick={() => void run()}>
           <DownloadIcon width={16} height={16} />
-          {phase === "installing" ? t("Installing", "Instalando") : err ? t("Try again", "Reintentar") : isMod ? t("Install", "Instalar") : t("Install as new instance", "Instalar como nueva instancia")}
+          {phase === "installing" ? waiting ? t("Queued", "En cola") : t("Installing", "Instalando") : err ? t("Try again", "Reintentar") : isMod ? t("Install", "Instalar") : t("Install as new instance", "Instalar como nueva instancia")}
         </Button>
       )}
     </>
@@ -97,7 +98,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
         <ProjectLogo url={project.logoUrl} name={project.name} size={56} />
         <div className="pd-head-text">
           <span className="pd-by">{t("by", "de")} {project.author}</span>
-          <span className="pd-stats"><DownloadIcon width={13} height={13} /> {formatCount(project.downloads)} downloads</span>
+          <span className="pd-stats"><DownloadIcon width={13} height={13} /> {formatDownloads(project.downloads, language)}</span>
           <ExternalLink href={project.url}>{t("View on Modrinth", "Ver en Modrinth")}</ExternalLink>
         </div>
       </div>
@@ -145,8 +146,8 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
             <dl className="fmeta">
               <div><dt>{t("Type", "Tipo")}</dt><dd><span className="tag-pill" data-kind={ver.releaseType}>{REL[ver.releaseType]}</span></dd></div>
               <div><dt>Minecraft</dt><dd>{ver.gameVersions.slice(0, 4).join(", ")}{ver.gameVersions.length > 4 ? ` +${ver.gameVersions.length - 4}` : ""}</dd></div>
-              <div><dt>{t("Size", "Tamaño")}</dt><dd>{formatBytes(ver.size)}</dd></div>
-              <div><dt>{t("Date", "Fecha")}</dt><dd>{formatDate(ver.date)}</dd></div>
+              <div><dt>{t("Size", "Tamaño")}</dt><dd>{formatBytes(ver.size, language)}</dd></div>
+              <div><dt>{t("Date", "Fecha")}</dt><dd>{formatDate(ver.date, language)}</dd></div>
             </dl>
           )}
           {job && phase === "form" && <p className="field-hint" role="status">{t(`It will start after ${job.title} finishes.`, `Va a empezar cuando termine ${job.title}.`)}</p>}

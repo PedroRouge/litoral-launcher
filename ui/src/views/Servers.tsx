@@ -183,7 +183,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
       <div className="gcard-body">
         <div className="gcard-title">
           <strong title={s.name}>{s.name}</strong>
-          <span>v{s.mcVersion}{s.loader !== "vanilla" && ` ${LOADER_LABEL[s.loader]}`} &middot; {formatGb(s.ramMb)} &middot; {t("port", "puerto")} {s.port}</span>
+          <span>v{s.mcVersion}{s.loader !== "vanilla" && ` ${LOADER_LABEL[s.loader]}`} &middot; {formatGb(s.ramMb, language)} &middot; {t("port", "puerto")} {s.port}</span>
           <span>{s.litoralOnly ? t("Litoral accounts only", "Solo cuentas Litoral") : t("Open to any player", "Abierto a cualquier jugador")}</span>
           {s.skippedMods.length > 0 && (
             <span title={s.skippedMods.join("\n")}>{t(`Client-only mods left out: ${s.skippedMods.length}`, `Mods solo de cliente no incluidos: ${s.skippedMods.length}`)}</span>
@@ -501,7 +501,7 @@ export function ServersView() {
       {list && list.length === 0 && (
         <section className="mods-empty enter">
           <h2>{t("No servers yet", "Todavía no hay servidores")}</h2>
-          <p>{t("Create one, start it and share its address with your friends. The server runs on your PC, so keep the launcher open while you play.", "Creá uno, iniciarlo y compartí su dirección con tus amigos. El servidor corre en tu PC, así que dejá el launcher abierto mientras jugás.")}</p>
+          <p>{t("Create one, start it and share its address with your friends. The server runs on your PC, so keep the launcher open while you play.", "Creá uno, inicialo y compartí su dirección con tus amigos. El servidor corre en tu PC, así que dejá el launcher abierto mientras jugás.")}</p>
         </section>
       )}
       {list && list.length > 0 && (

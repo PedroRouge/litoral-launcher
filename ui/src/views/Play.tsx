@@ -50,7 +50,7 @@ export function PlayView() {
             <p className="hero-meta">
               {tx(language, "Playtime:", "Tiempo jugado:")} <b>{formatPlaytime(selected.playtimeMin)}</b>
               <i aria-hidden="true">&middot;</i>
-              {tx(language, "Last played:", "Última vez:")} <b>{formatLastPlayed(selected.lastPlayedAt)}</b>
+              {tx(language, "Last played:", "Última vez:")} <b>{formatLastPlayed(selected.lastPlayedAt, language)}</b>
             </p>
           </div>
         </div>

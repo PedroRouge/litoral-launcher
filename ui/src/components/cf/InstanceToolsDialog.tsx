@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { ipc, toAppError } from "../../lib/ipc";
+import { formatGb } from "../../lib/format";
 import { tx, useLanguage } from "../../lib/language";
 import type { Instance, PerfProfile, PerfRec } from "../../lib/types";
 import { Button, Dialog, Segmented } from "../glass/Glass";
@@ -60,7 +61,7 @@ export function InstanceToolsDialog({ inst, initialTab = "perf", onClose }: { in
       />
       {tab === "perf" && (
         <div className="tools-pane">
-          <p className="muted">{t(`Memory is picked from this PC and from the ${inst.modCount} mods in the instance. Now: ${(ram / 1024).toFixed(1)} GB.`, `La memoria se elige según esta PC y los ${inst.modCount} mods de la instancia. Ahora: ${(ram / 1024).toFixed(1)} GB.`)}</p>
+          <p className="muted">{t(`Memory is picked from this PC and from the ${inst.modCount} mods in the instance. Now: ${formatGb(ram, language)}.`, `La memoria se elige según esta PC y los ${inst.modCount} mods de la instancia. Ahora: ${formatGb(ram, language)}.`)}</p>
           <div className="prof-grid" role="radiogroup" aria-label={t("Performance profile", "Perfil de rendimiento")}>
             {recs.map((r) => {
               const tt = PROFILE_TEXT[r.profile];
@@ -68,7 +69,7 @@ export function InstanceToolsDialog({ inst, initialTab = "perf", onClose }: { in
                 <button key={r.profile} type="button" role="radio" aria-checked={profile === r.profile} className="prof" data-on={profile === r.profile}
                   disabled={busyGame} onClick={() => void apply(r.profile)}>
                   <strong>{t(tt.en, tt.es)}</strong>
-                  <span className="prof-ram">{(r.ramMb / 1024).toFixed(r.ramMb % 1024 ? 1 : 0)} GB{r.preset === "zgc" ? " · ZGC" : ""}</span>
+                  <span className="prof-ram">{formatGb(r.ramMb, language)}{r.preset === "zgc" ? " · ZGC" : ""}</span>
                   <small>{t(tt.en2, tt.es2)}</small>
                 </button>
               );

@@ -97,7 +97,7 @@ export function WorldBackups({ source, emptyText, createBlocked = null, restoreB
         <ul className="bk-list">
           {data.backups.map((b) => (
             <li key={b.id} className="bk-row">
-              <span className="bk-main"><b>{b.world}</b><small>{formatDate(new Date(b.created * 1000).toISOString())} · {formatBytes(b.size)} · {t(REASON[b.reason].en, REASON[b.reason].es)}</small></span>
+              <span className="bk-main"><b>{b.world}</b><small>{formatDate(new Date(b.created * 1000).toISOString(), language)} · {formatBytes(b.size, language)} · {t(REASON[b.reason].en, REASON[b.reason].es)}</small></span>
               {confirm?.id === b.id ? (
                 <span className="bk-actions">
                   {confirm.what === "restore" ? (

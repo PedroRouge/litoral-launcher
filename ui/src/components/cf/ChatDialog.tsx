@@ -9,7 +9,7 @@ import { Button, Dialog } from "../glass/Glass";
 function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { refreshInstances, runInstall } = useLauncher();
+  const { refreshInstances, runInstall, queued } = useLauncher();
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "err">("idle");
   const [out, setOut] = useState<RecipeInstall | null>(null);
   const [err, setErr] = useState("");
@@ -31,7 +31,7 @@ function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean 
       <span>Minecraft {recipe.mcVersion} · {recipe.loader} · {recipe.mods.length} {t("files", "archivos")}</span>
       {!mine && phase !== "done" && (
         <Button variant="primary" disabled={phase === "busy"} onClick={() => void go()}>
-          {phase === "busy" ? t("Installing…", "Instalando…") : phase === "err" ? t("Try again", "Reintentar") : t("Install this instance", "Instalar esta instancia")}
+          {phase === "busy" ? queued.some((q) => q.title === recipe.name) ? t("Queued", "En cola") : t("Installing…", "Instalando…") : phase === "err" ? t("Try again", "Reintentar") : t("Install this instance", "Instalar esta instancia")}
         </Button>
       )}
       {phase === "done" && out && (
