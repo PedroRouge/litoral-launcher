@@ -545,11 +545,11 @@ pub async fn litoral_skin(app: &AppHandle) -> Result<Option<String>, String> {
 }
 
 /// The signed-in account, for the friends calls. `None` when nobody is signed in with a Litoral account.
-async fn friends_account(app: &AppHandle) -> Result<Option<yggdrasil::Account>, String> {
+pub(crate) async fn friends_account(app: &AppHandle) -> Result<Option<yggdrasil::Account>, String> {
     yggdrasil::AccountStore::new(core(app).paths()).load().await.map_err(err)
 }
 
-fn need_account() -> String {
+pub(crate) fn need_account() -> String {
     err(launcher_core::Error::auth("auth_session_expired", "sign in with your Litoral account first"))
 }
 
@@ -1375,25 +1375,6 @@ pub async fn mr_install_modpack(app: &AppHandle, project: String, version: Optio
 // Chat, sharing and skin
 // ---------------------------------------------------------------------------
 
-pub async fn chat_send(app: &AppHandle, username: String, text: String) -> Result<(), String> {
-    let a = friends_account(app).await?.ok_or_else(need_account)?;
-    let http = yggdrasil::http_client().map_err(err)?;
-    launcher_core::friends::send_text(&http, &a, &username, &text).await.map_err(err)
-}
-
-pub async fn chat_conversation(app: &AppHandle, with: String, after: i64) -> Result<Vec<launcher_core::friends::ChatMessage>, String> {
-    let a = friends_account(app).await?.ok_or_else(need_account)?;
-    let http = yggdrasil::http_client().map_err(err)?;
-    launcher_core::friends::conversation(&http, &a, &with, after).await.map_err(err)
-}
-
-/// Empty without an account, so the UI can poll without caring.
-pub async fn chat_unread(app: &AppHandle) -> Result<Vec<launcher_core::friends::Unread>, String> {
-    let Some(a) = friends_account(app).await? else { return Ok(Vec::new()) };
-    let http = yggdrasil::http_client().map_err(err)?;
-    launcher_core::friends::unread(&http, &a).await.map_err(err)
-}
-
 pub async fn share_preview(app: &AppHandle, instance_id: &str) -> Result<launcher_core::share::RecipeBuild, String> {
     core(app).share_build(instance_id).await.map_err(err)
 }
@@ -1402,7 +1383,7 @@ pub async fn share_send(app: &AppHandle, instance_id: &str, username: String) ->
     let a = friends_account(app).await?.ok_or_else(need_account)?;
     let http = yggdrasil::http_client().map_err(err)?;
     let built = core(app).share_build(instance_id).await.map_err(err)?;
-    launcher_core::friends::send_instance(&http, &a, &username, &built.recipe).await.map_err(err)?;
+    launcher_core::chat::send_instance(&http, &a, &username, &built.recipe).await.map_err(err)?;
     Ok(built)
 }
 

@@ -2216,6 +2216,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
  "launcher-core",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sysinfo",

@@ -5,6 +5,7 @@
  * so the whole UI can be reviewed without the Rust side.
  */
 import { createMockCf } from "./mockCf";
+import { mockChat } from "./mockChat";
 import { mockControl } from "./mockControl";
 import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
 import { mockSkin } from "./mockSkin";
@@ -56,7 +57,8 @@ import type {
   NewInstance,
   PerfProfile,
   PerfRec,
-  ChatMessage,
+  ChatPage,
+  ChatUpload,
   MrInstallOut,
   MrInstalledMod,
   MrProject,
@@ -198,9 +200,6 @@ const DAY = 86_400_000;
 const mockBus = new Emitter();
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const mockChat: Array<ChatMessage & { with: string }> = [];
-let mockChatId = 0;
-
 let mockInstances: Instance[] = [
   {
     id: "atm10",
@@ -811,16 +810,7 @@ const mockBackend = {
   serverBackupCreate: mockUpdates.serverBackupCreate,
   serverBackupRestore: mockUpdates.serverBackupRestore,
   serverBackupDelete: mockUpdates.serverBackupDelete,
-  chatSend: async (username: string, text: string): Promise<void> => {
-    mockChat.push({ id: ++mockChatId, mine: true, kind: "text", createdAt: Date.now() / 1000, text, with: username });
-  },
-  chatConversation: async (username: string, after: number): Promise<ChatMessage[]> => {
-    if (!mockChat.some((m) => m.with === username)) {
-      mockChat.push({ id: ++mockChatId, mine: false, kind: "text", createdAt: Date.now() / 1000 - 60, text: "Hola! Conectate que jugamos", with: username });
-    }
-    return mockChat.filter((m) => m.with === username && m.id > after).map(({ with: _w, ...m }) => m);
-  },
-  chatUnread: async (): Promise<Unread[]> => [],
+  ...mockChat,
   sharePreview: async (_instanceId: string): Promise<RecipeBuild> => ({
     recipe: { name: "Mi pack", mcVersion: "1.21.1", loader: "fabric", loaderVersion: null, mods: [{ source: "modrinth", kind: "mods", id: "AANobbMI", file: "v1", name: "Sodium" }] },
     untracked: 1,
@@ -831,7 +821,7 @@ const mockBackend = {
       untracked: 1,
     }))();
     void instanceId;
-    mockChat.push({ id: ++mockChatId, mine: true, kind: "instance", createdAt: Date.now() / 1000, instance: b.recipe, with: username });
+    mockChat.pushInstance(username, b.recipe);
     return b;
   },
   shareInstall: async (recipe: SharedInstance): Promise<RecipeInstall> => {
@@ -994,8 +984,23 @@ const real = {
     tauriInvoke<ModpackInstallResult>("mr_install_modpack", { project, version, name }),
   mrListInstalled: (instanceId: string, checkUpdates: boolean) => tauriInvoke<MrInstalledMod[]>("mr_list_installed", { instanceId, checkUpdates }),
   mrRemove: (instanceId: string, project: string) => tauriInvoke<void>("mr_remove", { instanceId, project }),
-  chatSend: (username: string, text: string) => tauriInvoke<void>("chat_send", { username, text }),
-  chatConversation: (username: string, after: number) => tauriInvoke<ChatMessage[]>("chat_conversation", { with: username, after }),
+  chatSend: (username: string, text: string, replyTo: number | null) => tauriInvoke<void>("chat_send", { username, text, replyTo }),
+  chatConversation: (username: string, after: number) => tauriInvoke<ChatPage>("chat_conversation", { with: username, after }),
+  chatReact: (username: string, id: number, emoji: string, on: boolean) => tauriInvoke<void>("chat_react", { with: username, id, emoji, on }),
+  chatTyping: (username: string) => tauriInvoke<void>("chat_typing", { with: username }),
+  /** The bytes go as the raw IPC body; the description travels in a header. */
+  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<void> => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const uploadId = crypto.randomUUID();
+    const stop = await tauriListen<{ id: string; sent: number; total: number }>("chat-upload", (p) => p.id === uploadId && onProgress(p.sent, p.total));
+    try {
+      await invoke<void>("chat_upload", bytes, { headers: { "x-meta": encodeURIComponent(JSON.stringify({ ...file, uploadId })) } });
+    } finally {
+      stop();
+    }
+  },
+  chatFile: (id: number) => tauriInvoke<ArrayBuffer>("chat_file", { id }),
+  chatFileSave: (id: number, name: string) => tauriInvoke<boolean>("chat_file_save", { id, name }),
   chatUnread: () => tauriInvoke<Unread[]>("chat_unread"),
   sharePreview: (instanceId: string) => tauriInvoke<RecipeBuild>("share_preview", { instanceId }),
   shareSend: (instanceId: string, username: string) => tauriInvoke<RecipeBuild>("share_send", { instanceId, username }),
@@ -1162,8 +1167,15 @@ export const ipc = {
   mrInstallModpack: wrap((project: string, version?: string, name?: string) => backend().mrInstallModpack(project, version, name)),
   mrListInstalled: wrap((instanceId: string, checkUpdates: boolean) => backend().mrListInstalled(instanceId, checkUpdates)),
   mrRemove: wrap((instanceId: string, project: string) => backend().mrRemove(instanceId, project)),
-  chatSend: wrap((username: string, text: string) => backend().chatSend(username, text)),
+  chatSend: wrap((username: string, text: string, replyTo: number | null) => backend().chatSend(username, text, replyTo)),
   chatConversation: wrap((username: string, after: number) => backend().chatConversation(username, after)),
+  chatReact: wrap((username: string, id: number, emoji: string, on: boolean) => backend().chatReact(username, id, emoji, on)),
+  chatTyping: wrap((username: string) => backend().chatTyping(username)),
+  chatUpload: wrap((file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void) => backend().chatUpload(file, bytes, onProgress)),
+  /** The bytes of an attachment. */
+  chatFile: wrap((id: number) => backend().chatFile(id)),
+  /** Saves an attachment through the system dialog; false when cancelled. */
+  chatFileSave: wrap((id: number, name: string) => backend().chatFileSave(id, name)),
   chatUnread: wrap(() => backend().chatUnread()),
   sharePreview: wrap((instanceId: string) => backend().sharePreview(instanceId)),
   shareSend: wrap((instanceId: string, username: string) => backend().shareSend(instanceId, username)),

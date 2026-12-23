@@ -550,21 +550,6 @@ pub async fn mr_install_modpack(app: AppHandle, project: String, version: Option
 // ----- chat, sharing, skin -----
 
 #[tauri::command]
-pub async fn chat_send(app: AppHandle, username: String, text: String) -> CmdResult<()> {
-    bridge::chat_send(&app, username, text).await
-}
-
-#[tauri::command]
-pub async fn chat_conversation(app: AppHandle, with: String, after: i64) -> CmdResult<Vec<launcher_core::friends::ChatMessage>> {
-    bridge::chat_conversation(&app, with, after).await
-}
-
-#[tauri::command]
-pub async fn chat_unread(app: AppHandle) -> CmdResult<Vec<launcher_core::friends::Unread>> {
-    bridge::chat_unread(&app).await
-}
-
-#[tauri::command]
 pub async fn share_preview(app: AppHandle, instance_id: String) -> CmdResult<launcher_core::share::RecipeBuild> {
     bridge::share_preview(&app, &instance_id).await
 }

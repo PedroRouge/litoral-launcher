@@ -6,6 +6,7 @@ pub mod control;
 pub mod profiles;
 pub mod share;
 pub mod auth;
+pub mod chat;
 pub mod curseforge;
 pub mod diagnosis;
 pub mod help;

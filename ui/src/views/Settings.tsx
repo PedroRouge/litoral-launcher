@@ -151,10 +151,10 @@ export function SettingsView() {
           </div>
           <div className="row">
             <span className="row-text">
-              <b>{tx(language, "Server notifications", "Avisos del servidor")}</b>
-              <small>{tx(language, "Windows notifies you when a player joins or a server crashes.", "Windows te avisa cuando entra un jugador o se cae un servidor.")}</small>
+              <b>{tx(language, "Windows notifications", "Avisos de Windows")}</b>
+              <small>{tx(language, "Windows notifies you when a friend writes, a player joins or a server crashes.", "Windows te avisa cuando un amigo te escribe, entra un jugador o se cae un servidor.")}</small>
             </span>
-            <Toggle label={tx(language, "Server notifications", "Avisos del servidor")} checked={settings.serverNotifications} onChange={(v) => updateSettings({ serverNotifications: v })} />
+            <Toggle label={tx(language, "Windows notifications", "Avisos de Windows")} checked={settings.serverNotifications} onChange={(v) => updateSettings({ serverNotifications: v })} />
           </div>
         </section>
         <UpdatesGroup />

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { ChatScreen } from "./components/chat/ChatScreen";
 import { Scene } from "./components/glass/Scene";
 import { Sidebar } from "./components/glass/Sidebar";
 import { UpdateNotice } from "./components/glass/UpdateNotice";
@@ -38,13 +39,13 @@ function Shell() {
         <Scene scene="atm" />
       </div>
       <TitleBar />
-      {needsAccount ? <Welcome /> : <div className="window-body">
+      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <ChatScreen /> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>
           {view === "play" && <PlayView />}
           {view === "instances" && <InstancesView />}
           {view === "mods" && <ModsView />}
-          {view === "friends" && <FriendsView />}
+          {(view === "friends" || view === "chat") && <FriendsView />}
           {view === "servers" && <ServersView />}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}

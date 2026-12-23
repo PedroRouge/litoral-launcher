@@ -1,3 +1,4 @@
+import { purgeUser } from "./chat/files";
 import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
 
 const SESSION_TTL = 30 * 24 * 3600;
@@ -134,6 +135,7 @@ export async function deleteAccount(req: Request, env: Env, user: AuthUser): Pro
   if (!row || !(await verifyPassword(typeof body.password === "string" ? body.password : "", row.password_hash))) {
     throw new ApiError(401, "bad_credentials", "Password is wrong.");
   }
+  await purgeUser(env, user.id);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM skins WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM presence_join WHERE user_id = ?").bind(user.id),

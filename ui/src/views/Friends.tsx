@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { ChatDialog } from "../components/cf/ChatDialog";
 import { JoinDialog } from "../components/cf/JoinDialog";
 import { Button } from "../components/glass/Glass";
 import { TunnelRelink } from "../components/cf/TunnelRelink";
@@ -74,7 +73,7 @@ function FriendRow({ f, onRemove, onInvite, onJoin, onChat, unread }: { f: Frien
 export function FriendsView() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { litoral, friends, refreshFriends, setView } = useLauncher();
+  const { litoral, friends, refreshFriends, setView, openChat, unreadBy: unread } = useLauncher();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
@@ -85,25 +84,13 @@ export function FriendsView() {
   const [sharing, setSharing] = useState(false);
   const [relink, setRelink] = useState(false);
   const [invites, setInvites] = useState<GameInvite[]>([]);
-  const [chatWith, setChatWith] = useState<string | null>(null);
   const [joining, setJoining] = useState<string | null>(null);
-  const [unread, setUnread] = useState<Record<string, number>>({});
-
-  // Unread messages are checked while this tab is open (and again when a chat closes).
-  useEffect(() => {
-    if (!litoral) return;
-    let alive = true;
-    const load = () => ipc.chatUnread().then((l) => alive && setUnread(Object.fromEntries(l.map((u) => [u.username, u.count]))), () => undefined);
-    load();
-    const timer = window.setInterval(load, 15000);
-    return () => { alive = false; window.clearInterval(timer); };
-  }, [litoral, chatWith]);
 
   // Invitations from friends are checked while this tab is open.
   useEffect(() => {
     if (!litoral) return;
     let alive = true;
-    const load = () => ipc.gameInvites().then((list) => alive && setInvites(list), () => undefined);
+    const load = () => document.hidden || void ipc.gameInvites().then((list) => alive && setInvites(list), () => undefined);
     load();
     const timer = window.setInterval(load, 15000);
     return () => { alive = false; window.clearInterval(timer); };
@@ -306,14 +293,14 @@ export function FriendsView() {
         {online.length > 0 && (
           <section className="friends-group">
             <h2>{t("Online", "En línea")}</h2>
-            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onJoin={() => setJoining(f.username)} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
+            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onJoin={() => setJoining(f.username)} onChat={() => openChat(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
           </section>
         )}
 
         {offline.length > 0 && (
           <section className="friends-group">
             <h2>{t("Offline", "Desconectados")}</h2>
-            <ul>{offline.map((f) => <FriendRow key={f.username} f={f} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} />)}</ul>
+            <ul>{offline.map((f) => <FriendRow key={f.username} f={f} onChat={() => openChat(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} />)}</ul>
           </section>
         )}
 
@@ -339,7 +326,6 @@ export function FriendsView() {
           </section>
         )}
       </div>
-    {chatWith && <ChatDialog friend={chatWith} onClose={() => setChatWith(null)} />}
     {joining && <JoinDialog friend={joining} onClose={() => setJoining(null)} />}
     </div>
   );

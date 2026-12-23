@@ -492,13 +492,48 @@ export interface SharedInstance {
   mods: SharedMod[];
 }
 
+export interface ChatAttachment {
+  id: number;
+  name: string;
+  mime: string;
+  size: number;
+  durationMs?: number | null;
+}
+
 export interface ChatMessage {
   id: number;
   mine: boolean;
-  kind: "text" | "instance";
+  kind: "text" | "instance" | "file";
   createdAt: number;
   text?: string | null;
   instance?: SharedInstance | null;
+  replyTo?: number | null;
+  /** Text sent along with a file. */
+  caption?: string | null;
+  attachment?: ChatAttachment | null;
+}
+
+export interface ChatReaction {
+  messageId: number;
+  emoji: string;
+  mine: boolean;
+}
+
+export interface ChatPage {
+  messages: ChatMessage[];
+  reactions: ChatReaction[];
+  typing: boolean;
+  /** Whether the account server can store files. */
+  files: boolean;
+}
+
+export interface ChatUpload {
+  to: string;
+  name: string;
+  mime: string;
+  caption?: string | null;
+  replyTo?: number | null;
+  durationMs?: number | null;
 }
 
 export interface Unread {

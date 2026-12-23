@@ -19,6 +19,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-notification = "2"
+reqwest.workspace = true
 launcher-core = { path = "../crates/launcher-core" }
 tokio.workspace = true
 serde.workspace = true

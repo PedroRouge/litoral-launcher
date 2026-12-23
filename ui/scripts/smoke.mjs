@@ -37,8 +37,11 @@ for (const width of [1100, 760]) {
   if ((await chat.count()) === 0) problems.push(`[${width}] friends list has no Chat button`);
   else {
     await chat.click();
-    await page.getByRole("dialog").waitFor();
+    await page.getByRole("log").waitFor();
+    await page.locator(".cmsg").first().waitFor();
+    if ((await page.locator("nav.nav").count()) !== 0) problems.push(`[${width}] the chat does not take the whole window`);
     await page.keyboard.press("Escape");
+    await page.waitForSelector("nav.nav");
   }
 
   await go(/Servers/i);
