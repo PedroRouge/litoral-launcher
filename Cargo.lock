@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "clap",
  "launcher-core",
@@ -2088,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2190,7 +2190,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "litoral-installer"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "litoral-launcher-app"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
  "launcher-core",
@@ -2227,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "litoral-relay"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "getrandom 0.2.17",
  "hex",
