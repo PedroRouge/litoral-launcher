@@ -23,6 +23,7 @@ use crate::model::{
     LaunchProgress, LitoralAccount, Loader, LoaderVersion, LogLevel, ManualImportResult, ModInstallResult,
     ModpackInstallResult, NewInstance, SceneId,
 };
+use crate::model::{ModBackup, ModUpdate, ModUpdateOutcome, ModUpdateResult};
 use crate::state::{lock, AppState};
 
 /// Log lines forwarded to the webview per flush window; the rest only reach the replay buffer.
@@ -787,6 +788,103 @@ pub async fn cf_install_mod(
     })
 }
 
+pub async fn cf_check_mod_updates(app: &AppHandle, instance_id: &str) -> Result<Vec<ModUpdate>, String> {
+    ensure_catalog(app).await;
+    let l = core(app).cf_check_mod_updates(instance_id).await.map_err(err)?;
+    Ok(l.into_iter()
+        .map(|u| ModUpdate {
+            project_id: u.project_id,
+            project_name: u.project_name,
+            folder: u.folder,
+            current_file_id: u.current_file_id,
+            current_file_name: u.current_file_name,
+            new_file_id: u.new_file_id,
+            new_file_name: u.new_file_name,
+            new_display_name: u.new_display_name,
+            new_release_type: format!("{:?}", u.new_release_type).to_lowercase(),
+            new_date: u.new_date,
+        })
+        .collect())
+}
+
+/// Progress of a mod update run: the core says "i/n name" (stage `update`) and then reports each
+/// download as `mods`; the bar covers the slice (i-1)/n .. i/n of the whole run.
+async fn forward_update(app: AppHandle, instance_id: String, mut rx: mpsc::UnboundedReceiver<Progress>) {
+    let (mut i, mut n) = (1u32, 1u32);
+    let mut label = String::new();
+    let mut best = 0.0f32;
+    while let Some(p) = rx.recv().await {
+        if p.stage == "update" {
+            let m = p.message.unwrap_or_default();
+            if let Some((cnt, name)) = m.split_once(' ') {
+                if let Some((a, b)) = cnt.split_once('/') {
+                    i = a.parse().unwrap_or(i).max(1);
+                    n = b.parse().unwrap_or(n).max(1);
+                }
+                label = name.to_string();
+            }
+        }
+        let frac = if p.stage == "update" {
+            0.0
+        } else if p.bytes_total > 0 {
+            (p.bytes_done as f32 / p.bytes_total as f32).clamp(0.0, 1.0)
+        } else if p.files_total > 0 {
+            (p.files_done as f32 / p.files_total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        best = best.max(((i - 1) as f32 + frac) / n as f32);
+        events::emit_install_progress(
+            &app,
+            InstallProgress {
+                instance_id: Some(instance_id.clone()),
+                stage: "update".into(),
+                progress: best.min(0.99),
+                message: format!("{i}/{n} {label}"),
+            },
+        );
+    }
+}
+
+pub async fn cf_update_mods(
+    app: &AppHandle,
+    instance_id: &str,
+    project_ids: Option<Vec<u32>>,
+) -> Result<ModUpdateResult, String> {
+    ensure_catalog(app).await;
+    let c = core(app);
+    let id = instance_id.to_string();
+    let (tx, rx) = mpsc::unbounded_channel::<Progress>();
+    let fwd = tauri::async_runtime::spawn(forward_update(app.clone(), id.clone(), rx));
+    let res = c.cf_update_mods(&id, project_ids, Some(tx)).await;
+    if tokio::time::timeout(Duration::from_secs(2), fwd).await.is_err() {
+        tracing::warn!("update progress forwarder did not finish in time");
+    }
+    let r = res.map_err(err)?;
+    emit_done(app, Some(instance_id.to_string()), "Updated");
+    Ok(ModUpdateResult {
+        outcomes: r
+            .outcomes
+            .into_iter()
+            .map(|o| ModUpdateOutcome { project_id: o.project_id, project_name: o.project_name, updated: o.updated, reason: o.reason })
+            .collect(),
+        backup_id: r.backup_id,
+        blocked_files: r.blocked_files.into_iter().map(cf_blocked).collect(),
+    })
+}
+
+pub async fn cf_list_mod_backups(app: &AppHandle, instance_id: &str) -> Result<Vec<ModBackup>, String> {
+    let l = core(app).cf_list_mod_backups(instance_id).await.map_err(err)?;
+    Ok(l.into_iter()
+        .map(|b| ModBackup { id: b.id, created_ms: b.created_ms, mods: b.mods.into_iter().map(cf_installed).collect() })
+        .collect())
+}
+
+pub async fn cf_restore_mod_backup(app: &AppHandle, instance_id: &str, backup_id: &str) -> Result<Vec<InstalledMod>, String> {
+    let l = core(app).cf_restore_mod_backup(instance_id, backup_id).await.map_err(err)?;
+    Ok(l.into_iter().map(cf_installed).collect())
+}
+
 fn modpack_result(r: launcher_core::ModpackInstallResult) -> ModpackInstallResult {
     ModpackInstallResult {
         instance: to_model(&r.instance),
@@ -817,12 +915,52 @@ pub async fn cf_install_modpack(
 
 pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) -> Result<ModpackInstallResult, String> {
     let c = core(app);
+    // A `.litoralpack` (exported by this launcher) or a Modrinth `.mrpack`.
+    if path.to_ascii_lowercase().ends_with(".litoralpack") {
+        let r = with_install_progress(app, None, false, |tx| async move {
+            c.import_instance(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
+        })
+        .await?;
+        emit_done(app, Some(r.instance.id.clone()), "Instance imported");
+        return Ok(ModpackInstallResult {
+            pack_name: r.instance.name.clone(),
+            pack_version: String::new(),
+            installed: r.files,
+            total: r.files,
+            instance: to_model(&r.instance),
+            blocked_files: vec![],
+            failed_files: vec![],
+        });
+    }
     let r = with_install_progress(app, None, true, |tx| async move {
         c.install_mrpack(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
     })
     .await?;
     emit_done(app, Some(r.instance.id.clone()), "Modpack imported");
     Ok(modpack_result(r))
+}
+
+pub async fn export_instance(
+    app: &AppHandle,
+    instance_id: &str,
+    dest: String,
+    include_worlds: bool,
+    include_personal: bool,
+) -> Result<crate::model::ExportSummary, String> {
+    let c = core(app);
+    let id = instance_id.to_string();
+    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+        c.export_instance(
+            &id,
+            std::path::Path::new(&dest),
+            launcher_core::curseforge::ExportOptions { include_worlds, include_personal },
+            Some(tx),
+        )
+        .await
+    })
+    .await?;
+    emit_done(app, Some(instance_id.to_string()), "Instance exported");
+    Ok(crate::model::ExportSummary { path: r.path.to_string_lossy().to_string(), files: r.files, bytes: r.bytes })
 }
 
 pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &str) -> Result<ManualImportResult, String> {

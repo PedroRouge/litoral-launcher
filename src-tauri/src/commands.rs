@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, State};
 
-use crate::model::{
+use crate::model::{ModBackup, ModUpdate, ModUpdateResult, 
     CfFile, CfKind, CfSearchResult, CfSort, GameLog, GameSettings, Instance, InstancePatch,
     InstalledMod, Loader, LoaderVersion, ManualImportResult, ModInstallResult, ModpackInstallResult, NewInstance,
 };
@@ -208,6 +208,47 @@ pub async fn cf_remove_mod(
     bridge::cf_remove_mod(&app, &instance_id, project_id).await
 }
 
+fn ensure_stopped(state: &State<'_, AppState>, instance_id: &str) -> CmdResult<()> {
+    if lock(&state.running).as_deref() == Some(instance_id) {
+        return Err("Stop the game before changing its mods".into());
+    }
+    Ok(())
+}
+
+/// Newer compatible files for the tracked mods / resource packs / shaders of an instance.
+#[tauri::command]
+pub async fn cf_check_mod_updates(app: AppHandle, instance_id: String) -> CmdResult<Vec<ModUpdate>> {
+    bridge::cf_check_mod_updates(&app, &instance_id).await
+}
+
+/// Updates the given projects (all outdated ones when `projectIds` is null), keeping a backup of what is replaced.
+#[tauri::command]
+pub async fn cf_update_mods(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    project_ids: Option<Vec<u32>>,
+) -> CmdResult<ModUpdateResult> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::cf_update_mods(&app, &instance_id, project_ids).await
+}
+
+#[tauri::command]
+pub async fn cf_list_mod_backups(app: AppHandle, instance_id: String) -> CmdResult<Vec<ModBackup>> {
+    bridge::cf_list_mod_backups(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn cf_restore_mod_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    backup_id: String,
+) -> CmdResult<Vec<InstalledMod>> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::cf_restore_mod_backup(&app, &instance_id, &backup_id).await
+}
+
 #[tauri::command]
 pub async fn cf_list_installed_mods(app: AppHandle, instance_id: String) -> CmdResult<Vec<InstalledMod>> {
     bridge::cf_list_installed_mods(&app, &instance_id).await
@@ -237,10 +278,32 @@ pub async fn cf_import_manual_files(app: AppHandle, instance_id: String, dir: St
 /// Modrinth `.mrpack` import (no API key needed).
 #[tauri::command]
 pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -> CmdResult<ModpackInstallResult> {
-    if !path.trim().to_ascii_lowercase().ends_with(".mrpack") {
-        return Err("Pick a .mrpack file".into());
+    let lower = path.trim().to_ascii_lowercase();
+    if !lower.ends_with(".mrpack") && !lower.ends_with(".litoralpack") {
+        return Err("Pick a .mrpack or .litoralpack file".into());
     }
     bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
+}
+
+/// Exports an instance to one `.litoralpack` file. Worlds and personal data are left out unless asked for.
+#[tauri::command]
+pub async fn export_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    dest: String,
+    include_worlds: bool,
+    include_personal: bool,
+) -> CmdResult<crate::model::ExportSummary> {
+    ensure_stopped(&state, &instance_id)?;
+    let mut dest = dest.trim().to_string();
+    if dest.is_empty() {
+        return Err("Pick where to save the file".into());
+    }
+    if !dest.to_ascii_lowercase().ends_with(".litoralpack") {
+        dest.push_str(".litoralpack");
+    }
+    bridge::export_instance(&app, &instance_id, dest, include_worlds, include_personal).await
 }
 
 #[tauri::command]
@@ -313,4 +376,67 @@ pub async fn game_invite_send(app: AppHandle, username: String, address: String,
 #[tauri::command]
 pub async fn game_invite_dismiss(app: AppHandle, id: i64) -> CmdResult<()> {
     bridge::game_invite_dismiss(&app, id).await
+}
+
+// ----- servers hosted on this PC -----
+
+#[tauri::command]
+pub async fn server_list(app: AppHandle) -> CmdResult<Vec<crate::servers::ServerInfo>> {
+    crate::servers::list(&app).await
+}
+
+/// `acceptEula` must be true: the host accepts https://aka.ms/MinecraftEULA in the UI.
+#[tauri::command]
+pub async fn server_create(
+    app: AppHandle,
+    name: String,
+    mc_version: String,
+    ram_mb: u32,
+    litoral_only: bool,
+    accept_eula: bool,
+) -> CmdResult<crate::servers::ServerInfo> {
+    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula }).await
+}
+
+#[tauri::command]
+pub async fn server_delete(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::delete(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_start(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::start(&app, &id).await
+}
+
+/// Asks the server to save and stop.
+#[tauri::command]
+pub fn server_stop(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::stop(&app, &id)
+}
+
+/// Kills the process without saving.
+#[tauri::command]
+pub fn server_kill(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::servers::kill(&app, &id)
+}
+
+#[tauri::command]
+pub fn server_command(app: AppHandle, id: String, line: String) -> CmdResult<()> {
+    crate::servers::command(&app, &id, &line)
+}
+
+#[tauri::command]
+pub fn server_logs(app: AppHandle, id: String) -> Vec<crate::servers::ServerLog> {
+    crate::servers::logs(&app, &id)
+}
+
+/// Opens the tunnel to the server and returns the address friends use.
+#[tauri::command]
+pub async fn server_share(app: AppHandle, id: String) -> CmdResult<String> {
+    crate::servers::share(&app, &id).await
+}
+
+#[tauri::command]
+pub fn server_unshare(app: AppHandle) {
+    crate::bridge::world_unshare(&app);
 }

@@ -166,3 +166,11 @@ export const FriendsIcon = (p: P) => (
     <path d="M18.2 14.8c1.7.7 2.8 2.3 3 4.2" />
   </svg>
 );
+
+export const ServerIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3" y="4" width="18" height="6.5" rx="1.8" />
+    <rect x="3" y="13.5" width="18" height="6.5" rx="1.8" />
+    <path d="M7 7.25h.01M7 16.75h.01" />
+  </svg>
+);

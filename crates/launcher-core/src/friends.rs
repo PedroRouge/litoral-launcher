@@ -66,6 +66,16 @@ async fn call(http: &Client, account: &Account, method: Method, path: &str, body
     })
 }
 
+/// A short-lived ticket for the Litoral relay plus the relay's `host:port`. Fails with `relay_unavailable` when the
+/// account server has no relay configured.
+pub async fn relay_ticket(http: &Client, account: &Account) -> Result<(String, String)> {
+    let v = call(http, account, Method::POST, "/v1/relay/ticket", None).await?;
+    match (v["ticket"].as_str(), v["relay"].as_str()) {
+        (Some(t), Some(r)) if !t.is_empty() && !r.is_empty() => Ok((t.to_string(), r.to_string())),
+        _ => Err(Error::auth("relay_unavailable", "the server sent no relay ticket")),
+    }
+}
+
 pub async fn list(http: &Client, account: &Account) -> Result<FriendsState> {
     let v = call(http, account, Method::GET, "/v1/friends", None).await?;
     serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid friends list"))
@@ -154,6 +164,7 @@ mod tests {
                     Resp::json(json!({"ok": true}))
                 }
                 ("DELETE", "/v1/friends/alex") => Resp::json(json!({"ok": true})),
+                ("POST", "/v1/relay/ticket") => Resp::json(json!({"ticket": "v1.1.2.ab", "relay": "relay.example:7835", "expiresAt": 2})),
                 ("GET", "/v1/game-invites") => Resp::json(json!({"invites": [{"id": 3, "from": "alex", "address": "edu-mold.tun.ply.gg", "world": "Mi mundo", "version": "1.21.1", "createdAt": 1, "expiresAt": 2}]})),
                 ("POST", "/v1/game-invites") => {
                     let b = r.json();
@@ -181,6 +192,7 @@ mod tests {
         assert_eq!((invs[0].id, invs[0].from.as_str(), invs[0].address.as_str()), (3, "alex", "edu-mold.tun.ply.gg"));
         send_game_invite(&http, &a, " alex ", "edu-mold.tun.ply.gg", Some("Mi mundo"), Some("1.21.1")).await.unwrap();
         dismiss_game_invite(&http, &a, 3).await.unwrap();
+        assert_eq!(relay_ticket(&http, &a).await.unwrap(), ("v1.1.2.ab".to_string(), "relay.example:7835".to_string()));
         assert!(remove(&http, &a, "../x").await.is_err());
     }
 

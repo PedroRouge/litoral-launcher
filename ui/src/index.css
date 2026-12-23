@@ -735,3 +735,22 @@ button.pcard:active { transform: scale(0.985); }
 .friend-dot[data-s="online"] { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .friend-dot[data-s="away"] { background: #f5b83d; }
 .friend-actions { display: flex; gap: 8px; flex: none; }
+
+.imod-updates { display: grid; gap: 10px; margin-bottom: 12px; }
+.imod-updates .imod-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.imod-backups summary { cursor: pointer; padding: 4px 0; opacity: 0.85; }
+
+.check-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.check-row input { margin-top: 3px; }
+
+.srv-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.srv .gcard-body { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.srv[data-active] { border-color: rgba(255, 255, 255, 0.3); }
+.srv-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.srv-confirm { font-size: 13px; opacity: 0.9; }
+.srv-console { display: flex; flex-direction: column; gap: 10px; min-height: 280px; flex: 1; }
+.srv-share { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.srv-share code { padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); user-select: all; }
+.srv-log { min-height: 200px; }
+.srv-cmd { display: flex; gap: 8px; }
+.srv-cmd .input { flex: 1; font-family: var(--font-mono); }

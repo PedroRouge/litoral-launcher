@@ -13,6 +13,7 @@ import { FriendsView } from "./views/Friends";
 import { InstancesView } from "./views/Instances";
 import { ModsView } from "./views/Mods";
 import { PlayView } from "./views/Play";
+import { ServersView } from "./views/Servers";
 import { SettingsView } from "./views/Settings";
 
 function Shell() {
@@ -38,6 +39,7 @@ function Shell() {
           {view === "instances" && <InstancesView />}
           {view === "mods" && <ModsView />}
           {view === "friends" && <FriendsView />}
+          {view === "servers" && <ServersView />}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}
         </main>

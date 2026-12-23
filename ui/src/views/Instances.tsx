@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { BlockedDialog } from "../components/cf/BlockedDialog";
+import { ExportInstanceDialog } from "../components/cf/ExportInstanceDialog";
 import { ImportPackDialog } from "../components/cf/ImportPackDialog";
 import { InstalledModsDialog } from "../components/cf/InstalledModsDialog";
 import { Button, Dialog, Field, Segmented } from "../components/glass/Glass";
@@ -241,13 +242,14 @@ export function InstancesView() {
     | { kind: "mods"; inst: Instance }
     | { kind: "blocked"; instanceId: string }
     | { kind: "import"; path: string }
+    | { kind: "export"; inst: Instance }
     | null
   >(null);
   const locked = launch.phase !== "idle";
 
   const startImport = async () => {
     try {
-      const path = await ipc.pick("file", "", ["mrpack"]);
+      const path = await ipc.pick("file", "", ["mrpack", "litoralpack"]);
       if (path) setDialog({ kind: "import", path });
     } catch (e) {
       notify(toAppError(e).message, "err");
@@ -262,8 +264,8 @@ export function InstancesView() {
           <p className="page-sub">{instances.length} {tx(language, "installed", "instaladas")}</p>
         </div>
         <div className="page-actions">
-          <Button title={tx(language, "Import a Modrinth .mrpack file", "Importar un archivo .mrpack de Modrinth")} onClick={() => void startImport()}>
-            <ImportIcon width={16} height={16} /> {tx(language, "Import .mrpack", "Importar .mrpack")}
+          <Button title={tx(language, "Import a Modrinth .mrpack or a Litoral .litoralpack file", "Importar un .mrpack de Modrinth o un .litoralpack de Litoral")} onClick={() => void startImport()}>
+            <ImportIcon width={16} height={16} /> {tx(language, "Import file", "Importar archivo")}
           </Button>
           <Button variant="primary" onClick={() => setDialog({ kind: "create" })}>
             <PlusIcon width={16} height={16} /> {tx(language, "New instance", "Nueva instancia")}
@@ -291,6 +293,9 @@ export function InstancesView() {
               <div className="gcard-actions">
                 <button type="button" className="icon-btn" aria-label={`Edit ${i.name}`} onClick={() => setDialog({ kind: "edit", inst: i })}>
                   <PencilIcon width={16} height={16} />
+                </button>
+                <button type="button" className="icon-btn" aria-label={`Export ${i.name}`} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
+                  <ImportIcon width={16} height={16} style={{ transform: "scaleY(-1)" }} />
                 </button>
                 <button type="button" className="icon-btn" aria-label={`Delete ${i.name}`} disabled={launch.phase !== "idle" && launch.instanceId === i.id} onClick={() => setDialog({ kind: "delete", inst: i })}>
                   <TrashIcon width={16} height={16} />
@@ -343,6 +348,7 @@ export function InstancesView() {
         />
       )}
       {dialog?.kind === "mods" && <InstalledModsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "export" && <ExportInstanceDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "blocked" && <BlockedDialog instanceId={dialog.instanceId} onClose={() => setDialog(null)} />}
       {dialog?.kind === "import" && (
         <ImportPackDialog path={dialog.path} onClose={() => setDialog(null)} onBlocked={(id) => setDialog({ kind: "blocked", instanceId: id })} />

@@ -193,6 +193,38 @@ export interface FailedFile {
   reason: string;
 }
 
+export interface ModUpdate {
+  projectId: number;
+  projectName: string;
+  folder: string;
+  currentFileId: number;
+  currentFileName: string;
+  newFileId: number;
+  newFileName: string;
+  newDisplayName: string;
+  newReleaseType: "release" | "beta" | "alpha";
+  newDate: string;
+}
+
+export interface ModUpdateOutcome {
+  projectId: number;
+  projectName: string;
+  updated: boolean;
+  reason: string | null;
+}
+
+export interface ModUpdateResult {
+  outcomes: ModUpdateOutcome[];
+  backupId: string | null;
+  blockedFiles: BlockedFile[];
+}
+
+export interface ModBackup {
+  id: string;
+  createdMs: number;
+  mods: InstalledMod[];
+}
+
 export interface ModInstallResult {
   installed: InstalledMod[];
   blockedFiles: BlockedFile[];
@@ -215,7 +247,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;
@@ -223,4 +255,46 @@ export interface InstallProgress {
   /** 0..1 */
   progress: number;
   message: string;
+}
+
+export interface ExportSummary {
+  path: string;
+  files: number;
+  bytes: number;
+}
+
+export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping";
+
+export interface ServerInfo {
+  id: string;
+  name: string;
+  mcVersion: string;
+  ramMb: number;
+  port: number;
+  litoralOnly: boolean;
+  maxPlayers: number;
+  status: ServerStatus;
+  /** Public address once a tunnel was opened to it. */
+  address: string | null;
+}
+
+export interface ServerLog {
+  serverId: string;
+  line: string;
+  level: "info" | "warn" | "error";
+  ts: number;
+}
+
+export interface ServerStateEvent {
+  serverId: string;
+  status: ServerStatus;
+  exitCode: number | null;
+}
+
+export interface NewServerParams {
+  name: string;
+  mcVersion: string;
+  ramMb: number;
+  litoralOnly: boolean;
+  acceptEula: boolean;
 }

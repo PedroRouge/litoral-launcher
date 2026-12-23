@@ -1,0 +1,381 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, FormEvent } from "react";
+import { Button, Dialog, Field } from "../components/glass/Glass";
+import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
+import { RamSlider } from "../components/glass/RamSlider";
+import { useLauncher } from "../hooks/useLauncher";
+import { formatClock, formatGb } from "../lib/format";
+import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
+import { tx, useLanguage } from "../lib/language";
+import { ramCapMb } from "../lib/ram";
+import type { ServerInfo, ServerLog, ServerStatus } from "../lib/types";
+
+const MAX_LINES = 1500;
+
+function legacyCopy(text: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return legacyCopy(text);
+  }
+}
+
+function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (s: ServerInfo) => void }) {
+  const { totalRamMb, litoral } = useLauncher();
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [name, setName] = useState("");
+  const [mcVersion, setMcVersion] = useState(FALLBACK_VERSIONS[0] ?? "1.21.1");
+  const [releases, setReleases] = useState<string[]>(FALLBACK_VERSIONS);
+  const [ramMb, setRamMb] = useState(2048);
+  const [litoralOnly, setLitoralOnly] = useState(!!litoral);
+  const [eula, setEula] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const cap = ramCapMb(totalRamMb);
+
+  useEffect(() => {
+    let alive = true;
+    void ipc.listVersions().then((v) => {
+      if (!alive || v.length === 0) return;
+      setReleases(v);
+      setMcVersion((cur) => (v.includes(cur) ? cur : v[0]!));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const valid = name.trim().length >= 2 && eula && !busy;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      onCreated(await ipc.serverCreate({ name: name.trim(), mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula }));
+      onClose();
+    } catch (x) {
+      setErr(toAppError(x).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={t("New server", "Nuevo servidor")}
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={busy}>{t("Cancel", "Cancelar")}</Button>
+          <Button variant="primary" disabled={!valid} onClick={(e) => void submit(e as unknown as FormEvent)}>
+            {busy ? t("Downloading server", "Descargando servidor") : t("Create server", "Crear servidor")}
+          </Button>
+        </>
+      }
+    >
+      <form className="form" onSubmit={(e) => void submit(e)}>
+        <Field label={t("Name", "Nombre")}>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="off" aria-label={t("Server name", "Nombre del servidor")} disabled={busy} />
+        </Field>
+        <Field label="Minecraft">
+          <select className="input" value={mcVersion} onChange={(e) => setMcVersion(e.target.value)} disabled={busy} aria-label="Minecraft version">
+            {releases.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </Field>
+        <RamSlider title={t("Memory", "Memoria")} valueMb={Math.min(ramMb, cap)} totalMb={totalRamMb} disabled={busy} onChange={setRamMb} />
+        <label className="check-row">
+          <input type="checkbox" checked={litoralOnly} disabled={busy} onChange={(e) => setLitoralOnly(e.target.checked)} />
+          <span>
+            {t("Only Litoral accounts can join (recommended)", "Solo pueden entrar cuentas Litoral (recomendado)")}
+            <small className="field-hint" style={{ display: "block" }}>
+              {t("Turn it off to let any player in, including offline-mode launchers. Anyone could then use any name.", "Desactivalo para dejar entrar a cualquiera, incluso de launchers sin conexión. Cualquiera podría usar cualquier nombre.")}
+            </small>
+          </span>
+        </label>
+        <label className="check-row">
+          <input type="checkbox" checked={eula} disabled={busy} onChange={(e) => setEula(e.target.checked)} />
+          <span>
+            {t("I accept the ", "Acepto el ")}
+            <button type="button" className="link" onClick={() => void ipc.openExternal("https://aka.ms/MinecraftEULA").catch(() => undefined)}>
+              Minecraft EULA
+            </button>
+          </span>
+        </label>
+        {err && <p className="form-err" role="alert">{err}</p>}
+      </form>
+    </Dialog>
+  );
+}
+
+const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
+  stopped: ["Stopped", "Detenido"],
+  preparing: ["Preparing", "Preparando"],
+  starting: ["Starting", "Iniciando"],
+  running: ["Running", "En marcha"],
+  stopping: ["Stopping", "Deteniendo"],
+};
+
+function ServerCard({ s, active, onSelect, onRemoved, onError }: {
+  s: ServerInfo; active: boolean; onSelect: () => void; onRemoved: () => void; onError: (m: string) => void;
+}) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const live = s.status !== "stopped";
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await f();
+    } catch (e) {
+      onError(toAppError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="gcard srv" data-active={active || undefined}>
+      <div className="gcard-body">
+        <div className="gcard-title">
+          <strong title={s.name}>{s.name}</strong>
+          <span>v{s.mcVersion} &middot; {formatGb(s.ramMb)} &middot; {t("port", "puerto")} {s.port}</span>
+          <span>{s.litoralOnly ? t("Litoral accounts only", "Solo cuentas Litoral") : t("Open to any player", "Abierto a cualquier jugador")}</span>
+        </div>
+        <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+      </div>
+      <div className="gcard-foot srv-actions">
+        {s.status === "stopped" && (
+          <Button variant="primary" disabled={busy} onClick={() => { onSelect(); void run(() => ipc.serverStart(s.id)); }}>{t("Start", "Iniciar")}</Button>
+        )}
+        {(s.status === "starting" || s.status === "running") && (
+          <Button disabled={busy} onClick={() => void run(() => ipc.serverStop(s.id))}>{t("Stop", "Detener")}</Button>
+        )}
+        {(s.status === "stopping" || s.status === "starting") && (
+          <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.serverKill(s.id))} title={t("Closes the server without saving", "Cierra el servidor sin guardar")}>
+            {t("Force quit", "Forzar cierre")}
+          </Button>
+        )}
+        <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
+        {!live && !confirm && (
+          <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
+            <TrashIcon width={16} height={16} />
+          </button>
+        )}
+        {confirm && (
+          <>
+            <span className="srv-confirm">{t("Delete the server and its world?", "¿Eliminar el servidor y su mundo?")}</span>
+            <Button onClick={() => setConfirm(false)}>{t("Cancel", "Cancelar")}</Button>
+            <Button variant="danger" disabled={busy} onClick={() => void run(async () => { await ipc.serverDelete(s.id); onRemoved(); })}>{t("Delete", "Eliminar")}</Button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a: string | null) => void; onError: (m: string) => void }) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [lines, setLines] = useState<ServerLog[]>([]);
+  const [cmd, setCmd] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  useEffect(() => {
+    let alive = true;
+    setLines([]);
+    void ipc.serverLogs(s.id).then((l) => alive && setLines((cur) => [...l, ...cur].slice(-MAX_LINES)));
+    const off = ipc.onServerLog((l) => {
+      if (l.serverId === s.id) setLines((cur) => [...cur, l].slice(-MAX_LINES));
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [s.id]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    const line = cmd.trim();
+    if (!line) return;
+    setCmd("");
+    try {
+      await ipc.serverCommand(s.id, line);
+    } catch (x) {
+      onError(toAppError(x).message);
+    }
+  };
+
+  const share = async () => {
+    setSharing(true);
+    try {
+      const addr = await ipc.serverShare(s.id);
+      onAddress(addr);
+      setCopied(await copyText(addr));
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch (x) {
+      onError(toAppError(x).message);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const running = s.status === "running" || s.status === "starting";
+  return (
+    <section className="srv-console" aria-label={t("Server console", "Consola del servidor")}>
+      <div className="srv-share">
+        {s.address ? (
+          <>
+            <code>{s.address}</code>
+            <Button onClick={() => void copyText(s.address!).then((ok) => { setCopied(ok); window.setTimeout(() => setCopied(false), 2000); })}>
+              <CopyIcon width={15} height={15} /> {copied ? t("Copied", "Copiado") : t("Copy IP", "Copiar IP")}
+            </Button>
+            <Button onClick={() => void ipc.serverUnshare().then(() => onAddress(null)).catch((x) => onError(toAppError(x).message))}>
+              {t("Stop sharing", "Dejar de compartir")}
+            </Button>
+          </>
+        ) : (
+          <Button disabled={!running || sharing} onClick={() => void share()} title={t("Opens a tunnel so friends can join without opening ports", "Abre un túnel para que tus amigos entren sin abrir puertos")}>
+            {sharing ? t("Opening tunnel", "Abriendo túnel") : t("Share with a tunnel", "Compartir con un túnel")}
+          </Button>
+        )}
+        {s.litoralOnly && <small>{t("Friends join with their Litoral account.", "Tus amigos entran con su cuenta Litoral.")}</small>}
+      </div>
+      <div
+        ref={box}
+        className="logbox srv-log"
+        role="log"
+        aria-live="off"
+        tabIndex={0}
+        aria-label={t("Server log", "Registro del servidor")}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
+        {lines.length === 0 ? (
+          <p className="log-empty">{t("No output yet. Start the server to see its console.", "Todavía no hay salida. Iniciá el servidor para ver su consola.")}</p>
+        ) : (
+          lines.map((l, i) => (
+            <p key={i} className="log-line" data-level={l.level}>
+              <time>{formatClock(l.ts)}</time>
+              <span>{l.line}</span>
+            </p>
+          ))
+        )}
+      </div>
+      <form className="srv-cmd" onSubmit={(e) => void send(e)}>
+        <input
+          className="input"
+          value={cmd}
+          onChange={(e) => setCmd(e.target.value)}
+          placeholder={t("Command (for example: say hello, op Name)", "Comando (por ejemplo: say hola, op Nombre)")}
+          aria-label={t("Server command", "Comando del servidor")}
+          disabled={s.status !== "running"}
+          maxLength={256}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <Button variant="primary" disabled={s.status !== "running" || !cmd.trim()} onClick={(e) => void send(e as unknown as FormEvent)}>
+          {t("Send", "Enviar")}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+export function ServersView() {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [list, setList] = useState<ServerInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const reload = useCallback(() => {
+    ipc.serverList().then(
+      (l) => { setList(l); setError(null); },
+      (e) => setError(toAppError(e).message),
+    );
+  }, []);
+
+  useEffect(() => {
+    reload();
+    return ipc.onServerState((e) =>
+      setList((cur) => cur?.map((s) => (s.id === e.serverId ? { ...s, status: e.status, address: e.status === "stopped" ? null : s.address } : s)) ?? cur),
+    );
+  }, [reload]);
+
+  const current = useMemo(() => list?.find((s) => s.id === selected) ?? null, [list, selected]);
+  const setAddress = (id: string, a: string | null) => setList((cur) => cur?.map((s) => (s.id === id ? { ...s, address: a } : s)) ?? cur);
+
+  return (
+    <div className="page">
+      <header className="page-head enter" style={{ "--i": 0 } as CSSProperties}>
+        <div>
+          <h1 className="page-title">{t("Servers", "Servidores")}</h1>
+          <p className="page-sub">{t("Host a server on this PC and let friends join through a tunnel.", "Alojá un servidor en esta PC y dejá que tus amigos entren con un túnel.")}</p>
+        </div>
+        <div className="page-actions">
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            <PlusIcon width={16} height={16} /> {t("New server", "Nuevo servidor")}
+          </Button>
+        </div>
+      </header>
+
+      {error && <p className="form-err" role="alert">{error}</p>}
+      {list && list.length === 0 && (
+        <section className="mods-empty enter">
+          <h2>{t("No servers yet", "Todavía no hay servidores")}</h2>
+          <p>{t("Create one, start it and share its address with your friends. The server runs on your PC, so keep the launcher open while you play.", "Creá uno, iniciarlo y compartí su dirección con tus amigos. El servidor corre en tu PC, así que dejá el launcher abierto mientras jugás.")}</p>
+        </section>
+      )}
+      {list && list.length > 0 && (
+        <ul className="srv-list" aria-label={t("Servers", "Servidores")}>
+          {list.map((s) => (
+            <ServerCard
+              key={s.id}
+              s={s}
+              active={s.id === selected}
+              onSelect={() => setSelected(s.id)}
+              onRemoved={() => { if (selected === s.id) setSelected(null); reload(); }}
+              onError={setError}
+            />
+          ))}
+        </ul>
+      )}
+      {current && <ConsolePanel s={current} onAddress={(a) => setAddress(current.id, a)} onError={setError} />}
+      {creating && (
+        <CreateServerDialog
+          onClose={() => setCreating(false)}
+          onCreated={(s) => { setList((cur) => [...(cur ?? []), s]); setSelected(s.id); }}
+        />
+      )}
+    </div>
+  );
+}

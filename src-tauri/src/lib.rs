@@ -6,6 +6,7 @@ mod commands;
 mod events;
 mod ingame;
 mod model;
+mod servers;
 mod state;
 mod tray;
 
@@ -79,9 +80,14 @@ pub fn run() {
             commands::cf_install_mod,
             commands::cf_remove_mod,
             commands::cf_list_installed_mods,
+            commands::cf_check_mod_updates,
+            commands::cf_update_mods,
+            commands::cf_list_mod_backups,
+            commands::cf_restore_mod_backup,
             commands::cf_install_modpack,
             commands::cf_import_manual_files,
             commands::import_mrpack,
+            commands::export_instance,
             commands::litoral_status,
             commands::litoral_skin,
             commands::friends_list,
@@ -90,6 +96,16 @@ pub fn run() {
             commands::friends_remove,
             commands::friends_presence,
             commands::world_share,
+            commands::server_list,
+            commands::server_create,
+            commands::server_delete,
+            commands::server_start,
+            commands::server_stop,
+            commands::server_kill,
+            commands::server_command,
+            commands::server_logs,
+            commands::server_share,
+            commands::server_unshare,
             commands::world_unshare,
             commands::game_invites,
             commands::game_invite_send,
@@ -107,6 +123,14 @@ pub fn run() {
             let state = handle.state::<state::AppState>();
             if state::lock(&state.running).is_some() {
                 api.prevent_exit();
+            } else if servers::any_running(handle) {
+                // Save and stop hosted servers before the launcher quits (they would otherwise be killed mid-save).
+                api.prevent_exit();
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    servers::stop_all_and_wait(&h, std::time::Duration::from_secs(30)).await;
+                    h.exit(0);
+                });
             }
         }
     });

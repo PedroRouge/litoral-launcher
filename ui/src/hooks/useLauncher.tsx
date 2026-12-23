@@ -38,7 +38,7 @@ export interface LaunchError {
   message: string;
 }
 
-export type View = "play" | "instances" | "mods" | "friends" | "settings" | "console";
+export type View = "play" | "instances" | "mods" | "friends" | "servers" | "settings" | "console";
 
 interface LauncherCtx {
   view: View;

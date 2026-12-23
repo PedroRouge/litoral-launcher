@@ -10,6 +10,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-start-dragging",
     "dialog:allow-open",
+    "dialog:allow-save",
     "updater:default",
     "process:allow-restart",
     {
@@ -23,7 +24,8 @@
         { "url": "https://litoralabs.vexy.host/" },
         { "url": "https://litoralabs.vexy.host/**" },
         { "url": "https://www.instagram.com/litorallabs/" },
-        { "url": "https://github.com/PedroRouge/litoral-launcher/**" }
+        { "url": "https://github.com/PedroRouge/litoral-launcher/**" },
+        { "url": "https://aka.ms/MinecraftEULA" }
       ]
     }
   ]

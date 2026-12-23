@@ -1,0 +1,18 @@
+[Unit]
+Description=Litoral relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=litoral-relay
+ExecStart=/usr/local/bin/litoral-relay --control 0.0.0.0:7835 --ports 20000-20999 --public-host RELAY_HOSTNAME_OR_IP --secret-file /etc/litoral-relay/secret
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,304 @@
+//! Minecraft servers hosted on this PC: process state, console log buffer and the events the UI listens to
+//! (`server-log`, `server-state`). The process handling itself lives in `launcher_core::hosting`.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+use launcher_core::hosting::{HostedServer, NewServer, RunningServer};
+use launcher_core::{yggdrasil, LauncherCore, LogLine, LogStream};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::mpsc;
+
+use crate::events::now_ms;
+use crate::state::{lock, AppState};
+
+const MAX_LOG_LINES: usize = 1500;
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerLog {
+    pub server_id: String,
+    pub line: String,
+    /// `info` | `warn` | `error`
+    pub level: String,
+    pub ts: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerStateEvent {
+    pub server_id: String,
+    /// `stopped` | `preparing` | `starting` | `running` | `stopping`
+    pub status: String,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub id: String,
+    pub name: String,
+    pub mc_version: String,
+    pub ram_mb: u32,
+    pub port: u16,
+    pub litoral_only: bool,
+    pub max_players: u32,
+    pub status: String,
+    /// Public address once "share" opened a tunnel to it.
+    pub address: Option<String>,
+}
+
+#[derive(Default)]
+struct Entry {
+    status: String,
+    handle: Option<RunningServer>,
+    logs: VecDeque<ServerLog>,
+    address: Option<String>,
+}
+
+/// Everything about running servers, keyed by server id.
+#[derive(Default)]
+pub struct Servers {
+    inner: std::sync::Mutex<HashMap<String, Entry>>,
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn core(app: &AppHandle) -> LauncherCore {
+    app.state::<LauncherCore>().inner().clone()
+}
+
+fn servers(app: &AppHandle) -> std::sync::Arc<Servers> {
+    app.state::<AppState>().servers.clone()
+}
+
+fn set_status(app: &AppHandle, id: &str, status: &str, code: Option<i32>) {
+    {
+        let s = servers(app);
+        let mut m = lock(&s.inner);
+        m.entry(id.to_string()).or_default().status = status.to_string();
+    }
+    let _ = app.emit("server-state", &ServerStateEvent { server_id: id.to_string(), status: status.to_string(), exit_code: code });
+}
+
+fn push_log(app: &AppHandle, id: &str, line: String, level: &str) {
+    let entry = ServerLog { server_id: id.to_string(), line, level: level.into(), ts: now_ms() };
+    {
+        let s = servers(app);
+        let mut m = lock(&s.inner);
+        let e = m.entry(id.to_string()).or_default();
+        if e.logs.len() >= MAX_LOG_LINES {
+            e.logs.pop_front();
+        }
+        e.logs.push_back(entry.clone());
+    }
+    let _ = app.emit("server-log", &entry);
+}
+
+fn level_of(l: &LogLine) -> &'static str {
+    let up = l.line.to_ascii_uppercase();
+    if up.contains("/ERROR]") || up.contains("[ERROR]") || up.contains("EXCEPTION") || up.contains("FATAL") {
+        "error"
+    } else if up.contains("/WARN]") || up.contains("[WARN]") || l.stream == LogStream::Stderr {
+        "warn"
+    } else {
+        "info"
+    }
+}
+
+fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
+    let (status, address) = {
+        let sv = servers(app);
+        let m = lock(&sv.inner);
+        match m.get(&s.id) {
+            Some(e) if e.handle.as_ref().is_some_and(|h| h.is_running()) || e.status == "preparing" => {
+                (e.status.clone(), e.address.clone())
+            }
+            _ => ("stopped".to_string(), None),
+        }
+    };
+    ServerInfo {
+        id: s.id,
+        name: s.name,
+        mc_version: s.mc_version,
+        ram_mb: s.ram_mb,
+        port: s.port,
+        litoral_only: s.litoral_only,
+        max_players: s.max_players,
+        status,
+        address,
+    }
+}
+
+pub async fn list(app: &AppHandle) -> Result<Vec<ServerInfo>, String> {
+    let l = core(app).server_list().await.map_err(err)?;
+    Ok(l.into_iter().map(|s| info(app, s)).collect())
+}
+
+pub async fn create(app: &AppHandle, req: NewServer) -> Result<ServerInfo, String> {
+    let s = core(app).server_create(req).await.map_err(err)?;
+    Ok(info(app, s))
+}
+
+fn is_active(app: &AppHandle, id: &str) -> bool {
+    let sv = servers(app);
+    let m = lock(&sv.inner);
+    m.get(id).is_some_and(|e| e.status == "preparing" || e.handle.as_ref().is_some_and(|h| h.is_running()))
+}
+
+pub async fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
+    if is_active(app, id) {
+        return Err("Stop the server before deleting it".into());
+    }
+    core(app).server_delete(id).await.map_err(err)?;
+    lock(&servers(app).inner).remove(id);
+    Ok(())
+}
+
+pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
+    if is_active(app, id) {
+        return Err("The server is already running".into());
+    }
+    let c = core(app);
+    let server = launcher_core::hosting::get(c.paths(), id).await.map_err(err)?;
+    // A Litoral-only server checks logins against the host's own account server.
+    let api_root = if server.litoral_only {
+        let store = yggdrasil::AccountStore::new(c.paths());
+        let acct = store.load().await.map_err(err)?.ok_or("Sign in with your Litoral account to host a Litoral-only server")?;
+        Some(acct.api_root)
+    } else {
+        None
+    };
+    {
+        let sv = servers(app);
+        let mut m = lock(&sv.inner);
+        let e = m.entry(id.to_string()).or_default();
+        e.logs.clear();
+        e.handle = None;
+        e.address = None;
+    }
+    set_status(app, id, "preparing", None);
+    push_log(app, id, "[launcher] Preparing the server (Java and files)".into(), "info");
+    let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
+    let handle = match c.server_start(id, api_root.as_deref(), tx).await {
+        Ok(h) => h,
+        Err(e) => {
+            push_log(app, id, format!("[launcher] Could not start: {e}"), "error");
+            set_status(app, id, "stopped", None);
+            return Err(err(e));
+        }
+    };
+    {
+        let sv = servers(app);
+        lock(&sv.inner).entry(id.to_string()).or_default().handle = Some(handle.clone());
+    }
+    set_status(app, id, "starting", None);
+
+    let (a1, id1) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        while let Some(l) = rx.recv().await {
+            let level = level_of(&l);
+            let done = l.line.contains("Done (") && l.line.contains("For help");
+            push_log(&a1, &id1, l.line, level);
+            if done {
+                set_status(&a1, &id1, "running", None);
+            }
+        }
+    });
+    let (a2, id2) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let mut w = handle.exit_watch();
+        let code = loop {
+            if let Some(code) = *w.borrow() {
+                break code;
+            }
+            if w.changed().await.is_err() {
+                break None;
+            }
+        };
+        // Give the log pump a moment to flush the last lines before announcing the stop.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        {
+            let sv = servers(&a2);
+            let mut m = lock(&sv.inner);
+            if let Some(e) = m.get_mut(&id2) {
+                e.address = None;
+            }
+        }
+        set_status(&a2, &id2, "stopped", code);
+    });
+    Ok(())
+}
+
+fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {
+    let sv = servers(app);
+    let m = lock(&sv.inner);
+    m.get(id)
+        .and_then(|e| e.handle.clone())
+        .filter(|h| h.is_running())
+        .ok_or_else(|| "The server is not running".to_string())
+}
+
+pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
+    let h = handle_of(app, id)?;
+    set_status(app, id, "stopping", None);
+    h.stop();
+    Ok(())
+}
+
+pub fn kill(app: &AppHandle, id: &str) -> Result<(), String> {
+    handle_of(app, id)?.kill();
+    Ok(())
+}
+
+pub fn command(app: &AppHandle, id: &str, line: &str) -> Result<(), String> {
+    let h = handle_of(app, id)?;
+    h.command(line).map_err(err)?;
+    push_log(app, id, format!("> {}", line.trim()), "info");
+    Ok(())
+}
+
+pub fn logs(app: &AppHandle, id: &str) -> Vec<ServerLog> {
+    let sv = servers(app);
+    let m = lock(&sv.inner);
+    m.get(id).map(|e| e.logs.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Opens (or re-points) the tunnel to this server's port and remembers the public address.
+pub async fn share(app: &AppHandle, id: &str) -> Result<String, String> {
+    let s = launcher_core::hosting::get(core(app).paths(), id).await.map_err(err)?;
+    let address = crate::bridge::world_share(app, s.port).await?;
+    let sv = servers(app);
+    lock(&sv.inner).entry(id.to_string()).or_default().address = Some(address.clone());
+    Ok(address)
+}
+
+/// Used when the launcher quits: asks every running server to save and stop, and waits for them.
+pub async fn stop_all_and_wait(app: &AppHandle, max: Duration) {
+    let handles: Vec<RunningServer> = {
+        let sv = servers(app);
+        let m = lock(&sv.inner);
+        m.values().filter_map(|e| e.handle.clone()).filter(|h| h.is_running()).collect()
+    };
+    for h in &handles {
+        h.stop();
+    }
+    let deadline = tokio::time::Instant::now() + max;
+    while handles.iter().any(|h| h.is_running()) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    for h in &handles {
+        if h.is_running() {
+            h.kill();
+        }
+    }
+}
+
+pub fn any_running(app: &AppHandle) -> bool {
+    let sv = servers(app);
+    let m = lock(&sv.inner);
+    m.values().any(|e| e.handle.as_ref().is_some_and(|h| h.is_running()))
+}

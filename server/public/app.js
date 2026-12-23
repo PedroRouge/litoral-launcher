@@ -2,9 +2,11 @@
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
 const LAUNCHER_URL = "/download";
+const REPO_URL = "https://github.com/PedroRouge/litoral-launcher";
 
 let token = localStorage.getItem("token");
 let me = null;
+let skinInfo; // undefined = not loaded yet, null = no skin, object = { url, model }
 
 const h = (tag, props = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -37,7 +39,7 @@ async function api(method, path, { body, raw } = {}) {
   catch { throw new Error("No se pudo conectar. Revisá tu conexión."); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token && path !== "/v1/login") { setToken(null); render(); }
+    if (res.status === 401 && token && path !== "/v1/login") { setToken(null); skinInfo = undefined; render(); }
     throw new Error(data?.error?.message || `Error ${res.status}`);
   }
   return data;
@@ -50,9 +52,118 @@ function setToken(t) {
 
 const fmtDate = (s) => (s ? new Date(s * 1000).toLocaleDateString("es") : "—");
 
-/* ---------- auth ---------- */
-function authView() {
-  let mode = "login";
+/* ---------- avatar: head of the chosen skin, or a default face ---------- */
+const FACE = ["HHHHHHHH", "HHHHHHHH", "HSSSSSSH", "SWBSSBWS", "SSSSSSSS", "SSSNNSSS", "SSMMMMSS", "SSMSSMSS"];
+const FACE_COLORS = { H: "#4a3321", S: "#c08a62", W: "#f4f3ef", B: "#3d4fa8", N: "#9a6a47", M: "#6b4630" };
+
+function drawHead(canvas, img) {
+  const px = 8; // 8x8 head, one skin pixel = 8 canvas pixels
+  canvas.width = canvas.height = 8 * px;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (img) {
+    ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8 * px, 8 * px);   // face
+    ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8 * px, 8 * px);  // hat layer
+    return;
+  }
+  FACE.forEach((row, y) => [...row].forEach((c, x) => { ctx.fillStyle = FACE_COLORS[c]; ctx.fillRect(x * px, y * px, px, px); }));
+}
+
+function avatar(size = "md") {
+  const canvas = h("canvas", { class: "avatar-px", width: 64, height: 64, "aria-hidden": "true" });
+  const box = h("span", { class: `avatar avatar-${size}` }, canvas);
+  const paint = async () => {
+    if (skinInfo === undefined) await loadSkinInfo();
+    try { drawHead(canvas, skinInfo ? await loadImage(skinInfo.url) : null); } catch { drawHead(canvas, null); }
+  };
+  drawHead(canvas, null);
+  paint();
+  return box;
+}
+
+async function loadSkinInfo() {
+  try { skinInfo = (await api("GET", "/v1/skin")).skin; } catch { skinInfo = null; }
+}
+
+/* ---------- header ---------- */
+function drawHeader(route) {
+  const nav = document.getElementById("mainnav");
+  const end = document.getElementById("topend");
+  const link = (href, label, on) => h("a", { href, class: "navlink", "aria-current": on ? "page" : false }, label);
+  nav.replaceChildren(
+    link("#/", "Inicio", route.page === "home"),
+    link("#/cuenta", "Mi cuenta", route.page === "account"));
+  if (!me) {
+    end.replaceChildren(
+      h("a", { class: "btn btn-ghost btn-sm", href: "#/entrar" }, "Entrar"),
+      h("a", { class: "btn btn-lime btn-sm", href: LAUNCHER_URL, rel: "noopener" }, "Descargar"));
+    return;
+  }
+  const menu = h("div", { class: "menu", role: "menu", hidden: true },
+    h("div", { class: "menu-who" }, h("b", {}, me.username), h("small", {}, me.isAdmin ? "Administrador" : "Cuenta Litoral")),
+    h("a", { href: "#/cuenta/perfil", role: "menuitem" }, "Perfil"),
+    h("a", { href: "#/cuenta/skin", role: "menuitem" }, "Skin"),
+    h("a", { href: "#/cuenta/seguridad", role: "menuitem" }, "Seguridad"),
+    me.isAdmin ? h("a", { href: "#/cuenta/admin", role: "menuitem" }, "Administración") : null,
+    h("button", { type: "button", role: "menuitem", onclick: signOut }, "Salir"));
+  const btn = h("button", { type: "button", class: "avatar-btn", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": `Cuenta de ${me.username}` }, avatar("sm"));
+  const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute("aria-expanded", String(!menu.hidden)); });
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
+  document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { close(); btn.focus(); } });
+  end.replaceChildren(h("a", { class: "btn btn-lime btn-sm", href: LAUNCHER_URL, rel: "noopener" }, "Descargar"), h("div", { class: "menu-wrap" }, btn, menu));
+}
+
+async function signOut() {
+  try { await api("POST", "/v1/logout"); } catch { /* already gone */ }
+  setToken(null); skinInfo = undefined; me = null;
+  location.hash = "#/";
+  render();
+}
+
+/* ---------- home ---------- */
+const FEATURES = [
+  ["Cuenta y skin propias", "Elegí tu usuario y subí tu skin: se ve en el juego, con tus amigos."],
+  ["Amigos y mundos compartidos", "Mirá quién está jugando e invitá a tu mundo. Compartilo con un túnel, sin tocar el router."],
+  ["Mods, packs y shaders", "Buscá en CurseForge y Modrinth, instalá modpacks, resource packs y shaders, y actualizá mods con copia de seguridad."],
+  ["Servidores en tu PC", "Creá un servidor, encendelo y pasale la IP a tus amigos. Sin alquilar nada."],
+  ["Exportá e importá", "Guardá una instancia en un solo archivo, verificado, para llevarla a otra PC o compartirla."],
+  ["Código abierto", "Licencia MIT. Es un proyecto independiente, sin relación con Mojang ni Microsoft."],
+];
+
+function homeView() {
+  const line = (t) => h("span", { class: "ln" }, h("span", {}, t));
+  const secondary = me
+    ? h("a", { class: "btn btn-ghost", href: "#/cuenta" }, "Ir a mi cuenta")
+    : h("a", { class: "btn btn-ghost", href: "#/entrar/registro" }, "Crear cuenta");
+  return [
+    h("section", { class: "hero" },
+      h("h1", { class: "display hero-title", "aria-label": "Jugá con tu cuenta Litoral" }, line("Jugá con"), line("tu cuenta"), line("Litoral")),
+      h("p", { class: "lede" }, "Un launcher de Minecraft con cuentas y skins propias, amigos, mods y servidores. Hecho en Paraná."),
+      h("div", { class: "row cta" }, h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar el launcher"), secondary)),
+    h("section", { class: "dl-band", "aria-label": "Descarga" },
+      h("div", {}, h("h2", {}, "Descargá para Windows"),
+        h("p", { class: "muted" }, "Windows 10 u 11 · Gratis · Se actualiza solo")),
+      h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar"),
+      h("p", { class: "dl-note muted" }, "Si Windows muestra un aviso de SmartScreen, elegí “Más información” y luego “Ejecutar de todas formas”: el instalador todavía no está firmado.")),
+    h("section", { "aria-labelledby": "feat" },
+      h("h2", { class: "sec-title", id: "feat" }, "Qué trae"),
+      h("div", { class: "feat-grid" }, FEATURES.map(([t, d]) => h("article", { class: "feat" }, h("h3", {}, t), h("p", {}, d))))),
+    h("section", { "aria-labelledby": "steps" },
+      h("h2", { class: "sec-title", id: "steps" }, "Cómo empezar"),
+      h("ol", { class: "steps" },
+        h("li", {}, h("b", {}, "1"), h("span", {}, "Creá tu cuenta", h("small", {}, "Solo necesitás un usuario y una contraseña."))),
+        h("li", {}, h("b", {}, "2"), h("span", {}, "Descargá el launcher", h("small", {}, "Para Windows. Se actualiza solo."))),
+        h("li", {}, h("b", {}, "3"), h("span", {}, "Entrá con tu usuario", h("small", {}, "Abajo a la izquierda, en el menú de cuenta del launcher."))))),
+    h("p", { class: "muted src" }, "Código y versiones en ", h("a", { href: REPO_URL, rel: "noopener" }, "GitHub"), "."),
+  ];
+}
+
+/* ---------- sign in / sign up ---------- */
+function authView(initial) {
+  let mode = initial;
   const box = h("section", { class: "card" });
   const draw = () => {
     const err = h("p", { class: "err", role: "alert" });
@@ -69,7 +180,7 @@ function authView() {
           const body = { username: user.value, password: pass.value };
           if (mode === "register") { body.invite = invite.value; if (email.value) body.email = email.value; }
           const r = await api("POST", mode === "login" ? "/v1/login" : "/v1/register", { body });
-          setToken(r.token); await render();
+          setToken(r.token); skinInfo = undefined; location.hash = "#/cuenta"; await render();
         } catch (ex) { err.textContent = ex.message; submit.disabled = false; }
       },
     },
@@ -82,19 +193,10 @@ function authView() {
     user.focus();
   };
   draw();
-  const line = (t) => h("span", { class: "ln" }, h("span", {}, t));
-  const steps = h("ol", { class: "steps" },
-    h("li", {}, h("b", {}, "1"), h("span", {}, "Creá tu cuenta", h("small", {}, "Solo necesitás un usuario y una contraseña."))),
-    h("li", {}, h("b", {}, "2"), h("span", {}, "Descargá el launcher", h("small", {}, "Para Windows. Se actualiza solo."))),
-    h("li", {}, h("b", {}, "3"), h("span", {}, "Entrá con tu usuario", h("small", {}, "Tu skin se ve en el juego, con tus amigos."))));
-  return [
-    h("h1", { class: "display hero-title", "aria-label": "Jugá con tu cuenta Litoral" }, line("Jugá con"), line("tu cuenta"), line("Litoral")),
-    h("div", { class: "split" },
-      h("div", {}, h("p", { class: "lede" }, "Creá tu usuario, elegí tu skin y entrá desde el launcher. Cuentas propias, sin vueltas, para jugar con tus amigos."),
-        steps,
-        h("div", { class: "row cta" }, h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar el launcher"))),
-      box),
-  ];
+  return [h("div", { class: "narrow" },
+    h("h1", { class: "display page-title" }, "Tu cuenta"),
+    h("p", { class: "lede" }, "Entrá o creá tu usuario. Es la misma cuenta que usás en el launcher."),
+    box)];
 }
 
 /* ---------- skin preview ---------- */
@@ -128,8 +230,8 @@ function loadImage(src) {
 }
 
 /* ---------- account ---------- */
-async function accountView() {
-  const skinCard = h("section", { class: "card" });
+async function skinCard() {
+  const card = h("section", { class: "card" });
   const canvas = h("canvas", { width: 128, height: 256, "aria-label": "Vista previa de tu skin" });
   let pending = null; // File chosen but not uploaded yet
   let model = "classic";
@@ -142,10 +244,11 @@ async function accountView() {
     try {
       const r = await api("PUT", `/v1/skin?model=${model}`, { raw: new Uint8Array(await pending.arrayBuffer()) });
       pending = null; toast("Skin guardada"); status.textContent = "Skin guardada."; model = r.model;
+      skinInfo = undefined; await render();
     } catch (ex) { err.textContent = ex.message; upload.disabled = false; }
   } }, "Guardar skin");
   const remove = h("button", { class: "btn btn-danger", onclick: async () => {
-    try { await api("DELETE", "/v1/skin"); toast("Skin quitada"); await render(); } catch (ex) { err.textContent = ex.message; }
+    try { await api("DELETE", "/v1/skin"); toast("Skin quitada"); skinInfo = undefined; await render(); } catch (ex) { err.textContent = ex.message; }
   } }, "Quitar");
 
   const preview = async (src, slim) => { try { drawSkin(canvas, await loadImage(src), slim); } catch (ex) { err.textContent = ex.message; } };
@@ -173,23 +276,52 @@ async function accountView() {
   if (skin) { model = skin.model; status.textContent = "Tu skin actual."; await preview(skin.url, skin.model === "slim"); }
 
   const radios = h("div", { class: "radio", role: "radiogroup", "aria-label": "Modelo de brazos" }, radio("classic", "Clásico (brazos de 4 px)"), radio("slim", "Slim (brazos de 3 px)"));
-  skinCard.append(h("h2", {}, "Skin"), h("div", { class: "skin" }, h("div", { class: "stage" }, canvas),
+  card.append(h("h2", {}, "Skin"), h("div", { class: "skin" }, h("div", { class: "stage" }, canvas),
     h("div", {}, status, drop, fileInput, h("div", { class: "row" }, radios), h("div", { class: "row" }, upload, skin ? remove : null), err)));
-  return skinCard;
+  return card;
 }
 
-function profileCard() {
+function profilePanel() {
   const err = h("p", { class: "err", role: "alert" });
   const email = h("input", { type: "email", value: me.email ?? "", placeholder: "sin email", autocomplete: "email" });
+  const who = h("section", { class: "card who" }, avatar("lg"),
+    h("div", {}, h("h2", { class: "who-name" }, me.username), h("p", { class: "muted" }, me.isAdmin ? "Administrador" : "Cuenta Litoral"),
+      h("a", { class: "linkish", href: "#/cuenta/skin" }, "Cambiar skin")));
+  const data = h("section", { class: "card" }, h("h2", {}, "Datos"),
+    h("form", { onsubmit: async (e) => { e.preventDefault(); err.textContent = ""; try { await api("PATCH", "/v1/me", { body: { email: email.value || null } }); me.email = email.value || null; toast("Email guardado"); } catch (ex) { err.textContent = ex.message; } } },
+      h("label", {}, "Usuario", h("input", { type: "text", value: me.username, readonly: true, "aria-readonly": "true" })),
+      h("label", {}, "Email (opcional, solo para que te encuentren)", email), err,
+      h("div", { class: "row" }, h("button", { type: "submit" }, "Guardar email"))));
+  const dl = h("section", { class: "card c-dl" }, h("h2", {}, "El launcher"),
+    h("p", { class: "muted dl-copy" }, `Descargalo, abrí el menú de cuenta (abajo a la izquierda) y entrá como ${me.username}.`),
+    h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar para Windows"));
+  return h("div", { class: "stack" }, who, data, dl);
+}
+
+function securityPanel() {
+  const err = h("p", { class: "err", role: "alert" });
   const cur = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const next = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 8 });
-  return h("section", { class: "card" }, h("h2", {}, "Datos"),
-    h("form", { onsubmit: async (e) => { e.preventDefault(); err.textContent = ""; try { await api("PATCH", "/v1/me", { body: { email: email.value || null } }); toast("Email guardado"); } catch (ex) { err.textContent = ex.message; } } },
-      h("label", {}, "Email", email), h("div", { class: "row" }, h("button", { type: "submit" }, "Guardar email"))),
-    h("hr", { class: "muted" }),
+  const next = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 8, maxlength: 128 });
+  const pw = h("section", { class: "card" }, h("h2", {}, "Contraseña"),
     h("form", { onsubmit: async (e) => { e.preventDefault(); err.textContent = ""; try { const r = await api("POST", "/v1/me/password", { body: { password: cur.value, newPassword: next.value } }); setToken(r.token); cur.value = next.value = ""; toast("Contraseña cambiada"); } catch (ex) { err.textContent = ex.message; } } },
       h("label", {}, "Contraseña actual", cur), h("label", {}, "Contraseña nueva (8+ caracteres)", next), err,
+      h("p", { class: "muted small" }, "Al cambiarla se cierra la sesión en tus otros dispositivos."),
       h("div", { class: "row" }, h("button", { type: "submit" }, "Cambiar contraseña"))));
+
+  const derr = h("p", { class: "err", role: "alert" });
+  const dpass = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const danger = h("section", { class: "card danger" }, h("h2", {}, "Borrar la cuenta"),
+    h("p", { class: "muted" }, "Se borran tu usuario, tu skin y tus amistades. No se puede deshacer."),
+    h("form", { onsubmit: async (e) => {
+      e.preventDefault(); derr.textContent = "";
+      if (!confirm("¿Borrar tu cuenta para siempre?")) return;
+      try { await api("DELETE", "/v1/me", { body: { password: dpass.value } }); setToken(null); skinInfo = undefined; me = null; location.hash = "#/"; toast("Cuenta borrada"); await render(); }
+      catch (ex) { derr.textContent = ex.message; }
+    } }, h("label", {}, "Tu contraseña", dpass), derr, h("div", { class: "row" }, h("button", { type: "submit", class: "btn-danger" }, "Borrar mi cuenta"))));
+  const out = h("section", { class: "card" }, h("h2", {}, "Sesión"),
+    h("p", { class: "muted" }, "Cerrá la sesión de esta web. El launcher tiene su propia sesión."),
+    h("div", { class: "row" }, h("button", { type: "button", onclick: signOut }, "Salir")));
+  return h("div", { class: "stack" }, pw, out, danger);
 }
 
 /* ---------- admin ---------- */
@@ -227,27 +359,48 @@ async function adminCard() {
 }
 
 /* ---------- shell ---------- */
-async function render() {
-  if (!token) { me = null; app.replaceChildren(...authView()); return; }
-  try {
-    me = (await api("GET", "/v1/me")).user;
-  } catch { app.replaceChildren(...authView()); return; }
-  const out = h("button", { class: "btn btn-ghost", onclick: async () => { try { await api("POST", "/v1/logout"); } catch { /* already gone */ } setToken(null); render(); } }, "Salir");
-  const dl = h("section", { class: "card c-dl" }, h("h2", {}, "Launcher"),
-    h("ol", { class: "steps" },
-      h("li", {}, h("b", {}, "1"), h("span", {}, "Descargá el instalador", h("small", {}, "Windows. Se actualiza solo."))),
-      h("li", {}, h("b", {}, "2"), h("span", {}, "Abrí el menú de cuenta", h("small", {}, "Abajo a la izquierda, dentro del launcher."))),
-      h("li", {}, h("b", {}, "3"), h("span", {}, "Entrá con este usuario", h("small", {}, `Usuario ${me.username} y tu contraseña.`)))),
-    h("a", { class: "btn btn-lime", href: LAUNCHER_URL, rel: "noopener" }, "Descargar el launcher"));
-  const skin = await accountView(); skin.classList.add("c-skin");
-  const data = profileCard(); data.classList.add("c-data");
-  const admin = me.isAdmin ? await adminCard() : null; if (admin) admin.classList.add("c-admin");
-  app.replaceChildren(
-    h("div", { class: "dash-head" },
-      h("h1", { class: "display dash-title" }, "Hola, ", h("span", {}, me.username)),
-      out),
-    h("div", { class: "dash" }, skin, dl, data, admin),
-  );
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (parts[0] === "entrar") return { page: "auth", mode: parts[1] === "registro" ? "register" : "login" };
+  if (parts[0] === "cuenta") return { page: "account", tab: ["perfil", "skin", "seguridad", "admin"].includes(parts[1]) ? parts[1] : "perfil" };
+  return { page: "home" };
 }
 
+let renderId = 0;
+async function render() {
+  const id = ++renderId;
+  const route = parseRoute();
+  if (token && !me) {
+    try { me = (await api("GET", "/v1/me")).user; } catch { me = null; }
+  }
+  if (id !== renderId) return;
+  if (!token) me = null;
+
+  if (route.page === "account" && !me) { location.hash = "#/entrar"; return; }
+  if (route.page === "auth" && me) { location.hash = "#/cuenta"; return; }
+  if (route.page === "account" && route.tab === "admin" && !me.isAdmin) { location.hash = "#/cuenta/perfil"; return; }
+
+  drawHeader(route);
+  let title = "Litoral Launcher | Tu cuenta para jugar Minecraft con amigos";
+  let content;
+  if (route.page === "home") content = homeView();
+  else if (route.page === "auth") { content = authView(route.mode); title = "Entrar | Litoral Launcher"; }
+  else {
+    const tabs = [["perfil", "Perfil"], ["skin", "Skin"], ["seguridad", "Seguridad"], me.isAdmin ? ["admin", "Administración"] : null].filter(Boolean);
+    const label = Object.fromEntries(tabs)[route.tab];
+    title = `${label} | Mi cuenta | Litoral Launcher`;
+    const panel = route.tab === "perfil" ? profilePanel() : route.tab === "skin" ? await skinCard() : route.tab === "seguridad" ? securityPanel() : await adminCard();
+    if (id !== renderId) return;
+    content = [
+      h("div", { class: "acct-head" }, avatar("md"), h("h1", { class: "display page-title" }, "Hola, ", h("span", {}, me.username))),
+      h("div", { class: "acct" },
+        h("nav", { class: "acct-nav", "aria-label": "Mi cuenta" }, tabs.map(([k, l]) => h("a", { href: `#/cuenta/${k}`, "aria-current": k === route.tab ? "page" : false }, l))),
+        h("div", { class: "acct-body" }, panel)),
+    ];
+  }
+  document.title = title;
+  app.replaceChildren(...content);
+}
+
+window.addEventListener("hashchange", () => { render().then(() => { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }); });
 render();

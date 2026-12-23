@@ -30,6 +30,11 @@ use crate::paths::Paths;
 use crate::util::write_atomic;
 use crate::LauncherCore;
 
+mod portable;
+mod updates;
+pub use portable::{ExportOptions, ExportSummary, ImportSummary};
+pub use updates::{ModBackupInfo, ModUpdate, ModUpdateOutcome, ModUpdateResult};
+
 /// The Litoral server's catalog proxy, used by everyone unless they bring their own CurseForge key.
 pub const DEFAULT_PROXY: &str = "https://litoral-launcher-api.pedrorouge2022.workers.dev/cf/v1";
 /// Sent when nobody is signed in; the server treats unknown tokens as anonymous.
@@ -2377,6 +2382,64 @@ mod tests {
             },
             _ => Resp::status(404),
         }
+    }
+
+    fn dated(mut f: Value, date: &str) -> Value {
+        f["fileDate"] = json!(date);
+        f
+    }
+
+    fn update_api(r: &Req) -> Resp {
+        let base = format!("http://{}", r.header("host").unwrap_or(""));
+        let path = r.path.split('?').next().unwrap_or("");
+        let old = dated(raw_file(1000, 100, &base, "a.jar", JAR_A, json!([]), 1, true), "2024-05-01T00:00:00Z");
+        let new = dated(raw_file(1001, 100, &base, "a2.jar", JAR_B, json!([]), 1, true), "2024-06-01T00:00:00Z");
+        match (r.method.as_str(), path) {
+            ("GET", "/mods/100/files") => Resp::json(json!({"data": [old, new], "pagination": {"totalCount": 2}})),
+            ("GET", "/mods/100/files/1000") => Resp::json(json!({"data": old})),
+            ("GET", "/mods/100/files/1001") => Resp::json(json!({"data": new})),
+            ("POST", "/mods/files") => Resp::json(json!({"data": [old]})),
+            ("POST", "/mods") => Resp::json(json!({"data": [raw_mod(100, "A", 6, true)]})),
+            (_, p) if p.starts_with("/dl/") => match &p[4..] {
+                "a.jar" => Resp::bytes(JAR_A.to_vec()),
+                "a2.jar" => Resp::bytes(JAR_B.to_vec()),
+                _ => Resp::status(404),
+            },
+            _ => Resp::status(404),
+        }
+    }
+
+    #[tokio::test]
+    async fn update_mods_backs_up_and_restores() {
+        let (core, _srv, dir) = core_with(update_api, Some(KEY)).await;
+        let inst = core.create_instance_with("Test", "1.20.1", Loader::Forge, None, Some(2048)).await.unwrap();
+        let mods = core.paths().game_dir(&inst.id).unwrap().join("mods");
+        core.cf_install_mod(&inst.id, 100, Some(1000), None).await.unwrap();
+        assert!(mods.join("a.jar").is_file());
+
+        let ups = core.cf_check_mod_updates(&inst.id).await.unwrap();
+        assert_eq!(ups.len(), 1);
+        assert_eq!((ups[0].current_file_id, ups[0].new_file_id), (1000, 1001));
+        assert_eq!(ups[0].new_file_name, "a2.jar");
+
+        let r = core.cf_update_mods(&inst.id, None, None).await.unwrap();
+        assert_eq!(r.outcomes.len(), 1);
+        assert!(r.outcomes[0].updated, "{:?}", r.outcomes);
+        let id = r.backup_id.clone().expect("backup made");
+        assert_eq!(std::fs::read(mods.join("a2.jar")).unwrap(), JAR_B);
+        assert!(!mods.join("a.jar").exists());
+        assert_eq!(core.cf_list_mod_backups(&inst.id).await.unwrap().len(), 1);
+        // Up to date now: nothing more to update.
+        assert!(core.cf_update_mods(&inst.id, None, None).await.unwrap().backup_id.is_none());
+
+        let back = core.cf_restore_mod_backup(&inst.id, &id).await.unwrap();
+        assert_eq!(back[0].file_id, 1000);
+        assert_eq!(std::fs::read(mods.join("a.jar")).unwrap(), JAR_A);
+        assert!(!mods.join("a2.jar").exists());
+        assert_eq!(core.cf_list_installed_mods(&inst.id).await.unwrap()[0].file_id, 1000);
+        assert!(core.cf_list_mod_backups(&inst.id).await.unwrap().is_empty());
+        assert!(core.cf_restore_mod_backup(&inst.id, "../etc").await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

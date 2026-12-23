@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 pub use auth::{offline_uuid, AuthProvider, AuthlibLaunch, OfflineAuth, Session};
 pub use curseforge::{
     BlockedFile, CfClient, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, InstalledMod,
-    ManualImportResult, ModInstallResult, ModpackInstallResult,
+    ManualImportResult, ModBackupInfo, ModInstallResult, ModUpdate, ModUpdateOutcome, ModUpdateResult,
+    ModpackInstallResult,
 };
 pub use download::{Progress, ProgressTx};
 pub use error::{Error, Result};
@@ -43,6 +44,8 @@ pub use jvm_flags::{build_flags, JvmPreset};
 pub use loader::LoaderVersion;
 pub use launch::{ExitInfo, LogLine, LogStream, LogTx, RunningGame};
 pub use manifest::VersionEntry;
+/// Litoral's own tunnel (host side); `tunnel` keeps the playit.gg alternative.
+pub use litoral_relay::client as relay;
 pub use paths::Paths;
 pub use system::total_ram_mb;
 
