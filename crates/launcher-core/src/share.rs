@@ -34,6 +34,7 @@ pub struct SharedInstance {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecipeBuild {
     pub recipe: SharedInstance,
     /// `.jar` files in `mods/` that did not come from a catalog (they cannot be shared this way).
@@ -41,6 +42,7 @@ pub struct RecipeBuild {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecipeInstall {
     pub instance_id: String,
     pub installed: u32,

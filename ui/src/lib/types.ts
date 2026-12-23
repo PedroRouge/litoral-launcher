@@ -325,3 +325,90 @@ export interface NewServerParams {
   litoralOnly: boolean;
   acceptEula: boolean;
 }
+
+// ----- Modrinth -----
+
+export type CatalogSource = "curseforge" | "modrinth";
+
+export interface MrProject {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string;
+  author: string;
+  downloads: number;
+  logoUrl: string | null;
+  categories: string[];
+  url: string;
+}
+
+export interface MrSearchResult {
+  projects: MrProject[];
+  total: number;
+}
+
+export interface MrVersion {
+  id: string;
+  name: string;
+  versionNumber: string;
+  releaseType: "release" | "beta" | "alpha";
+  date: string;
+  gameVersions: string[];
+  loaders: string[];
+  fileName: string;
+  size: number;
+}
+
+export interface MrInstallOut {
+  installed: string[];
+  failed: string[];
+}
+
+// ----- chat, sharing, skin -----
+
+export interface SharedMod {
+  source: "curseforge" | "modrinth";
+  kind: "mods" | "resourcepacks" | "shaders";
+  id: string;
+  file: string;
+  name: string;
+}
+
+export interface SharedInstance {
+  name: string;
+  mcVersion: string;
+  loader: string;
+  loaderVersion?: string | null;
+  mods: SharedMod[];
+}
+
+export interface ChatMessage {
+  id: number;
+  mine: boolean;
+  kind: "text" | "instance";
+  createdAt: number;
+  text?: string | null;
+  instance?: SharedInstance | null;
+}
+
+export interface Unread {
+  username: string;
+  count: number;
+  lastId: number;
+}
+
+export interface RecipeBuild {
+  recipe: SharedInstance;
+  untracked: number;
+}
+
+export interface RecipeInstall {
+  instanceId: string;
+  installed: number;
+  failed: string[];
+}
+
+export interface SkinInfo {
+  model: "classic" | "slim";
+  dataUrl: string;
+}

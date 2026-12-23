@@ -9,6 +9,7 @@ import type {
   Accounts,
   AppSettings,
   CfFile,
+  CfKind,
   CfSearchParams,
   CfSearchResult,
   GameExit,
@@ -38,6 +39,16 @@ import type {
   NewInstance,
   PerfProfile,
   PerfRec,
+  ChatMessage,
+  MrInstallOut,
+  MrProject,
+  MrSearchResult,
+  MrVersion,
+  RecipeBuild,
+  RecipeInstall,
+  SharedInstance,
+  SkinInfo,
+  Unread,
   WorldBackup,
   JavaPrefetch,
 } from "./types";
@@ -157,6 +168,10 @@ class Emitter {
 
 const DAY = 86_400_000;
 const mockBus = new Emitter();
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const mockChat: Array<ChatMessage & { with: string }> = [];
+let mockChatId = 0;
 
 let mockInstances: Instance[] = [
   {
@@ -581,6 +596,83 @@ const mockBackend = {
       /* ignore */
     }
   },
+  mrSearch: async (p: CfSearchParams): Promise<MrSearchResult> => {
+    await sleep(250);
+    const all: MrProject[] = [
+      ["AANobbMI", "sodium", "Sodium", "The fastest rendering optimization mod for Minecraft.", "jellysquid3", 98_000_000],
+      ["P7dR8mSH", "fabric-api", "Fabric API", "Lightweight and modular API for Fabric mods.", "modmuss50", 120_000_000],
+      ["YL57xq9U", "iris", "Iris Shaders", "A modern shaders mod compatible with existing shader packs.", "coderbot", 52_000_000],
+      ["gvQqBUqZ", "lithium", "Lithium", "A Fabric mod which optimizes many areas of the game.", "jellysquid3", 60_000_000],
+    ].map(([id, slug, name, summary, author, downloads]) => ({
+      id: id as string, slug: slug as string, name: name as string, summary: summary as string, author: author as string,
+      downloads: downloads as number, logoUrl: null, categories: ["optimization"], url: `https://modrinth.com/mod/${slug as string}`,
+    }));
+    const q = p.query.trim().toLowerCase();
+    const projects = all.filter((m) => !q || m.name.toLowerCase().includes(q));
+    return { projects: p.page ? [] : projects, total: projects.length };
+  },
+  mrListVersions: async (_project: string, mcVersion?: string, loader?: Loader): Promise<MrVersion[]> => {
+    await sleep(150);
+    const v = mcVersion ?? "1.21.1";
+    return [{ id: "v1", name: "1.0.0", versionNumber: "1.0.0", releaseType: "release", date: "2025-01-01T00:00:00Z", gameVersions: [v], loaders: [loader ?? "fabric"], fileName: "mod-1.0.0.jar", size: 1_200_000 }];
+  },
+  mrInstall: async (_instanceId: string, project: string, _version: string | undefined, _kind: CfKind): Promise<MrInstallOut> => {
+    await sleep(600);
+    return { installed: [project], failed: [] };
+  },
+  mrInstallModpack: async (_project: string, _version?: string, name?: string): Promise<ModpackInstallResult> => {
+    await sleep(600);
+    const inst = { ...mockInstances[0]!, id: `mr-${Date.now()}`, name: name || "Modrinth pack" };
+    mockInstances = [...mockInstances, inst];
+    return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [] };
+  },
+  chatSend: async (username: string, text: string): Promise<void> => {
+    mockChat.push({ id: ++mockChatId, mine: true, kind: "text", createdAt: Date.now() / 1000, text, with: username });
+  },
+  chatConversation: async (username: string, after: number): Promise<ChatMessage[]> => {
+    if (!mockChat.some((m) => m.with === username)) {
+      mockChat.push({ id: ++mockChatId, mine: false, kind: "text", createdAt: Date.now() / 1000 - 60, text: "Hola! Conectate que jugamos", with: username });
+    }
+    return mockChat.filter((m) => m.with === username && m.id > after).map(({ with: _w, ...m }) => m);
+  },
+  chatUnread: async (): Promise<Unread[]> => [],
+  sharePreview: async (_instanceId: string): Promise<RecipeBuild> => ({
+    recipe: { name: "Mi pack", mcVersion: "1.21.1", loader: "fabric", loaderVersion: null, mods: [{ source: "modrinth", kind: "mods", id: "AANobbMI", file: "v1", name: "Sodium" }] },
+    untracked: 1,
+  }),
+  shareSend: async (instanceId: string, username: string): Promise<RecipeBuild> => {
+    const b = await (async () => ({
+      recipe: { name: "Mi pack", mcVersion: "1.21.1", loader: "fabric", loaderVersion: null, mods: [{ source: "modrinth" as const, kind: "mods" as const, id: "AANobbMI", file: "v1", name: "Sodium" }] },
+      untracked: 1,
+    }))();
+    void instanceId;
+    mockChat.push({ id: ++mockChatId, mine: true, kind: "instance", createdAt: Date.now() / 1000, instance: b.recipe, with: username });
+    return b;
+  },
+  shareInstall: async (recipe: SharedInstance): Promise<RecipeInstall> => {
+    await sleep(700);
+    const inst = { ...mockInstances[0]!, id: `share-${Date.now()}`, name: recipe.name };
+    mockInstances = [...mockInstances, inst];
+    return { instanceId: inst.id, installed: recipe.mods.length, failed: [] };
+  },
+  skinGet: async (): Promise<SkinInfo | null> => {
+    try {
+      const d = window.sessionStorage.getItem("mockLitoralSkin");
+      return d ? { model: "classic", dataUrl: d } : null;
+    } catch {
+      return null;
+    }
+  },
+  skinSet: async (_path: string, _model: "classic" | "slim"): Promise<void> => {
+    await sleep(300);
+  },
+  skinRemove: async (): Promise<void> => {
+    try {
+      window.sessionStorage.removeItem("mockLitoralSkin");
+    } catch {
+      /* ignore */
+    }
+  },
   cfKeyStatus: mockCf.keyStatus,
   cfSetKey: mockCf.setKey,
   cfSearch: mockCf.search,
@@ -679,6 +771,22 @@ const real = {
   litoralLogin: (server: string, username: string, password: string) =>
     tauriInvoke<LitoralAccount>("litoral_login", { server, username, password }),
   litoralLogout: () => tauriInvoke<void>("litoral_logout"),
+  mrSearch: (p: CfSearchParams) => tauriInvoke<MrSearchResult>("mr_search", { ...p }),
+  mrListVersions: (project: string, mcVersion?: string, loader?: Loader) =>
+    tauriInvoke<MrVersion[]>("mr_list_versions", { project, mcVersion, loader }),
+  mrInstall: (instanceId: string, project: string, version: string | undefined, kind: CfKind) =>
+    tauriInvoke<MrInstallOut>("mr_install", { instanceId, project, version, kind }),
+  mrInstallModpack: (project: string, version?: string, name?: string) =>
+    tauriInvoke<ModpackInstallResult>("mr_install_modpack", { project, version, name }),
+  chatSend: (username: string, text: string) => tauriInvoke<void>("chat_send", { username, text }),
+  chatConversation: (username: string, after: number) => tauriInvoke<ChatMessage[]>("chat_conversation", { with: username, after }),
+  chatUnread: () => tauriInvoke<Unread[]>("chat_unread"),
+  sharePreview: (instanceId: string) => tauriInvoke<RecipeBuild>("share_preview", { instanceId }),
+  shareSend: (instanceId: string, username: string) => tauriInvoke<RecipeBuild>("share_send", { instanceId, username }),
+  shareInstall: (recipe: SharedInstance) => tauriInvoke<RecipeInstall>("share_install", { recipe }),
+  skinGet: () => tauriInvoke<SkinInfo | null>("skin_get"),
+  skinSet: (path: string, model: "classic" | "slim") => tauriInvoke<void>("skin_set", { path, model }),
+  skinRemove: () => tauriInvoke<void>("skin_remove"),
   cfSetKey: (key: string) => tauriInvoke<void>("cf_set_key", { key }),
   cfSearch: (p: CfSearchParams) => tauriInvoke<CfSearchResult>("cf_search", { ...p }),
   cfListFiles: (projectId: number, mcVersion?: string, loader?: Loader) =>
@@ -802,6 +910,19 @@ export const ipc = {
   /** `server` can be just a domain. The password is sent once and never stored. */
   litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
   litoralLogout: wrap(() => backend().litoralLogout()),
+  mrSearch: wrap((p: CfSearchParams) => backend().mrSearch(p)),
+  mrListVersions: wrap((project: string, mcVersion?: string, loader?: Loader) => backend().mrListVersions(project, mcVersion, loader)),
+  mrInstall: wrap((instanceId: string, project: string, version: string | undefined, kind: CfKind) => backend().mrInstall(instanceId, project, version, kind)),
+  mrInstallModpack: wrap((project: string, version?: string, name?: string) => backend().mrInstallModpack(project, version, name)),
+  chatSend: wrap((username: string, text: string) => backend().chatSend(username, text)),
+  chatConversation: wrap((username: string, after: number) => backend().chatConversation(username, after)),
+  chatUnread: wrap(() => backend().chatUnread()),
+  sharePreview: wrap((instanceId: string) => backend().sharePreview(instanceId)),
+  shareSend: wrap((instanceId: string, username: string) => backend().shareSend(instanceId, username)),
+  shareInstall: wrap((recipe: SharedInstance) => backend().shareInstall(recipe)),
+  skinGet: wrap(() => backend().skinGet()),
+  skinSet: wrap((path: string, model: "classic" | "slim") => backend().skinSet(path, model)),
+  skinRemove: wrap(() => backend().skinRemove()),
   cfKeyStatus: wrap(() => backend().cfKeyStatus()),
   /** Validates online and stores the key in the backend. The key never touches web storage. */
   cfSetKey: wrap((key: string) => backend().cfSetKey(key)),

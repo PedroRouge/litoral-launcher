@@ -1121,3 +1121,132 @@ pub async fn game_invite_dismiss(app: &AppHandle, id: i64) -> Result<(), String>
     let http = yggdrasil::http_client().map_err(err)?;
     launcher_core::friends::dismiss_game_invite(&http, &a, id).await.map_err(err)
 }
+
+// ---------------------------------------------------------------------------
+// Modrinth catalog
+// ---------------------------------------------------------------------------
+
+fn core_kind(kind: CfKind) -> launcher_core::CfKind {
+    match kind {
+        CfKind::Mods => launcher_core::CfKind::Mods,
+        CfKind::Modpacks => launcher_core::CfKind::Modpacks,
+        CfKind::ResourcePacks => launcher_core::CfKind::ResourcePacks,
+        CfKind::Shaders => launcher_core::CfKind::Shaders,
+    }
+}
+
+fn core_sort(sort: CfSort) -> launcher_core::CfSort {
+    match sort {
+        CfSort::Featured => launcher_core::CfSort::Featured,
+        CfSort::Popularity => launcher_core::CfSort::Popularity,
+        CfSort::Updated => launcher_core::CfSort::Updated,
+        CfSort::Name => launcher_core::CfSort::Name,
+        CfSort::Downloads => launcher_core::CfSort::Downloads,
+    }
+}
+
+pub async fn mr_search(
+    app: &AppHandle,
+    kind: CfKind,
+    query: &str,
+    mc_version: Option<&str>,
+    loader: Option<Loader>,
+    sort: CfSort,
+    page: u32,
+) -> Result<launcher_core::curseforge::MrSearchResult, String> {
+    core(app).mr_search(core_kind(kind), query, mc_version, core_loader_opt(loader), core_sort(sort), page).await.map_err(err)
+}
+
+pub async fn mr_list_versions(app: &AppHandle, project: &str, mc_version: Option<&str>, loader: Option<Loader>) -> Result<Vec<launcher_core::curseforge::MrVersion>, String> {
+    core(app).mr_list_versions(project, mc_version, core_loader_opt(loader)).await.map_err(err)
+}
+
+pub async fn mr_install(app: &AppHandle, instance_id: &str, project: &str, version: Option<String>, kind: CfKind) -> Result<crate::model::MrInstallOut, String> {
+    let c = core(app);
+    let (id, project) = (instance_id.to_string(), project.to_string());
+    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+        c.mr_install(&id, &project, version.as_deref(), core_kind(kind), Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(instance_id.to_string()), "Installed");
+    Ok(crate::model::MrInstallOut {
+        installed: r.installed.into_iter().map(|m| m.name).collect(),
+        failed: r.failed_files.into_iter().map(|f| format!("{}: {}", f.name, f.reason)).collect(),
+    })
+}
+
+pub async fn mr_install_modpack(app: &AppHandle, project: String, version: Option<String>, name: Option<String>) -> Result<ModpackInstallResult, String> {
+    let c = core(app);
+    let r = with_install_progress(app, None, true, |tx| async move {
+        c.mr_install_modpack(&project, version.as_deref(), name.as_deref(), Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(r.instance.id.clone()), "Modpack installed");
+    Ok(modpack_result(r))
+}
+
+// ---------------------------------------------------------------------------
+// Chat, sharing and skin
+// ---------------------------------------------------------------------------
+
+pub async fn chat_send(app: &AppHandle, username: String, text: String) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::send_text(&http, &a, &username, &text).await.map_err(err)
+}
+
+pub async fn chat_conversation(app: &AppHandle, with: String, after: i64) -> Result<Vec<launcher_core::friends::ChatMessage>, String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::conversation(&http, &a, &with, after).await.map_err(err)
+}
+
+/// Empty without an account, so the UI can poll without caring.
+pub async fn chat_unread(app: &AppHandle) -> Result<Vec<launcher_core::friends::Unread>, String> {
+    let Some(a) = friends_account(app).await? else { return Ok(Vec::new()) };
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::unread(&http, &a).await.map_err(err)
+}
+
+pub async fn share_preview(app: &AppHandle, instance_id: &str) -> Result<launcher_core::share::RecipeBuild, String> {
+    core(app).share_build(instance_id).await.map_err(err)
+}
+
+pub async fn share_send(app: &AppHandle, instance_id: &str, username: String) -> Result<launcher_core::share::RecipeBuild, String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    let built = core(app).share_build(instance_id).await.map_err(err)?;
+    launcher_core::friends::send_instance(&http, &a, &username, &built.recipe).await.map_err(err)?;
+    Ok(built)
+}
+
+pub async fn share_install(app: &AppHandle, recipe: launcher_core::share::SharedInstance) -> Result<launcher_core::share::RecipeInstall, String> {
+    ensure_catalog(app).await;
+    let c = core(app);
+    let r = with_install_progress(app, None, false, |tx| async move { c.share_install(&recipe, Some(tx)).await }).await?;
+    emit_done(app, Some(r.instance_id.clone()), "Instance installed");
+    Ok(r)
+}
+
+pub async fn skin_get(app: &AppHandle) -> Result<Option<launcher_core::friends::SkinInfo>, String> {
+    let Some(a) = friends_account(app).await? else { return Ok(None) };
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::skin_get(&http, &a).await.map_err(err)
+}
+
+pub async fn skin_set(app: &AppHandle, path: String, model: String) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    let meta = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
+    if meta.len() > 16 * 1024 {
+        return Err("The skin file is larger than 16 KB.".into());
+    }
+    let png = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+    launcher_core::friends::skin_put(&http, &a, &png, &model).await.map_err(err)
+}
+
+pub async fn skin_remove(app: &AppHandle) -> Result<(), String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::skin_remove(&http, &a).await.map_err(err)
+}

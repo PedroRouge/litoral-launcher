@@ -17,6 +17,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://www.curseforge.com/**" },
+        { "url": "https://modrinth.com/**" },
         { "url": "https://console.curseforge.com/" },
         { "url": "https://console.curseforge.com/**" },
         { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/" },

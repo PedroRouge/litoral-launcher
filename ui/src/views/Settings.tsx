@@ -5,7 +5,8 @@ import { Button, Segmented, Toggle } from "../components/glass/Glass";
 import { useLauncher } from "../hooks/useLauncher";
 import { useUpdater } from "../hooks/useUpdater";
 import { JVM_PRESETS, ipc, toAppError } from "../lib/ipc";
-import type { JvmPreset } from "../lib/types";
+import type { JvmPreset, SkinInfo } from "../lib/types";
+import { SkinHead } from "../components/glass/Sidebar";
 import { useLanguage, tx } from "../lib/language";
 
 export function SettingsView() {
@@ -51,6 +52,8 @@ export function SettingsView() {
       </header>
 
       <div className="stack">
+        <SkinSection />
+
         <section className="group enter" style={{ "--i": 1 } as CSSProperties} aria-labelledby="g-language">
           <h2 id="g-language">{tx(language, "Language", "Idioma")}</h2>
           <div className="row">
@@ -233,6 +236,75 @@ function AboutGroup() {
         </span>
       </div>
       <p className="about-legal">{tx(language, "Litoral Launcher is an independent project, not affiliated with Mojang or Microsoft. Minecraft is a trademark of Mojang Studios.", "Litoral Launcher es un proyecto independiente, sin relación con Mojang ni Microsoft. Minecraft es una marca de Mojang Studios.")}</p>
+    </section>
+  );
+}
+
+function SkinSection() {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const { litoral, refreshSkin } = useLauncher();
+  const [skin, setSkin] = useState<SkinInfo | null>(null);
+  const [model, setModel] = useState<"classic" | "slim">("classic");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!litoral) return;
+    ipc.skinGet().then((s) => { setSkin(s); if (s) setModel(s.model); }, () => undefined);
+  }, [litoral]);
+
+  if (!litoral) return null;
+
+  const choose = async () => {
+    const path = await ipc.pick("file", "", ["png"]);
+    if (!path) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await ipc.skinSet(path, model);
+      setSkin(await ipc.skinGet());
+      refreshSkin();
+      setNote({ tone: "ok", text: t("Skin updated.", "Skin actualizada.") });
+    } catch (e) {
+      setNote({ tone: "err", text: toAppError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await ipc.skinRemove();
+      setSkin(null);
+      refreshSkin();
+      setNote({ tone: "ok", text: t("Skin removed.", "Skin quitada.") });
+    } catch (e) {
+      setNote({ tone: "err", text: toAppError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="group enter" style={{ "--i": 1 } as CSSProperties} aria-labelledby="g-skin">
+      <h2 id="g-skin">{t("Skin", "Skin")}</h2>
+      <div className="row">
+        <SkinHead name={litoral.name} size={48} skin={skin?.dataUrl ?? null} />
+        <div className="row-main">
+          <p className="friend-sub">{t("A 64x64 PNG of up to 16 KB. Other players see it in game.", "Un PNG de 64x64 de hasta 16 KB. Los demás jugadores la ven en el juego.")}</p>
+          <div className="row">
+            <select className="input" value={model} aria-label={t("Arm model", "Modelo de brazos")} onChange={(e) => setModel(e.target.value as "classic" | "slim")}>
+              <option value="classic">{t("Classic (wide arms)", "Clásico (brazos anchos)")}</option>
+              <option value="slim">{t("Slim (thin arms)", "Delgado (brazos finos)")}</option>
+            </select>
+            <Button variant="primary" disabled={busy} onClick={() => void choose()}>{t("Choose PNG", "Elegir PNG")}</Button>
+            {skin && <Button variant="ghost" disabled={busy} onClick={() => void remove()}>{t("Remove", "Quitar")}</Button>}
+          </div>
+          {note && <p className={note.tone === "err" ? "form-err" : "friend-sub"} role={note.tone === "err" ? "alert" : "status"}>{note.text}</p>}
+        </div>
+      </div>
     </section>
   );
 }

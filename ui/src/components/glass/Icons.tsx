@@ -180,3 +180,9 @@ export const ServerIcon = (p: P) => (
     <path d="M7 7.25h.01M7 16.75h.01" />
   </svg>
 );
+
+export const ShareIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6" />
+  </svg>
+);

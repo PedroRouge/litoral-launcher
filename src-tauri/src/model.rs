@@ -381,3 +381,11 @@ pub struct JavaPrefetch {
     pub major: u32,
     pub message: String,
 }
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MrInstallOut {
+    /// Names of what was installed (the mod and its required dependencies).
+    pub installed: Vec<String>,
+    pub failed: Vec<String>,
+}

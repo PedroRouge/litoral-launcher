@@ -9,6 +9,7 @@ const PAGE: u32 = 20;
 const MAX_DEPS: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MrProject {
     pub id: String,
     pub slug: String,
@@ -22,12 +23,14 @@ pub struct MrProject {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MrSearchResult {
     pub projects: Vec<MrProject>,
     pub total: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MrVersion {
     pub id: String,
     pub name: String,

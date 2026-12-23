@@ -477,3 +477,81 @@ pub async fn backup_restore(app: AppHandle, state: State<'_, AppState>, id: Stri
 pub async fn backup_delete(app: AppHandle, id: String, backup: String) -> CmdResult<()> {
     bridge::backup_delete(&app, &id, &backup).await
 }
+
+// ----- Modrinth -----
+
+#[tauri::command]
+pub async fn mr_search(
+    app: AppHandle,
+    kind: CfKind,
+    query: String,
+    mc_version: Option<String>,
+    loader: Option<Loader>,
+    sort: CfSort,
+    page: u32,
+) -> CmdResult<launcher_core::curseforge::MrSearchResult> {
+    bridge::mr_search(&app, kind, query.trim(), mc_version.as_deref(), loader, sort, page).await
+}
+
+#[tauri::command]
+pub async fn mr_list_versions(app: AppHandle, project: String, mc_version: Option<String>, loader: Option<Loader>) -> CmdResult<Vec<launcher_core::curseforge::MrVersion>> {
+    bridge::mr_list_versions(&app, &project, mc_version.as_deref(), loader).await
+}
+
+#[tauri::command]
+pub async fn mr_install(app: AppHandle, state: State<'_, AppState>, instance_id: String, project: String, version: Option<String>, kind: CfKind) -> CmdResult<crate::model::MrInstallOut> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::mr_install(&app, &instance_id, &project, version, kind).await
+}
+
+#[tauri::command]
+pub async fn mr_install_modpack(app: AppHandle, project: String, version: Option<String>, name: Option<String>) -> CmdResult<ModpackInstallResult> {
+    bridge::mr_install_modpack(&app, project, version, name).await
+}
+
+// ----- chat, sharing, skin -----
+
+#[tauri::command]
+pub async fn chat_send(app: AppHandle, username: String, text: String) -> CmdResult<()> {
+    bridge::chat_send(&app, username, text).await
+}
+
+#[tauri::command]
+pub async fn chat_conversation(app: AppHandle, with: String, after: i64) -> CmdResult<Vec<launcher_core::friends::ChatMessage>> {
+    bridge::chat_conversation(&app, with, after).await
+}
+
+#[tauri::command]
+pub async fn chat_unread(app: AppHandle) -> CmdResult<Vec<launcher_core::friends::Unread>> {
+    bridge::chat_unread(&app).await
+}
+
+#[tauri::command]
+pub async fn share_preview(app: AppHandle, instance_id: String) -> CmdResult<launcher_core::share::RecipeBuild> {
+    bridge::share_preview(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn share_send(app: AppHandle, instance_id: String, username: String) -> CmdResult<launcher_core::share::RecipeBuild> {
+    bridge::share_send(&app, &instance_id, username).await
+}
+
+#[tauri::command]
+pub async fn share_install(app: AppHandle, recipe: launcher_core::share::SharedInstance) -> CmdResult<launcher_core::share::RecipeInstall> {
+    bridge::share_install(&app, recipe).await
+}
+
+#[tauri::command]
+pub async fn skin_get(app: AppHandle) -> CmdResult<Option<launcher_core::friends::SkinInfo>> {
+    bridge::skin_get(&app).await
+}
+
+#[tauri::command]
+pub async fn skin_set(app: AppHandle, path: String, model: String) -> CmdResult<()> {
+    bridge::skin_set(&app, path, model).await
+}
+
+#[tauri::command]
+pub async fn skin_remove(app: AppHandle) -> CmdResult<()> {
+    bridge::skin_remove(&app).await
+}

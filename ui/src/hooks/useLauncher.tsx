@@ -70,6 +70,8 @@ interface LauncherCtx {
   litoral: LitoralAccount | null;
   /** PNG data URL of the signed-in Litoral account's skin, for the profile head. */
   litoralSkin: string | null;
+  /** Reloads the skin shown in the profile head (after changing it in the launcher). */
+  refreshSkin: () => void;
   /** Friends of the signed-in Litoral account; null until loaded or when signed out. */
   friends: FriendsState | null;
   /** Reloads friends and requests, and returns the fresh list. */
@@ -432,6 +434,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const refreshSkin = useCallback(() => {
+    ipc.litoralSkin().then(setLitoralSkin, () => undefined);
+  }, []);
+
   // The skin is set on the website, so look again when the account changes and whenever the window regains focus.
   useEffect(() => {
     if (!litoral) {
@@ -509,12 +515,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending],
   );
 

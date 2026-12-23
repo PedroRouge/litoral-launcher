@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
+import { ChatDialog } from "../components/cf/ChatDialog";
 import { Button } from "../components/glass/Glass";
 import { SkinHead } from "../components/glass/Sidebar";
 import { useLauncher } from "../hooks/useLauncher";
@@ -39,7 +40,7 @@ function lastSeen(language: ReturnType<typeof useLanguage>["language"], seconds:
   return tx(language, `Last seen ${Math.round(hours / 24)} days ago`, `Visto hace ${Math.round(hours / 24)} días`);
 }
 
-function FriendRow({ f, onRemove, onInvite }: { f: Friend; onRemove: () => void; onInvite?: () => void }) {
+function FriendRow({ f, onRemove, onInvite, onChat, unread }: { f: Friend; onRemove: () => void; onInvite?: () => void; onChat?: () => void; unread?: number }) {
   const { language } = useLanguage();
   const status = !f.online ? "offline" : f.status === "away" ? "away" : "online";
   const sub = f.online
@@ -53,6 +54,11 @@ function FriendRow({ f, onRemove, onInvite }: { f: Friend; onRemove: () => void;
         <span className="friend-sub">{sub}</span>
       </span>
       <i className="friend-dot" data-s={status} aria-hidden="true" />
+      {onChat && (
+        <Button onClick={onChat} aria-label={tx(language, `Chat with ${f.username}`, `Chat con ${f.username}`)}>
+          Chat{unread ? <span className="chat-badge" aria-label={tx(language, `${unread} unread`, `${unread} sin leer`)}>{unread}</span> : null}
+        </Button>
+      )}
       {onInvite && f.online && <Button variant="primary" onClick={onInvite}>{tx(language, "Invite", "Invitar")}</Button>}
       <Button variant="ghost" onClick={onRemove} aria-label={tx(language, `Remove ${f.username}`, `Quitar a ${f.username}`)}>
         {tx(language, "Remove", "Quitar")}
@@ -74,6 +80,18 @@ export function FriendsView() {
   const [address, setAddress] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [invites, setInvites] = useState<GameInvite[]>([]);
+  const [chatWith, setChatWith] = useState<string | null>(null);
+  const [unread, setUnread] = useState<Record<string, number>>({});
+
+  // Unread messages are checked while this tab is open (and again when a chat closes).
+  useEffect(() => {
+    if (!litoral) return;
+    let alive = true;
+    const load = () => ipc.chatUnread().then((l) => alive && setUnread(Object.fromEntries(l.map((u) => [u.username, u.count]))), () => undefined);
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [litoral, chatWith]);
 
   // Invitations from friends are checked while this tab is open.
   useEffect(() => {
@@ -279,14 +297,14 @@ export function FriendsView() {
         {online.length > 0 && (
           <section className="friends-group">
             <h2>{t("Online", "En línea")}</h2>
-            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
+            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
           </section>
         )}
 
         {offline.length > 0 && (
           <section className="friends-group">
             <h2>{t("Offline", "Desconectados")}</h2>
-            <ul>{offline.map((f) => <FriendRow key={f.username} f={f} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} />)}</ul>
+            <ul>{offline.map((f) => <FriendRow key={f.username} f={f} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} />)}</ul>
           </section>
         )}
 
@@ -312,6 +330,7 @@ export function FriendsView() {
           </section>
         )}
       </div>
+    {chatWith && <ChatDialog friend={chatWith} onClose={() => setChatWith(null)} />}
     </div>
   );
 }
