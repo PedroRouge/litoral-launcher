@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatClock, formatDecimal, formatGb } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
@@ -23,6 +23,23 @@ export function ServerPanel({ s }: { s: ServerInfo }) {
   const [busy, setBusy] = useState(false);
   const [copying, setCopying] = useState(false);
 
+  const panel = useRef<HTMLElement>(null);
+  /** The button that asked for the open confirmation (`data-act` value). */
+  const origin = useRef<string | null>(null);
+
+  // Closing a confirmation removes the focused button: hand focus back to where it came from.
+  useEffect(() => {
+    if (confirm || !origin.current) return;
+    const button = panel.current?.querySelector<HTMLElement>(`[data-act="${origin.current}"]`);
+    (button ?? panel.current)?.focus();
+    origin.current = null;
+  }, [confirm]);
+
+  const ask = (name: string, action: PlayerAction) => {
+    origin.current = `${name}:${action === "kick" ? "kick" : "rank"}`;
+    setConfirm({ name, action });
+  };
+
   const load = useCallback(async () => {
     try {
       setStats(await ipc.serverStats(s.id));
@@ -43,6 +60,8 @@ export function ServerPanel({ s }: { s: ServerInfo }) {
     setActionError(null);
     try {
       await ipc.serverPlayerAction(s.id, action, name);
+      // A kicked player's row is about to leave: keep focus on the panel.
+      if (action === "kick") origin.current = "panel";
       setConfirm(null);
       // The server takes a moment to write the change down.
       window.setTimeout(() => void load(), 600);
@@ -99,7 +118,7 @@ export function ServerPanel({ s }: { s: ServerInfo }) {
   };
 
   return (
-    <section className="srv-panel" aria-label={t(`Live status of ${s.name}`, `Estado en vivo de ${s.name}`)}>
+    <section ref={panel} tabIndex={-1} className="srv-panel" aria-label={t(`Live status of ${s.name}`, `Estado en vivo de ${s.name}`)}>
       <dl className="srv-vitals">
         <div>
           <dt>{t("Memory", "Memoria")}</dt>
@@ -141,12 +160,12 @@ export function ServerPanel({ s }: { s: ServerInfo }) {
                   <span className="srv-player-actions">
                     <span>{question[asking](p.name)}</span>
                     <Button variant={asking === "kick" ? "danger" : "primary"} disabled={busy} onClick={() => void act(asking, p.name)}>{verb[asking]}</Button>
-                    <Button onClick={() => setConfirm(null)}>{t("Cancel", "Cancelar")}</Button>
+                    <Button autoFocus onClick={() => setConfirm(null)}>{t("Cancel", "Cancelar")}</Button>
                   </span>
                 ) : (
                   <span className="srv-player-actions">
-                    <Button aria-label={`${verb[rank]}: ${p.name}`} onClick={() => setConfirm({ name: p.name, action: rank })}>{verb[rank]}</Button>
-                    <Button aria-label={`${verb.kick}: ${p.name}`} onClick={() => setConfirm({ name: p.name, action: "kick" })}>{verb.kick}</Button>
+                    <Button data-act={`${p.name}:rank`} aria-label={`${verb[rank]}: ${p.name}`} onClick={() => ask(p.name, rank)}>{verb[rank]}</Button>
+                    <Button data-act={`${p.name}:kick`} aria-label={`${verb.kick}: ${p.name}`} onClick={() => ask(p.name, "kick")}>{verb.kick}</Button>
                   </span>
                 )}
               </li>

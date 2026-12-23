@@ -50,7 +50,7 @@ async fn copy(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static str) -
     let made = match status.as_str() {
         "" | "stopped" => zip(app, id, worlds, reason).await,
         "running" if !requested && !servers(app).quitting.load(Ordering::SeqCst) => copy_live(app, id, worlds, reason).await,
-        _ => return Err("The server is starting or stopping: wait a moment and try again".into()),
+        _ => return Err(say(app, "The server is starting or stopping: wait a moment and try again", "El servidor está iniciando o deteniéndose: esperá un momento y volvé a intentar")),
     };
     record(app, id, made)
 }
@@ -72,7 +72,7 @@ async fn copy_live(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static s
                 let _ = store.delete_backup(&b.id);
             }
         }
-        return Err(launcher_core::Error::Invalid("the server stopped during the copy, which was discarded".into()));
+        return Err(launcher_core::Error::Invalid("stopped_during_copy: the server stopped during the copy, which was discarded".into()));
     }
     Ok(made)
 }
@@ -92,22 +92,25 @@ fn record(app: &AppHandle, id: &str, made: Result<Vec<crate::model::WorldBackup>
             Ok(list)
         }
         Err(e) => {
-            let text = readable(app, e.to_string());
+            let detail = e.to_string();
+            let text = readable(app, &detail);
             with_entry(app, id, |entry| entry.copy_error = Some(text.clone()));
-            push_log(app, id, say(app, format!("[launcher] World copy failed: {text}"), format!("[launcher] No se pudo copiar el mundo: {text}")), "error");
+            push_log(app, id, say(app, format!("[launcher] World copy failed: {detail}"), format!("[launcher] No se pudo copiar el mundo: {detail}")), "error");
             Err(text)
         }
     }
 }
 
-/// The two failures a player can act on, in their language.
-fn readable(app: &AppHandle, error: String) -> String {
+/// What the panel says about a failed copy; the console keeps the technical detail.
+fn readable(app: &AppHandle, error: &str) -> String {
     if error.contains("disk_full") {
         say(app, "Not enough free disk space for the world copy. Free up some space.", "No hay espacio libre en el disco para copiar el mundo. Liberá espacio.")
     } else if error.contains("save_timeout") {
         say(app, "The server did not confirm the save, so the world was not copied.", "El servidor no confirmó el guardado, así que no se copió el mundo.")
+    } else if error.contains("stopped_during_copy") {
+        say(app, "The server stopped during the copy, so it was discarded.", "El servidor se detuvo durante la copia, así que se descartó.")
     } else {
-        error
+        say(app, "The world could not be copied. Check the console.", "No se pudo copiar el mundo. Mirá la consola.")
     }
 }
 
@@ -162,14 +165,14 @@ pub async fn after_stop(app: &AppHandle, id: &str) {
 }
 
 pub async fn copy_world(app: &AppHandle, id: &str, world: String) -> Result<crate::model::WorldBackup, String> {
-    copy(app, id, Worlds::One(world), "manual").await?.pop().ok_or_else(|| "no world was copied".to_string())
+    copy(app, id, Worlds::One(world), "manual").await?.pop().ok_or_else(|| say(app, "No world was copied", "No se copió ningún mundo"))
 }
 
 /// How many worlds were copied.
 pub async fn copy_all(app: &AppHandle, id: &str) -> Result<u32, String> {
     let made = copy(app, id, Worlds::All, "manual").await?;
     if made.is_empty() {
-        return Err("This server has no world yet".into());
+        return Err(say(app, "This server has no world yet", "Este servidor todavía no tiene mundo"));
     }
     Ok(u32::try_from(made.len()).unwrap_or(u32::MAX))
 }
