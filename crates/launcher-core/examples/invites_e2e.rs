@@ -45,7 +45,7 @@ async fn main() {
         })
     });
     let api = launcher_core::localapi::start(handler).await.expect("api");
-    let session = OfflineAuth::new("E2E".into()).unwrap().authenticate().await.unwrap();
+    let session = OfflineAuth::new("E2E").unwrap().authenticate().await.unwrap();
     let (ltx, mut lrx) = mpsc::unbounded_channel();
     let game = core.launch_with(&inst.id, session, api.jvm_args(), ltx).await.expect("launch");
     println!("game started, pid {}", game.pid());
