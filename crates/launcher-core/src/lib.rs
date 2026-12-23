@@ -7,6 +7,7 @@ pub mod download;
 pub mod error;
 pub mod friends;
 pub mod hosting;
+pub mod tunnel;
 pub mod instance;
 pub mod java;
 pub mod jvm_flags;
