@@ -224,7 +224,9 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 export function Sidebar() {
   const { view, setView, accounts, launch, litoral, useLitoral } = useLauncher();
   const { language } = useLanguage();
-  const [open, setOpen] = useState(false);
+  // First run with no account at all: show where to sign in or pick a name.
+  const [open, setOpen] = useState(() => !accounts.active && !useLitoral);
+  const who = useLitoral && litoral ? litoral.name : accounts.active;
   const profileBtn = useRef<HTMLButtonElement>(null);
   const close = useCallback((refocus = true) => {
     setOpen(false);
@@ -265,10 +267,10 @@ export function Sidebar() {
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
-          <SkinHead name={useLitoral && litoral ? litoral.name : accounts.active} />
+          {who ? <SkinHead name={who} /> : <span className="skin skin-empty" aria-hidden="true" />}
           <span className="profile-text">
-            <strong>{useLitoral && litoral ? litoral.name : accounts.active}</strong>
-            <span className="profile-state"><i data-online={useLitoral && litoral ? "true" : undefined} /> {useLitoral && litoral ? "Litoral" : tx(language, "Offline", "Sin conexión")}</span>
+            <strong>{who || tx(language, "Sign in", "Iniciar sesión")}</strong>
+            <span className="profile-state"><i data-online={useLitoral && litoral ? "true" : undefined} /> {useLitoral && litoral ? "Litoral" : who ? tx(language, "Offline", "Sin conexión") : tx(language, "No account", "Sin cuenta")}</span>
           </span>
           <ChevronUpDown className="profile-chev" />
         </button>

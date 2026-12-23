@@ -1,8 +1,7 @@
-import type { CSSProperties, FormEvent, ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
 import { ExternalLink } from "../components/cf/ExternalLink";
 import { Button, Segmented, Toggle } from "../components/glass/Glass";
-import { EyeIcon, EyeOffIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
 import { useUpdater } from "../hooks/useUpdater";
 import { JVM_PRESETS, ipc, toAppError } from "../lib/ipc";
@@ -10,34 +9,9 @@ import type { JvmPreset } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
 export function SettingsView() {
-  const { settings, updateSettings, notify, cfConnected, setCfConnected } = useLauncher();
+  const { settings, updateSettings, notify } = useLauncher();
   const { language, setLanguage } = useLanguage();
   const [javaError, setJavaError] = useState<string | null>(null);
-  // The key lives only in this field until Save; it is cleared right after and never stored in the webview.
-  const [cfKey, setCfKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [cfBusy, setCfBusy] = useState(false);
-  const [cfError, setCfError] = useState<string | null>(null);
-
-  const saveKey = async (e: FormEvent) => {
-    e.preventDefault();
-    const k = cfKey.trim();
-    if (!k || cfBusy) return;
-    setCfBusy(true);
-    setCfError(null);
-    try {
-      await ipc.cfSetKey(k);
-      setCfKey("");
-      setShowKey(false);
-      setCfConnected(true);
-      notify(tx(language, "CurseForge connected", "CurseForge conectado"));
-    } catch (x) {
-      setCfError(toAppError(x).message);
-    } finally {
-      setCfBusy(false);
-    }
-  };
-
   // Validate the Java path as it is typed (debounced); empty means automatic.
   useEffect(() => {
     let alive = true;
@@ -112,52 +86,6 @@ export function SettingsView() {
           </div>
         </section>
 
-        <section className="group enter" style={{ "--i": 2 } as CSSProperties} aria-labelledby="g-cf">
-          <h2 id="g-cf">CurseForge</h2>
-          <form className="row row-top" onSubmit={(e) => void saveKey(e)}>
-            <span className="row-text">
-              <b id="l-cf">{tx(language, "API key", "Clave de API")} <span className="cf-status" data-on={cfConnected === true} role="status">{cfConnected === null ? tx(language, "Checking", "Verificando") : cfConnected ? tx(language, "Connected", "Conectado") : tx(language, "No key", "Sin clave")}</span></b>
-              <small>
-                {tx(language,
-                  "Powers the mod and modpack catalog. It is stored by the launcher, never shown again, and can also come from the CURSEFORGE_API_KEY environment variable.",
-                  "Habilita el catálogo de mods y modpacks. El launcher la guarda, no se vuelve a mostrar y también puede venir de la variable de entorno CURSEFORGE_API_KEY.")}{" "}
-                <ExternalLink href="https://console.curseforge.com/">{tx(language, "Get a free key", "Conseguir una clave gratis")}</ExternalLink>
-              </small>
-            </span>
-            <div className="path-col">
-              <div className="path-ctl">
-                <div className="key-field">
-                  <input
-                    className="input mono"
-                    type={showKey ? "text" : "password"}
-                    value={cfKey}
-                    onChange={(e) => { setCfKey(e.target.value); setCfError(null); }}
-                    placeholder={cfConnected ? tx(language, "Paste a new key to replace it", "Pegá una clave nueva para reemplazarla") : tx(language, "Paste your API key", "Pegá tu clave de API")}
-                    aria-labelledby="l-cf"
-                    aria-invalid={cfError ? true : undefined}
-                    aria-describedby={cfError ? "cf-err" : undefined}
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    name="curseforge-api-key"
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn key-eye"
-                    aria-label={showKey ? tx(language, "Hide key", "Ocultar clave") : tx(language, "Show key", "Mostrar clave")}
-                    aria-pressed={showKey}
-                    onClick={() => setShowKey((v) => !v)}
-                  >
-                    {showKey ? <EyeOffIcon width={16} height={16} /> : <EyeIcon width={16} height={16} />}
-                  </button>
-                </div>
-                <Button type="submit" variant="primary" disabled={!cfKey.trim() || cfBusy}>{cfBusy ? tx(language, "Checking", "Verificando") : tx(language, "Save", "Guardar")}</Button>
-              </div>
-              {cfError && <p id="cf-err" className="form-err" role="alert">{cfError}</p>}
-            </div>
-          </form>
-        </section>
 
         <section className="group enter" style={{ "--i": 3 } as CSSProperties} aria-labelledby="g-jvm">
           <h2 id="g-jvm">{tx(language, "JVM flags", "Parámetros de JVM")}</h2>

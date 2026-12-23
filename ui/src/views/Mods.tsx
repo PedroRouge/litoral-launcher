@@ -81,7 +81,7 @@ function Skeleton() {
 }
 
 export function ModsView() {
-  const { instances, selected, select, setView, cfConnected, setCfConnected } = useLauncher();
+  const { instances, selected, select, cfConnected, setCfConnected } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [kind, setKind] = useState<CfKind>("mods");
@@ -247,13 +247,9 @@ export function ModsView() {
       {search.status === "nokey" && (
         <section className="mods-empty enter" style={{ "--i": 2 } as CSSProperties}>
           <div className="mods-empty-ico"><KeyIcon width={30} height={30} strokeWidth={1.3} /></div>
-          <h2>{search.invalid ? t("CurseForge rejected your key", "CurseForge rechazó tu clave") : t("Connect CurseForge", "Conectá CurseForge")}</h2>
-          <p>
-            {search.invalid
-              ? "The saved API key no longer works. Paste a new one in Settings."
-              : "The catalog needs a free CurseForge API key. Add it once in Settings and mods and modpacks appear here."}
-          </p>
-          <Button variant="primary" onClick={() => setView("settings")}>{t("Open Settings", "Abrir Ajustes")}</Button>
+          <h2>{t("The catalog is not available right now", "El catálogo no está disponible ahora")}</h2>
+          <p>{t("Mods and modpacks come from the Litoral service. Check your connection and try again in a moment.", "Los mods y modpacks vienen del servicio de Litoral. Revisá tu conexión y probá de nuevo en un momento.")}</p>
+          <Button variant="primary" onClick={() => { setCfConnected(true); setAttempt((n) => n + 1); }}>{t("Try again", "Reintentar")}</Button>
         </section>
       )}
 

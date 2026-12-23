@@ -697,3 +697,6 @@ button.pcard:active { transform: scale(0.985); }
 .mini-btn:hover { background: transparent; color: #d4ff00; }
 
 .btn-primary:disabled { background: rgba(255, 255, 255, 0.12); color: var(--ink-3); border-color: var(--line-soft); box-shadow: none; opacity: 1; }
+
+/* no account yet */
+.skin-empty { display: inline-block; width: 36px; height: 36px; border-radius: 6px; border: 1px dashed rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.05); }
