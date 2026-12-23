@@ -125,6 +125,8 @@ pub fn run() {
             commands::server_stop,
             commands::server_kill,
             commands::server_command,
+            commands::server_access_get,
+            commands::server_access_set,
             commands::server_logs,
             commands::server_share,
             commands::server_unshare,

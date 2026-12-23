@@ -412,3 +412,9 @@ export interface SkinInfo {
   model: "classic" | "slim";
   dataUrl: string;
 }
+
+export interface ServerAccess {
+  whitelistEnabled: boolean;
+  whitelist: string[];
+  ops: string[];
+}

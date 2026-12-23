@@ -555,3 +555,13 @@ pub async fn skin_set(app: AppHandle, path: String, model: String) -> CmdResult<
 pub async fn skin_remove(app: AppHandle) -> CmdResult<()> {
     bridge::skin_remove(&app).await
 }
+
+#[tauri::command]
+pub async fn server_access_get(app: AppHandle, id: String) -> CmdResult<launcher_core::hosting::Access> {
+    crate::servers::access_get(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn server_access_set(app: AppHandle, id: String, whitelist_enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> CmdResult<launcher_core::hosting::Access> {
+    crate::servers::access_set(&app, &id, whitelist_enabled, whitelist, ops).await
+}

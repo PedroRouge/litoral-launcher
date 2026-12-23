@@ -45,6 +45,7 @@ import type {
   MrSearchResult,
   MrVersion,
   RecipeBuild,
+  ServerAccess,
   RecipeInstall,
   SharedInstance,
   SkinInfo,
@@ -477,6 +478,8 @@ const mockBackend = {
     mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status: "stopped", exitCode: 0 });
   },
   serverKill: async (id: string): Promise<void> => mockBackendServerStop(id),
+  serverAccessGet: async (_id: string): Promise<ServerAccess> => ({ whitelistEnabled: false, whitelist: [], ops: [] }),
+  serverAccessSet: async (_id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]): Promise<ServerAccess> => ({ whitelistEnabled, whitelist, ops }),
   serverCommand: async (id: string, line: string): Promise<void> => {
     mockBus.emit<ServerLog>("server-log", { serverId: id, line: `> ${line}`, level: "info", ts: Date.now() });
   },
@@ -751,6 +754,9 @@ const real = {
   serverStart: (id: string) => tauriInvoke<void>("server_start", { id }),
   serverStop: (id: string) => tauriInvoke<void>("server_stop", { id }),
   serverKill: (id: string) => tauriInvoke<void>("server_kill", { id }),
+  serverAccessGet: (id: string) => tauriInvoke<ServerAccess>("server_access_get", { id }),
+  serverAccessSet: (id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]) =>
+    tauriInvoke<ServerAccess>("server_access_set", { id, whitelistEnabled, whitelist, ops }),
   serverCommand: (id: string, line: string) => tauriInvoke<void>("server_command", { id, line }),
   serverLogs: (id: string) => tauriInvoke<ServerLog[]>("server_logs", { id }),
   serverShare: (id: string) => tauriInvoke<string>("server_share", { id }),
@@ -882,6 +888,8 @@ export const ipc = {
   serverStart: wrap((id: string) => backend().serverStart(id)),
   serverStop: wrap((id: string) => backend().serverStop(id)),
   serverKill: wrap((id: string) => backend().serverKill(id)),
+  serverAccessGet: wrap((id: string) => backend().serverAccessGet(id)),
+  serverAccessSet: wrap((id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]) => backend().serverAccessSet(id, whitelistEnabled, whitelist, ops)),
   serverCommand: wrap((id: string, line: string) => backend().serverCommand(id, line)),
   serverLogs: wrap((id: string) => backend().serverLogs(id)),
   /** Opens a tunnel to the server's port and returns the address friends use. */

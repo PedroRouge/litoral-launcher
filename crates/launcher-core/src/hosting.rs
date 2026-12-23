@@ -164,7 +164,107 @@ pub fn merge_properties(existing: &str, set: &[(&str, String)]) -> String {
     out.join("\n") + "\n"
 }
 
+/// Who may join and who is an operator. Names are applied through the server console, so the
+/// server itself resolves each name to the right UUID (Mojang or Litoral).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Access {
+    #[serde(default)]
+    pub whitelist_enabled: bool,
+    #[serde(default)]
+    pub whitelist: Vec<String>,
+    #[serde(default)]
+    pub ops: Vec<String>,
+    /// What the server already has, so only the difference is sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    applied_whitelist: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    applied_ops: Vec<String>,
+}
+
+const MAX_NAMES: usize = 200;
+
+fn access_path(dir: &Path) -> PathBuf {
+    dir.join("litoral-access.json")
+}
+
+fn clean_names(list: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for n in list {
+        let n = n.trim();
+        if n.is_empty() {
+            continue;
+        }
+        if n.len() < 3 || n.len() > 16 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(Error::Invalid(format!("\"{n}\" is not a valid player name (3 to 16 letters, numbers or underscores)")));
+        }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            out.push(n.to_string());
+        }
+    }
+    if out.len() > MAX_NAMES {
+        return Err(Error::Invalid(format!("at most {MAX_NAMES} names per list")));
+    }
+    Ok(out)
+}
+
+pub async fn access_get(paths: &Paths, id: &str) -> Result<Access> {
+    let dir = server_dir(paths, id)?;
+    Ok(match tokio::fs::read(access_path(&dir)).await {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
+        Err(_) => Access::default(),
+    })
+}
+
+/// Saves the lists (names are validated). Returns the stored value; call `access_pending` to learn what to type.
+pub async fn access_set(paths: &Paths, id: &str, whitelist_enabled: bool, whitelist: &[String], ops: &[String]) -> Result<Access> {
+    get(paths, id).await?;
+    let dir = server_dir(paths, id)?;
+    let mut a = access_get(paths, id).await?;
+    a.whitelist_enabled = whitelist_enabled;
+    a.whitelist = clean_names(whitelist)?;
+    a.ops = clean_names(ops)?;
+    write_atomic(&access_path(&dir), &serde_json::to_vec_pretty(&a)?).await?;
+    Ok(a)
+}
+
+fn missing<'a>(from: &'a [String], to: &'a [String]) -> impl Iterator<Item = &'a String> {
+    from.iter().filter(move |n| !to.iter().any(|t| t.eq_ignore_ascii_case(n)))
+}
+
+/// Console commands that bring a running server in line with `a`.
+pub fn access_pending(a: &Access) -> Vec<String> {
+    let mut c = Vec::new();
+    for n in missing(&a.whitelist, &a.applied_whitelist) {
+        c.push(format!("whitelist add {n}"));
+    }
+    for n in missing(&a.applied_whitelist, &a.whitelist) {
+        c.push(format!("whitelist remove {n}"));
+    }
+    for n in missing(&a.ops, &a.applied_ops) {
+        c.push(format!("op {n}"));
+    }
+    for n in missing(&a.applied_ops, &a.ops) {
+        c.push(format!("deop {n}"));
+    }
+    c.push(format!("whitelist {}", if a.whitelist_enabled { "on" } else { "off" }));
+    c
+}
+
+/// Records that `access_pending` was sent.
+pub async fn access_mark_applied(paths: &Paths, id: &str) -> Result<()> {
+    let dir = server_dir(paths, id)?;
+    let mut a = access_get(paths, id).await?;
+    a.applied_whitelist = a.whitelist.clone();
+    a.applied_ops = a.ops.clone();
+    write_atomic(&access_path(&dir), &serde_json::to_vec_pretty(&a)?).await
+}
+
 async fn write_properties(dir: &Path, s: &HostedServer) -> Result<()> {
+    let wl = match tokio::fs::read(access_path(dir)).await {
+        Ok(b) => serde_json::from_slice::<Access>(&b).map(|a| a.whitelist_enabled).unwrap_or(false),
+        Err(_) => false,
+    };
     let path = dir.join("server.properties");
     let current = tokio::fs::read_to_string(&path).await.unwrap_or_default();
     let motd: String = s.name.chars().filter(|c| !c.is_control() && *c != '=').collect();
@@ -178,7 +278,8 @@ async fn write_properties(dir: &Path, s: &HostedServer) -> Result<()> {
             ("online-mode", s.litoral_only.to_string()),
             // Chat signing keys come from Mojang, which Litoral accounts do not have.
             ("enforce-secure-profile", "false".into()),
-            ("white-list", "false".into()),
+            ("white-list", wl.to_string()),
+            ("enforce-whitelist", wl.to_string()),
         ],
     );
     write_atomic(&path, merged.as_bytes()).await
@@ -318,6 +419,38 @@ mod tests {
     fn tmp(tag: &str) -> Paths {
         let d = std::env::temp_dir().join(format!("litoral-host-{tag}-{}", now_ms()));
         Paths::new(d)
+    }
+
+    #[tokio::test]
+    async fn access_lists_are_validated_diffed_and_drive_the_whitelist_property() {
+        let paths = tmp("access");
+        let bytes = b"jar";
+        let srv = mock_start(move |_r: &Req| Resp::bytes(bytes.to_vec())).await;
+        let dl = Downloader::new(reqwest::Client::new());
+        let s = create(&dl, &paths, new_req("Amigos", false, true), &file_ref(format!("{}/server.jar", srv.base), bytes)).await.unwrap();
+        let dir = server_dir(&paths, &s.id).unwrap();
+        // default: open server, nothing to apply but "whitelist off"
+        let a0 = access_get(&paths, &s.id).await.unwrap();
+        assert_eq!(access_pending(&a0), vec!["whitelist off"]);
+        assert!(std::fs::read_to_string(dir.join("server.properties")).unwrap().contains("white-list=false"));
+
+        for bad in ["a", "has space", "../x", "waytoolongnameforminecraft"] {
+            assert!(access_set(&paths, &s.id, true, &[bad.to_string()], &[]).await.is_err(), "{bad}");
+        }
+        let a = access_set(&paths, &s.id, true, &["Alex".into(), "alex".into(), " Sam_1 ".into()], &["Alex".into()]).await.unwrap();
+        assert_eq!(a.whitelist, vec!["Alex", "Sam_1"], "duplicates (any case) collapse");
+        assert_eq!(access_pending(&a), vec!["whitelist add Alex", "whitelist add Sam_1", "op Alex", "whitelist on"]);
+        access_mark_applied(&paths, &s.id).await.unwrap();
+
+        // only the difference is sent afterwards
+        let a = access_set(&paths, &s.id, true, &["Alex".into(), "Kim".into()], &[]).await.unwrap();
+        assert_eq!(access_pending(&a), vec!["whitelist add Kim", "whitelist remove Sam_1", "deop Alex", "whitelist on"]);
+
+        // starting writes the whitelist switch into server.properties
+        write_properties(&dir, &s).await.unwrap();
+        let props = std::fs::read_to_string(dir.join("server.properties")).unwrap();
+        assert!(props.contains("white-list=true") && props.contains("enforce-whitelist=true"), "{props}");
+        let _ = std::fs::remove_dir_all(paths.root());
     }
 
     fn new_req(name: &str, litoral_only: bool, eula: bool) -> NewServer {
