@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { sortPeers } from "../../lib/chat";
 import { tx, useLanguage } from "../../lib/language";
@@ -14,6 +15,7 @@ export function ChatScreen() {
   const t = (en: string, es: string) => tx(language, en, es);
   const { friends, chatPeer, openChat, setView, unreadBy } = useLauncher();
   const [sentTick, setSentTick] = useState(0);
+  const { setStage } = useCall();
   const uploads = useUploads(() => setSentTick((n) => n + 1));
   const list = sortPeers(friends?.friends ?? [], unreadBy);
 
@@ -44,7 +46,7 @@ export function ChatScreen() {
           {friends === null && <p className="chat-rail-note">{t("Loading…", "Cargando…")}</p>}
           {friends !== null && list.length === 0 && <p className="chat-rail-note">{t("No friends yet. Add one from Friends.", "Todavía no tenés amigos. Agregá uno desde Amigos.")}</p>}
           {list.map((f) => (
-            <button key={f.username} type="button" className="peer" data-on={f.username === chatPeer} data-off={!f.online} aria-current={f.username === chatPeer ? "page" : undefined} onClick={() => openChat(f.username)}>
+            <button key={f.username} type="button" className="peer" data-on={f.username === chatPeer} data-off={!f.online} aria-current={f.username === chatPeer ? "page" : undefined} onClick={() => { setStage(false); openChat(f.username); }}>
               <span className="peer-face">
                 <SkinHead name={f.username} size={34} skin={f.skin} />
                 <i data-s={!f.online ? "offline" : f.status === "away" ? "away" : "online"} aria-hidden="true" />

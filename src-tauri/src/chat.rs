@@ -127,7 +127,7 @@ pub async fn chat_file_save(app: AppHandle, id: i64, name: String) -> CmdResult<
     Ok(true)
 }
 
-fn in_front(app: &AppHandle) -> bool {
+pub(crate) fn in_front(app: &AppHandle) -> bool {
     app.get_webview_window(events::MAIN).is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 

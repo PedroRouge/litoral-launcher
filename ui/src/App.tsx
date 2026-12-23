@@ -1,10 +1,12 @@
 import { useEffect } from "react";
+import { CallBar } from "./components/call/CallBar";
 import { ChatScreen } from "./components/chat/ChatScreen";
 import { Scene } from "./components/glass/Scene";
 import { Sidebar } from "./components/glass/Sidebar";
 import { UpdateNotice } from "./components/glass/UpdateNotice";
 import { TitleBar } from "./components/glass/TitleBar";
 import { Welcome } from "./components/glass/Welcome";
+import { CallProvider } from "./hooks/useCall";
 import { LauncherProvider, useLauncher } from "./hooks/useLauncher";
 import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
 import { ipc, isTauri, toAppError } from "./lib/ipc";
@@ -39,6 +41,7 @@ function Shell() {
         <Scene scene="atm" />
       </div>
       <TitleBar />
+      <CallBar />
       {needsAccount ? <Welcome /> : view === "chat" && litoral ? <ChatScreen /> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>
@@ -73,9 +76,11 @@ export default function App() {
       </div>
       <LanguageProvider>
         <LauncherProvider>
-          <UpdaterProvider>
-            <Shell />
-          </UpdaterProvider>
+          <CallProvider>
+            <UpdaterProvider>
+              <Shell />
+            </UpdaterProvider>
+          </CallProvider>
         </LauncherProvider>
       </LanguageProvider>
     </div>

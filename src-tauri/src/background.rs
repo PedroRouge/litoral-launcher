@@ -78,11 +78,13 @@ fn tray_notice(app: &AppHandle) {
     }
 }
 
-/// Closing the window with a server up hides it and leaves the tray icon instead of quitting.
+/// Closing the window with a server up or a call on hides it and leaves the tray icon instead of quitting.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else { return };
     let app = window.app_handle();
-    if window.label() != events::MAIN || !prefs(app).close_to_tray || !servers::any_active(app) {
+    let in_call = app.state::<AppState>().call_active.load(std::sync::atomic::Ordering::Relaxed);
+    let server = servers::any_active(app);
+    if window.label() != events::MAIN || !prefs(app).close_to_tray || !(server || in_call) {
         return;
     }
     // Without a tray icon there would be no way back in, so the window closes as usual.
@@ -90,7 +92,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         Ok(()) => {
             api.prevent_close();
             let _ = window.hide();
-            tray_notice(app);
+            if server {
+                tray_notice(app);
+            }
         }
         Err(e) => tracing::warn!("could not create the tray icon: {e}"),
     }

@@ -101,6 +101,8 @@ export async function remove(env: Env, user: AuthUser, username: string): Promis
   if (!other) throw new ApiError(404, "user_not_found", "No user with that name.");
   const r = await env.DB.prepare("DELETE FROM friendships WHERE pair_key = ?").bind(pairKey(user.id, other.id)).run();
   if (!r.meta.changes) throw new ApiError(404, "not_found", "You are not friends with that user.");
+  // Someone who is no longer a friend does not stay in a call with you.
+  await env.DB.prepare("DELETE FROM call_members WHERE user_id = ?1 AND call_id = (SELECT call_id FROM call_members WHERE user_id = ?2)").bind(other.id, user.id).run();
   return json({ ok: true });
 }
 

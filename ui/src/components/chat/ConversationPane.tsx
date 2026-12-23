@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
+import { MAX_PEOPLE } from "../../lib/call";
 import { formatSize, reactionsByMessage, toRows } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
 import { findSkin } from "../../lib/friendSkin";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { ChatMessage } from "../../lib/types";
+import { CallStage } from "../call/CallStage";
 import { Button } from "../glass/Glass";
+import { PhoneIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { Composer } from "./Composer";
 import { MessageItem } from "./MessageItem";
@@ -22,11 +26,29 @@ function dayLabel(language: "en" | "es", seconds: number): string {
   return d.toLocaleDateString(language, { day: "numeric", month: "long" });
 }
 
+function CallButton({ peer, online }: { peer: string; online: boolean }) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const { call, dial, setStage } = useCall();
+  if (call.members.some((m) => m.username === peer) || call.from === peer) {
+    return <Button className="conv-call" onClick={() => setStage(true)}><PhoneIcon width={16} height={16} />{t("Open call", "Ver llamada")}</Button>;
+  }
+  if (call.phase === "incoming") return null;
+  return (
+    <Button className="conv-call" disabled={!online || call.busy || call.members.length >= MAX_PEOPLE - 1} title={online ? undefined : t(`${peer} is offline`, `${peer} está desconectado`)} onClick={() => { setStage(true); dial(peer); }}>
+      <PhoneIcon width={16} height={16} />
+      {call.phase === "idle" ? t("Call", "Llamar") : t("Add to call", "Sumar a la llamada")}
+    </Button>
+  );
+}
+
 export function ConversationPane({ peer, uploads, sentTick }: { peer: string; uploads: ReturnType<typeof useUploads>; sentTick: number }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { friends, litoral, litoralSkin, notify, refreshUnread } = useLauncher();
   const chat = useConversation(peer);
+  const { call, stage } = useCall();
+  const inStage = stage && call.phase !== "idle";
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [below, setBelow] = useState(false);
   const log = useRef<HTMLDivElement>(null);
@@ -92,10 +114,14 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
           <h1>{peer}</h1>
           <p data-online={friend?.online}>{status}</p>
         </div>
+        <CallButton peer={peer} online={!!friend?.online} />
       </header>
+
+      {inStage && <CallStage />}
 
       <div
         className="conv-log"
+        hidden={inStage}
         ref={log}
         role="log"
         aria-live="polite"
@@ -160,7 +186,7 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
         ))}
       </div>
 
-      <div className="conv-foot">
+      <div className="conv-foot" hidden={inStage}>
         {below && <button type="button" className="conv-jump" onClick={toBottom}>{t("Go to new messages", "Ir a los mensajes nuevos")}</button>}
         <p className="conv-typing" role="status">{chat.typing ? <><i aria-hidden="true"><b /><b /><b /></i>{t(`${peer} is typing…`, `${peer} está escribiendo…`)}</> : chat.loaded && chat.error ? chatError(language, chat.error.code, chat.error.message) : null}</p>
         <Composer
