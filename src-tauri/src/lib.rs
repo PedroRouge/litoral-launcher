@@ -4,6 +4,7 @@ use launcher_core as _;
 mod bridge;
 mod commands;
 mod events;
+mod ingame;
 mod model;
 mod state;
 mod tray;

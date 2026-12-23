@@ -23,6 +23,8 @@ pub struct AppState {
     pub killed: AtomicBool,
     /// Global Java / JVM settings pushed by the UI, applied to the instance at launch.
     pub settings: Mutex<GameSettings>,
+    /// Tunnel program and caches behind the in-game invites mod.
+    pub ingame: std::sync::Arc<crate::ingame::Shared>,
     /// Ring buffer so a re-opened window can replay the log.
     pub logs: Mutex<VecDeque<GameLog>>,
 }

@@ -244,6 +244,9 @@ async fn run_inner(
 ) -> Result<Option<i32>, String> {
     let id = inst.id.clone();
     let session = resolve_session(app, core, &id, who).await?;
+    // With a Litoral account the game gets the invites mod (Fabric, or vanilla through Fabric Loader).
+    let litoral = session.authlib.is_some();
+    core.set_invites_mod(litoral);
     let settings = lock(&app.state::<AppState>().settings).clone();
     let inst = apply_settings(core, inst, &settings).await?;
 
@@ -267,7 +270,21 @@ async fn run_inner(
     progress(app, &id, LaunchPhase::Launching, 1.0, "Starting Java");
     let (ltx, lrx) = mpsc::unbounded_channel::<LogLine>();
     let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
-    let game = core.launch(&id, session, ltx).await.map_err(err)?;
+    // The mod talks to this launcher through a port on this computer only, protected by a per-run secret.
+    let shared = app.state::<AppState>().ingame.clone();
+    let local_api = if litoral && launcher_core::invitesmod::supports_version(&inst.mc_version) && launcher_core::invitesmod::bundled() {
+        match crate::ingame::start(app.clone(), shared.clone()).await {
+            Ok(api) => Some(api),
+            Err(e) => {
+                tracing::warn!("in-game invites unavailable: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let extra_jvm = local_api.as_ref().map(|a| a.jvm_args()).unwrap_or_default();
+    let game = core.launch_with(&id, session, extra_jvm, ltx).await.map_err(err)?;
     tracing::info!(pid = game.pid(), "game spawned");
     *lock(&app.state::<AppState>().game) = Some(game.clone());
     if app.state::<AppState>().killed.load(Ordering::SeqCst) {
@@ -276,6 +293,8 @@ async fn run_inner(
     progress(app, &id, LaunchPhase::Running, 1.0, "Running");
 
     let exit = game.wait().await.map_err(err);
+    drop(local_api);
+    crate::ingame::stop(&shared);
     // All senders are gone once the process pipes close; let the last lines flush first.
     let _ = tokio::time::timeout(Duration::from_secs(3), pump).await;
     let exit = exit?;

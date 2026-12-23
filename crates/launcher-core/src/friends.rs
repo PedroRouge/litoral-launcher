@@ -96,6 +96,35 @@ pub async fn set_presence(http: &Client, account: &Account, status: &str, activi
     call(http, account, Method::PUT, "/v1/presence", Some(json!({ "status": status, "activity": activity }))).await.map(|_| ())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameInvite {
+    pub id: i64,
+    pub from: String,
+    pub address: String,
+    #[serde(default)]
+    pub world: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+/// Invitations to join a friend's open world that are waiting for you.
+pub async fn game_invites(http: &Client, account: &Account) -> Result<Vec<GameInvite>> {
+    let v = call(http, account, Method::GET, "/v1/game-invites", None).await?;
+    serde_json::from_value(v["invites"].clone()).map_err(|_| Error::auth("auth_server", "the server sent invalid invitations"))
+}
+
+/// Tells `username` (a friend) that your world is open at `address`.
+pub async fn send_game_invite(http: &Client, account: &Account, username: &str, address: &str, world: Option<&str>, version: Option<&str>) -> Result<()> {
+    let body = json!({ "username": username.trim(), "address": address, "world": world, "version": version });
+    call(http, account, Method::POST, "/v1/game-invites", Some(body)).await.map(|_| ())
+}
+
+/// Dismisses an invitation (you joined, or declined it) or takes back one you sent.
+pub async fn dismiss_game_invite(http: &Client, account: &Account, id: i64) -> Result<()> {
+    call(http, account, Method::DELETE, &format!("/v1/game-invites/{id}"), None).await.map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +154,13 @@ mod tests {
                     Resp::json(json!({"ok": true}))
                 }
                 ("DELETE", "/v1/friends/alex") => Resp::json(json!({"ok": true})),
+                ("GET", "/v1/game-invites") => Resp::json(json!({"invites": [{"id": 3, "from": "alex", "address": "edu-mold.tun.ply.gg", "world": "Mi mundo", "version": "1.21.1", "createdAt": 1, "expiresAt": 2}]})),
+                ("POST", "/v1/game-invites") => {
+                    let b = r.json();
+                    assert_eq!((b["username"].as_str(), b["address"].as_str(), b["world"].as_str()), (Some("alex"), Some("edu-mold.tun.ply.gg"), Some("Mi mundo")));
+                    Resp { status: 201, body: br#"{"ok":true}"#.to_vec(), headers: vec![] }
+                }
+                ("DELETE", "/v1/game-invites/3") => Resp::json(json!({"ok": true})),
                 _ => Resp::status(404),
             }
         })
@@ -138,6 +174,13 @@ mod tests {
         respond(&http, &a, 7, true).await.unwrap();
         set_presence(&http, &a, "online", Some("Playing ATM10")).await.unwrap();
         remove(&http, &a, "alex").await.unwrap();
+
+        // invitations travel the same way
+        let invs = game_invites(&http, &a).await.unwrap();
+        assert_eq!(invs.len(), 1);
+        assert_eq!((invs[0].id, invs[0].from.as_str(), invs[0].address.as_str()), (3, "alex", "edu-mold.tun.ply.gg"));
+        send_game_invite(&http, &a, " alex ", "edu-mold.tun.ply.gg", Some("Mi mundo"), Some("1.21.1")).await.unwrap();
+        dismiss_game_invite(&http, &a, 3).await.unwrap();
         assert!(remove(&http, &a, "../x").await.is_err());
     }
 

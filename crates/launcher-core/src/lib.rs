@@ -9,9 +9,11 @@ pub mod friends;
 pub mod hosting;
 pub mod tunnel;
 pub mod instance;
+pub mod invitesmod;
 pub mod java;
 pub mod jvm_flags;
 pub mod launch;
+pub mod localapi;
 pub mod loader;
 pub mod manifest;
 #[cfg(test)]
@@ -22,6 +24,8 @@ pub mod yggdrasil;
 mod util;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +62,8 @@ pub struct LauncherCore {
     paths: Paths,
     downloader: Downloader,
     cf: CfClient,
+    /// The in-game invites mod is wanted (set while a Litoral account is signed in).
+    invites_mod: Arc<AtomicBool>,
 }
 
 impl LauncherCore {
@@ -79,6 +85,7 @@ impl LauncherCore {
             paths,
             downloader: Downloader::new(client),
             cf,
+            invites_mod: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -90,6 +97,11 @@ impl LauncherCore {
 
     pub fn curseforge(&self) -> &CfClient {
         &self.cf
+    }
+
+    /// Turns the in-game invites mod on or off for the next launches (on while a Litoral account is signed in).
+    pub fn set_invites_mod(&self, on: bool) {
+        self.invites_mod.store(on, Ordering::Relaxed);
     }
 
     pub fn paths(&self) -> &Paths {
@@ -200,6 +212,11 @@ impl LauncherCore {
         self.paths.ensure_base().await?;
         let dl = &self.downloader;
         let base = manifest::load_version(dl, &self.paths, &inst.mc_version).await?;
+        // Vanilla starts through Fabric Loader when the invites mod is wanted; the saved instance stays vanilla.
+        let wanted = self.invites_mod.load(Ordering::Relaxed);
+        let real_loader = inst.loader;
+        inst.loader = invitesmod::effective_loader(&inst, wanted);
+        invitesmod::sync(&self.paths.game_dir(&inst.id)?, &inst, wanted).await?;
 
         let version = if inst.loader == Loader::Vanilla {
             base
@@ -228,7 +245,9 @@ impl LauncherCore {
             {
                 inst.loader_version = Some(installed.loader_version);
                 inst.loader_version_id = Some(installed.version_id.clone());
-                instance::save(&self.paths, &inst).await?;
+                let mut saved = inst.clone();
+                saved.loader = real_loader;
+                instance::save(&self.paths, &saved).await?;
             }
             manifest::load_version(dl, &self.paths, &installed.version_id).await?
         };
@@ -274,7 +293,13 @@ impl LauncherCore {
     /// Spawn the game. Stdout/stderr lines are streamed to `log_tx`.
     /// Requires a previous successful `prepare`.
     pub async fn launch(&self, instance_id: &str, session: Session, log_tx: LogTx) -> Result<RunningGame> {
-        let inst = instance::get(&self.paths, instance_id).await?;
+        self.launch_with(instance_id, session, Vec::new(), log_tx).await
+    }
+
+    /// Like `launch`, with extra JVM arguments (the local API address for the invites mod).
+    pub async fn launch_with(&self, instance_id: &str, session: Session, extra_jvm: Vec<String>, log_tx: LogTx) -> Result<RunningGame> {
+        let mut inst = instance::get(&self.paths, instance_id).await?;
+        inst.loader = invitesmod::effective_loader(&inst, self.invites_mod.load(Ordering::Relaxed));
         let version_id = match inst.loader {
             Loader::Vanilla => inst.mc_version.clone(),
             _ => inst
@@ -292,6 +317,7 @@ impl LauncherCore {
                 version: &version,
                 java: &java.path,
                 java_major: java.major,
+                extra_jvm: &extra_jvm,
             },
             log_tx,
         )

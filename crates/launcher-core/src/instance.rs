@@ -84,7 +84,8 @@ pub async fn count_mods(paths: &Paths, id: &str) -> u32 {
             .path()
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("jar"));
-        if is_jar && e.file_type().await.map(|t| t.is_file()).unwrap_or(false) {
+        let ours = e.file_name().to_str() == Some(crate::invitesmod::FILE_NAME);
+        if is_jar && !ours && e.file_type().await.map(|t| t.is_file()).unwrap_or(false) {
             n += 1;
         }
     }

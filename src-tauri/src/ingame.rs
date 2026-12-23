@@ -1,0 +1,204 @@
+//! What the "Litoral Invites" mod inside the game can ask the launcher: friends, invites, and opening the
+//! player's world to friends through a tunnel. The mod is the same small piece for every loader and version;
+//! everything that needs the account, the network or the tunnel program lives here.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use launcher_core::localapi::{ApiRequest, ApiResponse, Handler, LocalApi};
+use launcher_core::tunnel::{self, ClaimState, RunningDaemon};
+use launcher_core::{friends, yggdrasil, LauncherCore};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::mpsc;
+
+use crate::events;
+use crate::model::LogLevel;
+use crate::state::lock;
+
+/// Fixed name of the one tunnel used for "the world I am playing right now".
+const WORLD_TUNNEL: &str = "world";
+/// How long the player has to approve the tunnel program in the browser the first time.
+const LINK_WAIT: Duration = Duration::from_secs(100);
+/// Friends and invites are cached so a mod polling every few seconds does not hammer the server.
+const STATE_TTL: Duration = Duration::from_secs(8);
+
+#[derive(Default)]
+pub struct Shared {
+    daemon: Mutex<Option<RunningDaemon>>,
+    cached: Mutex<Option<(Instant, Value)>>,
+    /// Serializes `share` so two clicks never start two tunnel programs.
+    share_gate: tokio::sync::Mutex<()>,
+}
+
+pub async fn start(app: AppHandle, shared: Arc<Shared>) -> Result<LocalApi, String> {
+    let handler: Handler = Arc::new(move |req: ApiRequest| {
+        let (app, shared) = (app.clone(), shared.clone());
+        Box::pin(async move { route(app, shared, req).await })
+    });
+    launcher_core::localapi::start(handler).await.map_err(|e| e.to_string())
+}
+
+/// Stops the tunnel program when the game closes.
+pub fn stop(shared: &Shared) {
+    if let Some(d) = lock(&shared.daemon).take() {
+        d.stop();
+    }
+    *lock(&shared.cached) = None;
+}
+
+fn bad(e: impl std::fmt::Display) -> ApiResponse {
+    ApiResponse::error(502, "failed", &e.to_string())
+}
+
+async fn account(app: &AppHandle) -> Option<yggdrasil::Account> {
+    let core = app.state::<LauncherCore>().inner().clone();
+    let store = yggdrasil::AccountStore::new(core.paths());
+    let mut a = store.load().await.ok()??;
+    let http = yggdrasil::http_client().ok()?;
+    if yggdrasil::ensure_valid(&http, &mut a).await.ok()? {
+        let _ = store.save(&a).await;
+    }
+    Some(a)
+}
+
+async fn route(app: AppHandle, shared: Arc<Shared>, req: ApiRequest) -> ApiResponse {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/v1/state") => state(&app, &shared).await,
+        ("POST", "/v1/share") => share(&app, &shared, &req.body).await,
+        ("POST", "/v1/invite") => invite(&app, &shared, &req.body).await,
+        ("POST", "/v1/invites/dismiss") => dismiss(&app, &shared, &req.body).await,
+        _ => ApiResponse::error(404, "not_found", "no such route"),
+    }
+}
+
+async fn state(app: &AppHandle, shared: &Shared) -> ApiResponse {
+    if let Some((t, v)) = lock(&shared.cached).as_ref() {
+        if t.elapsed() < STATE_TTL {
+            return ApiResponse::ok(v.clone());
+        }
+    }
+    let Some(a) = account(app).await else {
+        return ApiResponse::ok(json!({ "signedIn": false, "friends": [], "invites": [] }));
+    };
+    let http = match yggdrasil::http_client() {
+        Ok(h) => h,
+        Err(e) => return bad(e),
+    };
+    let (fr, inv) = tokio::join!(friends::list(&http, &a), friends::game_invites(&http, &a));
+    let friend_list: Vec<Value> = match fr {
+        Ok(s) => s
+            .friends
+            .iter()
+            .map(|f| json!({ "username": f.username, "online": f.online, "status": f.status, "activity": f.activity }))
+            .collect(),
+        Err(e) => return bad(e),
+    };
+    // A failed invites call must not hide friends: the two are independent.
+    let invites: Vec<Value> = inv
+        .unwrap_or_default()
+        .iter()
+        .map(|i| json!({ "id": i.id, "from": i.from, "address": i.address, "world": i.world }))
+        .collect();
+    let v = json!({ "signedIn": true, "friends": friend_list, "invites": invites });
+    *lock(&shared.cached) = Some((Instant::now(), v.clone()));
+    ApiResponse::ok(v)
+}
+
+async fn invite(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
+    let (Some(user), Some(address)) = (body["username"].as_str(), body["address"].as_str()) else {
+        return ApiResponse::error(400, "bad_request", "username and address are required");
+    };
+    let Some(a) = account(app).await else {
+        return ApiResponse::error(401, "signed_out", "Sign in with your Litoral account in the launcher.");
+    };
+    let http = match yggdrasil::http_client() {
+        Ok(h) => h,
+        Err(e) => return bad(e),
+    };
+    match friends::send_game_invite(&http, &a, user, address, body["world"].as_str(), body["version"].as_str()).await {
+        Ok(()) => {
+            *lock(&shared.cached) = None;
+            ApiResponse::ok(json!({ "ok": true }))
+        }
+        Err(e) => ApiResponse::error(502, "invite_failed", &e.to_string()),
+    }
+}
+
+async fn dismiss(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
+    let Some(id) = body["id"].as_i64() else {
+        return ApiResponse::error(400, "bad_request", "id is required");
+    };
+    let Some(a) = account(app).await else {
+        return ApiResponse::ok(json!({ "ok": true }));
+    };
+    if let Ok(http) = yggdrasil::http_client() {
+        let _ = friends::dismiss_game_invite(&http, &a, id).await;
+    }
+    *lock(&shared.cached) = None;
+    ApiResponse::ok(json!({ "ok": true }))
+}
+
+/// Opens a tunnel to the world the player just opened to the network and answers with the address friends use.
+async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
+    let Some(port) = body["port"].as_u64().filter(|p| (1024..=65535).contains(p)).map(|p| p as u16) else {
+        return ApiResponse::error(400, "bad_port", "That is not a valid port.");
+    };
+    if account(app).await.is_none() {
+        return ApiResponse::error(401, "signed_out", "Sign in with your Litoral account in the launcher.");
+    }
+    let _one_at_a_time = shared.share_gate.lock().await;
+    let core = app.state::<LauncherCore>().inner().clone();
+    let api = core.playit();
+
+    if !tunnel::is_linked(core.paths()).await {
+        if let Err(r) = link(app, &core, &api).await {
+            return r;
+        }
+    }
+    let running = lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
+    if !running {
+        let exe = match core.tunnel_daemon_path().await {
+            Ok(p) => p,
+            Err(e) => return ApiResponse::error(502, "tunnel_unavailable", &e.to_string()),
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<launcher_core::LogLine>();
+        tauri::async_runtime::spawn(async move {
+            while let Some(l) = rx.recv().await {
+                tracing::debug!(target: "tunnel", "{}", l.line);
+            }
+        });
+        match tunnel::start_daemon(core.paths(), &exe, tx).await {
+            Ok(d) => *lock(&shared.daemon) = Some(d),
+            Err(e) => return ApiResponse::error(502, "tunnel_unavailable", &e.to_string()),
+        }
+    }
+    match tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60)).await {
+        Ok(t) => {
+            events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
+            ApiResponse::ok(json!({ "address": t.address }))
+        }
+        Err(e) => ApiResponse::error(502, "tunnel_failed", &e.to_string()),
+    }
+}
+
+/// First use: the player approves the tunnel program once, in the browser (a free playit.gg account).
+async fn link(app: &AppHandle, core: &LauncherCore, api: &tunnel::Playit) -> Result<(), ApiResponse> {
+    let claim = api.claim_start().await.map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
+    events::emit_log(app, "[tunnel] Approve the tunnel in the browser that just opened (free playit.gg account).", LogLevel::Info);
+    if app.opener().open_url(&claim.url, None::<&str>).is_err() {
+        return Err(ApiResponse::error(502, "browser_failed", &format!("Open {} in your browser to approve the tunnel.", claim.url)));
+    }
+    let deadline = Instant::now() + LINK_WAIT;
+    while Instant::now() < deadline {
+        match tunnel::finish_claim(api, core.paths(), &claim.code).await {
+            Ok(ClaimState::Accepted) => return Ok(()),
+            Ok(ClaimState::Rejected) => return Err(ApiResponse::error(403, "link_rejected", "The tunnel was not approved.")),
+            Ok(ClaimState::Waiting) => {}
+            Err(e) => return Err(ApiResponse::error(502, "tunnel_unavailable", &e.to_string())),
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    Err(ApiResponse::error(408, "link_timeout", "The tunnel was not approved in time. Try again."))
+}
