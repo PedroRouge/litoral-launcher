@@ -13,7 +13,7 @@ import { ProjectLogo } from "./ProjectLogo";
 const REL = { release: "Release", beta: "Beta", alpha: "Alpha" } as const;
 
 export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project: MrProject; kind: CfKind; mcVersion?: string; onClose: () => void }) {
-  const { instances, selected, select, setView, gameBusy, install, resetInstall, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, install, job, runInstall, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const isMod = kind !== "modpacks";
@@ -57,16 +57,15 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
 
   const ver = versions?.find((v) => v.id === versionId);
   const busy = isMod && !!target && gameBusy(target.id);
-  const canInstall = phase === "form" && !!ver && !busy && !vanilla && (!isMod || !!target);
+  const canInstall = phase === "form" && !!ver && !busy && !vanilla && (!isMod || !!target) && !job;
 
   const run = async () => {
     if (!canInstall) return;
     setErr(null);
-    resetInstall();
     setPhase("installing");
     try {
-      if (isMod && target) setModOut(await ipc.mrInstall(target.id, project.id, versionId, kind));
-      else setPackOut(await ipc.mrInstallModpack(project.id, versionId, packName.trim() || undefined));
+      if (isMod && target) setModOut(await runInstall(project.name, false, target.id, () => ipc.mrInstall(target.id, project.id, versionId, kind)));
+      else setPackOut(await runInstall(packName.trim() || project.name, true, null, () => ipc.mrInstallModpack(project.id, versionId, packName.trim() || undefined)));
       await refreshInstances().catch(() => undefined);
       setPhase("done");
     } catch (e) {
@@ -75,10 +74,9 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
     }
   };
 
-  const canClose = phase !== "installing";
   const footer = (
     <>
-      <Button onClick={onClose} disabled={!canClose}>{phase === "done" ? t("Close", "Cerrar") : t("Cancel", "Cancelar")}</Button>
+      <Button onClick={onClose}>{phase === "installing" ? t("Continue in background", "Seguir en segundo plano") : phase === "done" ? t("Close", "Cerrar") : t("Cancel", "Cancelar")}</Button>
       {phase === "done" && packOut && (
         <Button variant="primary" onClick={() => { select(packOut.instance.id); setView("play"); onClose(); }}>{t("Go to instance", "Ir a la instancia")}</Button>
       )}
@@ -92,7 +90,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
   );
 
   return (
-    <Dialog wide title={project.name} onClose={canClose ? onClose : () => undefined} footer={footer}>
+    <Dialog wide title={project.name} onClose={onClose} footer={footer}>
       <div className="pd-head">
         <ProjectLogo url={project.logoUrl} name={project.name} size={56} />
         <div className="pd-head-text">
@@ -149,6 +147,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
               <div><dt>{t("Date", "Fecha")}</dt><dd>{formatDate(ver.date)}</dd></div>
             </dl>
           )}
+          {job && phase === "form" && <p className="field-hint" role="status">{t(`Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
           {err && <p className="form-err" role="alert">{err}</p>}
         </div>
       )}

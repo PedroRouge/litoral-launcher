@@ -4,6 +4,7 @@ import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
 import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
+import { DownloadStatus } from "./DownloadStatus";
 import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 
@@ -250,7 +251,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, accounts, launch, litoral, litoralSkin, friends, chatUnread, useLitoral } = useLauncher();
+  const { view, setView, job, accounts, launch, litoral, litoralSkin, friends, chatUnread, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
@@ -284,6 +285,12 @@ export function Sidebar() {
           </button>
         ))}
       </nav>
+
+      {job && (
+        <button type="button" className="dl-side" onClick={() => setView("instances")}>
+          <DownloadStatus />
+        </button>
+      )}
 
       <div className="profile-wrap">
         {open && <AccountMenu onClose={close} />}

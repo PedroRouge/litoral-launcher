@@ -12,7 +12,7 @@ import { Problems } from "./PackResult";
 export function ImportPackDialog({
   path, onClose, onBlocked,
 }: { path: string; onClose: () => void; onBlocked: (instanceId: string) => void }) {
-  const { install, resetInstall, addPending, refreshInstances, select, setView } = useLauncher();
+  const { install, job, runInstall, addPending, refreshInstances, select, setView } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const file = path.split(/[\\/]/).pop() ?? path;
@@ -23,10 +23,9 @@ export function ImportPackDialog({
 
   const run = async () => {
     setErr(null);
-    resetInstall();
     setPhase("installing");
     try {
-      const r = await ipc.importMrpack(path, name.trim() || undefined);
+      const r = await runInstall(name.trim() || file.replace(/\.(mrpack|litoralpack)$/i, ""), true, null, () => ipc.importMrpack(path, name.trim() || undefined));
       addPending(r.instance.id, r.blockedFiles);
       await refreshInstances().catch(() => undefined);
       setResult(r);
@@ -37,21 +36,20 @@ export function ImportPackDialog({
     }
   };
 
-  const canClose = phase !== "installing";
   return (
     <Dialog
       title={t("Import file", "Importar archivo")}
-      onClose={canClose ? onClose : () => undefined}
+      onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose} disabled={!canClose}>{phase === "done" ? t("Close", "Cerrar") : t("Cancel", "Cancelar")}</Button>
+          <Button onClick={onClose}>{phase === "installing" ? t("Continue in background", "Seguir en segundo plano") : phase === "done" ? t("Close", "Cerrar") : t("Cancel", "Cancelar")}</Button>
           {phase === "done" && result && result.blockedFiles.length > 0 && (
             <Button onClick={() => onBlocked(result.instance.id)}>{t("Manual downloads", "Descargas manuales")} ({result.blockedFiles.length})</Button>
           )}
           {phase === "done" && result ? (
             <Button variant="primary" onClick={() => { select(result.instance.id); setView("play"); onClose(); }}>{t("Go to instance", "Ir a la instancia")}</Button>
           ) : (
-            <Button variant="primary" disabled={phase === "installing"} onClick={() => void run()}>
+            <Button variant="primary" disabled={phase === "installing" || !!job} onClick={() => void run()}>
               <ImportIcon width={16} height={16} /> {phase === "installing" ? t("Importing", "Importando") : err ? t("Try again", "Reintentar") : t("Import", "Importar")}
             </Button>
           )}
@@ -75,6 +73,7 @@ export function ImportPackDialog({
               disabled={phase === "installing"}
             />
           </Field>
+          {job && phase === "form" && <p className="field-hint" role="status">{t(`Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
           {err && <p className="form-err" role="alert">{err}</p>}
         </div>
       )}

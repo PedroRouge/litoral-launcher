@@ -9,7 +9,7 @@ import { InstallBar } from "./InstallBar";
 
 /** Exports an instance to one .litoralpack file; worlds and personal data are opt-in. */
 export function ExportInstanceDialog({ inst, onClose }: { inst: Instance; onClose: () => void }) {
-  const { install, resetInstall, gameBusy } = useLauncher();
+  const { install, resetInstall, gameBusy, job } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [worlds, setWorlds] = useState(false);
@@ -43,7 +43,7 @@ export function ExportInstanceDialog({ inst, onClose }: { inst: Instance; onClos
         <>
           <Button onClick={onClose} disabled={phase === "working"}>{phase === "done" ? t("Close", "Cerrar") : t("Cancel", "Cancelar")}</Button>
           {phase !== "done" && (
-            <Button variant="primary" disabled={phase === "working" || running} onClick={() => void run()}>
+            <Button variant="primary" disabled={phase === "working" || running || !!job} onClick={() => void run()}>
               {phase === "working" ? t("Exporting", "Exportando") : t("Choose file and export", "Elegir archivo y exportar")}
             </Button>
           )}
