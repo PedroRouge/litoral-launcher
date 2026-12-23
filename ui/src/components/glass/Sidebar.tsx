@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, SVGProps } from "react";
+import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
 import { ChevronUpDown, ConsoleIcon, InstancesIcon, ModsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
@@ -47,7 +47,33 @@ const PALETTES = [
   { skin: "#f0c8a0", hair: "#b8742b", eye: "#3a3a3a" },
 ];
 
-export function SkinHead({ name, size = 36 }: { name: string; size?: number }) {
+/** The real head (face plus hat layer) from a 64px skin sheet; falls back to the generated head if it cannot be read. */
+function SkinImageHead({ src, name, size, fallback }: { src: string; name: string; size: number; fallback: ReactNode }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [ok, setOk] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      const c = ref.current;
+      const ctx = c?.getContext("2d");
+      if (!alive || !c || !ctx || img.width < 64 || img.height < 32) return setOk(false);
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, 8, 8);
+      ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
+      ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
+      setOk(true);
+    };
+    img.onerror = () => alive && setOk(false);
+    img.src = src;
+    return () => { alive = false; };
+  }, [src]);
+  if (!ok) return <>{fallback}</>;
+  return <canvas ref={ref} className="skin skin-real" width={8} height={8} style={{ width: size, height: size }} role="img" aria-label={`${name} skin`} />;
+}
+
+export function SkinHead({ name, size = 36, skin }: { name: string; size?: number; skin?: string | null }) {
+  if (skin) return <SkinImageHead src={skin} name={name} size={size} fallback={<SkinHead name={name} size={size} />} />;
   const seed = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
   const pal = PALETTES[seed % PALETTES.length] ?? PALETTES[0]!;
   const px: string[] = Array(64).fill(pal.skin);
@@ -69,7 +95,7 @@ export function SkinHead({ name, size = 36 }: { name: string; size?: number }) {
 export const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
-  const { accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
+  const { accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
   const { language } = useLanguage();
   const [draft, setDraft] = useState("");
   const [server, setServer] = useState(() => prefs.loadLitoralServer() || DEFAULT_LITORAL_SERVER);
@@ -147,7 +173,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
             aria-pressed={useLitoral}
             onClick={() => { chooseLitoral(true); onClose(); }}
           >
-            <SkinHead name={litoral.name} size={22} />
+            <SkinHead name={litoral.name} size={22} skin={litoralSkin} />
             <span className="menu-litoral-text">
               <span>{litoral.name}</span>
               <small>{litoral.server}</small>
@@ -222,7 +248,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, accounts, launch, litoral, useLitoral } = useLauncher();
+  const { view, setView, accounts, launch, litoral, litoralSkin, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
@@ -266,7 +292,7 @@ export function Sidebar() {
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
-          {who ? <SkinHead name={who} /> : <span className="skin skin-empty" aria-hidden="true" />}
+          {who ? <SkinHead name={who} skin={useLitoral && litoral ? litoralSkin : null} /> : <span className="skin skin-empty" aria-hidden="true" />}
           <span className="profile-text">
             <strong>{who || tx(language, "Sign in", "Iniciar sesión")}</strong>
             <span className="profile-state"><i data-online={useLitoral && litoral ? "true" : undefined} /> {useLitoral && litoral ? "Litoral" : who ? tx(language, "Offline", "Sin conexión") : tx(language, "No account", "Sin cuenta")}</span>

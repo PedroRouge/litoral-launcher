@@ -245,6 +245,11 @@ pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -
 
 /// The signed-in Litoral account, if any. Tokens never leave the Rust side.
 #[tauri::command]
+pub async fn litoral_skin(app: AppHandle) -> CmdResult<Option<String>> {
+    bridge::litoral_skin(&app).await
+}
+
+#[tauri::command]
 pub async fn litoral_status(app: AppHandle) -> CmdResult<Option<crate::model::LitoralAccount>> {
     bridge::litoral_status(&app).await
 }

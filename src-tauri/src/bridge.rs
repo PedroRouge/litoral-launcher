@@ -367,6 +367,18 @@ fn to_litoral(a: &yggdrasil::Account) -> LitoralAccount {
     LitoralAccount { name: a.name.clone(), uuid: a.uuid.clone(), server }
 }
 
+/// The signed-in account's skin as a PNG data URL, or None (no account, no skin, or the server is unreachable).
+pub async fn litoral_skin(app: &AppHandle) -> Result<Option<String>, String> {
+    use base64::Engine;
+    let core = core(app);
+    let Some(account) = yggdrasil::AccountStore::new(core.paths()).load().await.map_err(err)? else {
+        return Ok(None);
+    };
+    let http = yggdrasil::http_client().map_err(err)?;
+    let png = yggdrasil::fetch_skin(&http, &account).await.map_err(err)?;
+    Ok(png.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))))
+}
+
 pub async fn litoral_login(app: &AppHandle, server: String, username: String, password: String) -> Result<LitoralAccount, String> {
     let core = core(app);
     let http = yggdrasil::http_client().map_err(err)?;

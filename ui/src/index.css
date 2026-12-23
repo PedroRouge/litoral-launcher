@@ -714,3 +714,4 @@ button.pcard:active { transform: scale(0.985); }
 .welcome-card .field-hint { margin: 0; }
 .welcome-btn { align-self: flex-start; min-width: 160px; }
 @media (max-width: 860px) { .welcome { grid-template-columns: 1fr; padding: 24px; } }
+.skin-real { image-rendering: pixelated; }

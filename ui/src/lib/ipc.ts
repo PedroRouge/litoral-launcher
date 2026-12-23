@@ -397,6 +397,13 @@ const mockBackend = {
   },
   pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
     window.prompt(`Browser preview: type a ${kind} path`, current),
+  litoralSkin: async (): Promise<string | null> => {
+    try {
+      return window.sessionStorage.getItem("mockLitoralSkin");
+    } catch {
+      return null;
+    }
+  },
   litoralStatus: async (): Promise<LitoralAccount | null> => {
     try {
       const raw = window.sessionStorage.getItem("mockLitoral");
@@ -481,6 +488,7 @@ const real = {
     return typeof r === "string" ? r : null;
   },
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
+  litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
   litoralStatus: () => tauriInvoke<LitoralAccount | null>("litoral_status"),
   litoralLogin: (server: string, username: string, password: string) =>
     tauriInvoke<LitoralAccount>("litoral_login", { server, username, password }),
@@ -558,6 +566,8 @@ export const ipc = {
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
     backend().pick(kind, current, extensions)),
   litoralStatus: wrap(() => backend().litoralStatus()),
+  /** PNG data URL of the signed-in account's skin, or null. */
+  litoralSkin: wrap(() => backend().litoralSkin()),
   /** `server` can be just a domain. The password is sent once and never stored. */
   litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
   litoralLogout: wrap(() => backend().litoralLogout()),

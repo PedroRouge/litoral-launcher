@@ -82,6 +82,7 @@ pub fn run() {
             commands::cf_import_manual_files,
             commands::import_mrpack,
             commands::litoral_status,
+            commands::litoral_skin,
             commands::litoral_login,
             commands::litoral_logout,
         ])
