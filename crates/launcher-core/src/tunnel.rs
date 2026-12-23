@@ -25,6 +25,8 @@ const DAEMON_URL: &str = "https://github.com/playit-cloud/playit-agent/releases/
 /// SHA-256 of that exact file (Authenticode-signed by playit's company). Anything else is refused.
 const DAEMON_SHA256: &str = "7b39d362b045b929e93c52a389172bfc0f323c4e0578255854391a9478d0b636";
 const DAEMON_SIZE: usize = 7_911_008;
+/// How playit (API and daemon log) says that the saved agent key no longer works.
+const INVALID_KEY: &str = "InvalidAgentKey";
 
 fn tunnel_dir(paths: &Paths) -> PathBuf {
     paths.root().join("tunnel")
@@ -46,6 +48,16 @@ pub async fn unlink(paths: &Paths) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Forgets the link only when playit rejected the saved key, either in `error` (its API) or in what the
+/// daemon logged after `mark`. Network and any other failures keep the key. True when it was discarded.
+pub async fn discard_rejected_key(paths: &Paths, error: Option<&Error>, mark: u64) -> Result<bool> {
+    let rejected = error.is_some_and(|e| e.is_tunnel("tunnel_invalid_key")) || new_log(paths, mark).await.is_some_and(|l| l.contains(INVALID_KEY));
+    if rejected {
+        unlink(paths).await?;
+    }
+    Ok(rejected)
 }
 
 async fn read_secret(paths: &Paths) -> Result<String> {
@@ -126,7 +138,12 @@ impl Playit {
             Some("error") => {
                 let kind = v["data"]["type"].as_str().unwrap_or("error");
                 let msg = v["data"]["message"].as_str().map(str::to_string).unwrap_or_else(|| v["data"]["message"].to_string());
-                Err(Error::tunnel(if kind == "auth" { "tunnel_auth" } else { "tunnel_api" }, format!("{kind}: {msg}")))
+                let code = match kind {
+                    "auth" if msg.contains(INVALID_KEY) => "tunnel_invalid_key",
+                    "auth" => "tunnel_auth",
+                    _ => "tunnel_api",
+                };
+                Err(Error::tunnel(code, format!("{kind}: {msg}")))
             }
             _ => Err(Error::tunnel("tunnel_api", format!("unexpected answer from playit.gg ({status})"))),
         }
@@ -312,17 +329,26 @@ fn log_has_tunnel(log: &str) -> bool {
     })
 }
 
+/// What the daemon logged after `mark`.
+async fn new_log(paths: &Paths, mark: u64) -> Option<String> {
+    let bytes = tokio::fs::read(tunnel_dir(paths).join("daemon.log")).await.ok()?;
+    // A log shorter than the mark was rotated: read it whole.
+    let new = usize::try_from(mark).ok().and_then(|m| bytes.get(m..)).unwrap_or(&bytes);
+    Some(String::from_utf8_lossy(new).into_owned())
+}
+
 /// playit lists a tunnel before the daemon on this PC carries it, and whoever connects in that
 /// gap is disconnected. Waits for the daemon to report it; `false` if it never did in time.
 pub async fn wait_until_loaded(paths: &Paths, mark: u64, wait: Duration) -> bool {
-    let path = tunnel_dir(paths).join("daemon.log");
     let deadline = tokio::time::Instant::now() + wait;
     loop {
-        if let Ok(bytes) = tokio::fs::read(&path).await {
-            // A log shorter than the mark was rotated: read it whole.
-            let new = usize::try_from(mark).ok().and_then(|m| bytes.get(m..)).unwrap_or(&bytes);
-            if log_has_tunnel(&String::from_utf8_lossy(new)) {
+        if let Some(log) = new_log(paths, mark).await {
+            if log_has_tunnel(&log) {
                 return true;
+            }
+            // No tunnel will ever load with a rejected key.
+            if log.contains(INVALID_KEY) {
+                return false;
             }
         }
         if tokio::time::Instant::now() >= deadline {
@@ -548,6 +574,42 @@ mod tests {
         // on Windows the hash check refuses it; elsewhere tunnels are unsupported. Either way nothing is kept.
         assert!(err.is_tunnel("tunnel_download") || err.is_tunnel("tunnel_unsupported"), "{err}");
         assert!(!tunnel_dir(&p).join("playitd.exe").exists());
+    }
+
+    #[tokio::test]
+    async fn only_a_rejected_key_is_forgotten() {
+        let srv = start(|r: &Req| match r.path.as_str() {
+            "/agents/rundata" => Resp::json(json!({ "status": "error", "data": { "type": "auth", "message": "InvalidAgentKey" } })),
+            _ => Resp::json(json!({ "status": "error", "data": { "type": "internal", "message": "trace" } })),
+        })
+        .await;
+        let p = paths("rejected");
+        tokio::fs::create_dir_all(tunnel_dir(&p)).await.unwrap();
+        tokio::fs::write(secret_path(&p), SECRET).await.unwrap();
+        let log = tunnel_dir(&p).join("daemon.log");
+        std::fs::write(&log, "old ApiError(Auth(InvalidAgentKey))\n").unwrap();
+        let mark = log_mark(&p).await;
+
+        let api = Playit::with_base(Client::new(), &srv.base);
+        let other = api.delete_tunnel(SECRET, "t").await.unwrap_err();
+        let offline = Playit::with_base(Client::new(), "http://127.0.0.1:1").run_data(SECRET).await.unwrap_err();
+        assert!(offline.is_tunnel("tunnel_unreachable"));
+        for e in [&other, &offline] {
+            assert!(!discard_rejected_key(&p, Some(e), mark).await.unwrap(), "{e}");
+        }
+        assert!(is_linked(&p).await, "old log lines and other failures keep the key");
+
+        let bad = open_tunnel(&api, &p, "s", 25565, Duration::from_secs(1)).await.unwrap_err();
+        assert!(bad.is_tunnel("tunnel_invalid_key"), "{bad}");
+        assert!(discard_rejected_key(&p, Some(&bad), mark).await.unwrap());
+        assert!(!is_linked(&p).await);
+
+        tokio::fs::write(secret_path(&p), SECRET).await.unwrap();
+        std::fs::write(&log, "old\nApiError(Auth(InvalidAgentKey))\nWaiting for frontend secret provisioning\n").unwrap();
+        assert!(!wait_until_loaded(&p, 4, Duration::from_secs(60)).await);
+        assert!(discard_rejected_key(&p, None, 4).await.unwrap());
+        assert!(!is_linked(&p).await);
+        let _ = std::fs::remove_dir_all(p.root());
     }
 
     /// A stand-in daemon: records its arguments, then waits until its stdin closes like the real one.

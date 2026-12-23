@@ -6,6 +6,8 @@
  */
 import { createMockCf } from "./mockCf";
 import { mockControl } from "./mockControl";
+import { mockSkin } from "./mockSkin";
+import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
 import type {
   Accounts,
@@ -334,9 +336,19 @@ const mockUpdates = createMockUpdates({
   progress: (instanceId, progress, message) => mockBus.emit<InstallProgress>("install-progress", { instanceId, stage: "update", progress, message }),
 });
 
+/** Set `sessionStorage.mockTunnelKey` to preview a rejected playit key once. */
+function mockRejectedKey(): void {
+  if (!window.sessionStorage.getItem("mockTunnelKey")) return;
+  window.sessionStorage.removeItem("mockTunnelKey");
+  throw new Error("tunnel_invalid_key: playit.gg no longer accepts the saved link.");
+}
+
+const mockServerInstall = (steps: typeof VANILLA_STEPS, instanceId: string | null) =>
+  serverInstall(steps, mockDelay, (progress) => mockBus.emit<InstallProgress>("install-progress", { instanceId, ...progress }));
+
 let mockFriends: FriendsState = {
   friends: [
-    { username: "Alex_Lit", online: true, status: "online", activity: "Jugando ATM10", lastSeen: null },
+    { username: "Alex_Lit", online: true, status: "online", activity: "Jugando ATM10", lastSeen: null, skin: mockSkin() },
     { username: "Sami", online: true, status: "away", activity: null, lastSeen: null },
     { username: "Nico_77", online: false, status: "offline", activity: null, lastSeen: Math.floor(Date.now() / 1000) - 7200 },
   ],
@@ -472,8 +484,8 @@ const mockBackend = {
   saveAs: async (defaultName: string): Promise<string | null> => window.prompt("Browser preview: type a file path", defaultName),
   serverList: async (): Promise<ServerInfo[]> => structuredClone(mockServers),
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
-    await new Promise((r) => setTimeout(r, 600));
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
+    await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
     const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [] };
     mockServers.push(s);
     return structuredClone(s);
@@ -488,6 +500,8 @@ const mockBackend = {
       mockBus.emit<ServerStateEvent>("server-state", { serverId: id, status, exitCode: null });
     };
     const log = (line: string) => mockBus.emit<ServerLog>("server-log", { serverId: id, line, level: "info", ts: Date.now() });
+    set("preparing");
+    await mockServerInstall(START_STEPS, `server:${id}`);
     set("starting");
     log("[Server thread/INFO]: Starting minecraft server (browser preview)");
     setTimeout(() => { log("[Server thread/INFO]: Done (2.1s)! For help, type \"help\""); set("running"); }, 1200);
@@ -512,6 +526,7 @@ const mockBackend = {
   },
   serverLogs: async (_id: string): Promise<ServerLog[]> => [],
   serverShare: async (id: string): Promise<string> => {
+    mockRejectedKey();
     const s = mockServers.find((x) => x.id === id);
     if (s) s.address = "preview.example.net:12345";
     return "preview.example.net:12345";
@@ -569,7 +584,7 @@ const mockBackend = {
     mockFriends = {
       ...mockFriends,
       incoming: mockFriends.incoming.filter((r) => r.id !== id),
-      friends: accept && req ? [...mockFriends.friends, { username: req.username, online: false, status: "offline", activity: null, lastSeen: null }] : mockFriends.friends,
+      friends: accept && req ? [...mockFriends.friends, { username: req.username, online: false, status: "offline", activity: null, lastSeen: null, skin: req.skin }] : mockFriends.friends,
     };
   },
   friendsRemove: async (username: string): Promise<void> => {
@@ -582,12 +597,13 @@ const mockBackend = {
   friendsPresence: async (): Promise<void> => undefined,
   worldShare: async (port: number): Promise<string> => {
     await new Promise((r) => setTimeout(r, 600));
+    mockRejectedKey();
     if (port < 1024 || port > 65535) throw new Error("bad_port: That is not a valid port.");
     return "edu-mold.tun.ply.gg";
   },
   worldUnshare: async (): Promise<void> => undefined,
   gameInvites: async (): Promise<GameInvite[]> =>
-    window.sessionStorage.getItem("mockLitoral") ? [{ id: 1, from: "alex", address: "edu-mold.tun.ply.gg", world: "Mundo survival", version: "1.21.1" }] : [],
+    window.sessionStorage.getItem("mockLitoral") ? [{ id: 1, from: "Alex_Lit", address: "edu-mold.tun.ply.gg", world: "Mundo survival", version: "1.21.1" }] : [],
   gameInviteSend: async (): Promise<void> => undefined,
   gameInviteDismiss: async (): Promise<void> => undefined,
   litoralSkin: async (): Promise<string | null> => {

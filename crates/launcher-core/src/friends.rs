@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
+use crate::friend_skins;
 use crate::yggdrasil::Account;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,6 +18,9 @@ pub struct Friend {
     pub status: String,
     pub activity: Option<String>,
     pub last_seen: Option<i64>,
+    /// The server sends a `/textures/<hash>` path; [`list`] turns it into a `data:` URL for the UI.
+    #[serde(default, rename(serialize = "skin", deserialize = "skinUrl"))]
+    pub skin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +29,9 @@ pub struct FriendRequest {
     pub id: i64,
     pub username: String,
     pub created_at: i64,
+    /// Same as [`Friend::skin`].
+    #[serde(default, rename(serialize = "skin", deserialize = "skinUrl"))]
+    pub skin: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -78,7 +85,12 @@ pub async fn relay_ticket(http: &Client, account: &Account) -> Result<(String, S
 
 pub async fn list(http: &Client, account: &Account) -> Result<FriendsState> {
     let v = call(http, account, Method::GET, "/v1/friends", None).await?;
-    serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid friends list"))
+    let mut state: FriendsState = serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid friends list"))?;
+    let base = site(account)?;
+    let skins = state.friends.iter_mut().map(|f| &mut f.skin);
+    let skins = skins.chain(state.incoming.iter_mut().chain(state.outgoing.iter_mut()).map(|r| &mut r.skin));
+    friend_skins::resolve(http, &base, skins.collect()).await;
+    Ok(state)
 }
 
 /// Returns `pending`, or `accepted` when they had already asked you.
@@ -257,7 +269,9 @@ mod tests {
             }
             match (r.method.as_str(), r.path.as_str()) {
                 ("GET", "/v1/friends") => Resp::json(json!({
-                    "friends": [{"username": "alex", "online": true, "status": "online", "activity": "Playing ATM10", "lastSeen": null}],
+                    "friends": [{"username": "alex", "online": true, "status": "online", "activity": "Playing ATM10", "lastSeen": null, "skinUrl": format!("/textures/{}", "a".repeat(64))},
+                                {"username": "bo", "online": false, "status": "offline", "activity": null, "lastSeen": null, "skinUrl": "https://evil.example/x.png"},
+                                {"username": "cy", "online": false, "status": "offline", "activity": null, "lastSeen": null, "skinUrl": format!("/textures/{}", "b".repeat(64))}],
                     "incoming": [{"id": 7, "username": "sam", "createdAt": 100}],
                     "outgoing": []
                 })),
@@ -284,6 +298,7 @@ mod tests {
                 ("GET", "/v1/messages/unread") => Resp::json(json!({"unread": [{"username": "alex", "count": 2, "lastId": 9}]})),
                 ("GET", "/v1/skin") => Resp::json(json!({"skin": {"hash": "h", "model": "slim", "url": "/textures/h"}})),
                 ("GET", "/textures/h") => Resp::bytes(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
+                ("GET", p) if p == format!("/textures/{}", "a".repeat(64)) => Resp::bytes(vec![0x89, b'P', b'N', b'G', 4]),
                 ("PUT", "/v1/skin?model=slim") => {
                     assert_eq!(r.header("content-type"), Some("image/png"));
                     assert!(r.body.starts_with(&[0x89, b'P']));
@@ -307,6 +322,10 @@ mod tests {
         let s = list(&http, &a).await.unwrap();
         assert_eq!(s.friends[0].activity.as_deref(), Some("Playing ATM10"));
         assert_eq!(s.incoming[0].id, 7);
+        // a good path becomes a data URL; no skin, a foreign address or a missing file leave the generic head
+        assert!(s.friends[0].skin.as_deref().unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!((&s.friends[1].skin, &s.friends[2].skin, &s.incoming[0].skin), (&None, &None, &None));
+        assert!(serde_json::to_value(&s).unwrap()["friends"][0]["skin"].is_string());
         assert_eq!(request(&http, &a, " zoe ").await.unwrap(), "pending");
         respond(&http, &a, 7, true).await.unwrap();
         set_presence(&http, &a, "online", Some("Playing ATM10")).await.unwrap();

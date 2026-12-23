@@ -116,11 +116,14 @@ export interface Friend {
   status: string;
   activity: string | null;
   lastSeen: number | null;
+  /** Skin PNG as a `data:` URL; null or missing when they have none (or the server is older). */
+  skin?: string | null;
 }
 export interface FriendRequest {
   id: number;
   username: string;
   createdAt: number;
+  skin?: string | null;
 }
 export interface FriendsState {
   friends: Friend[];
@@ -309,7 +312,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "java" | "server" | "loader" | "configs" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::curseforge::{zip_extract_prefix, DOWNLOAD_HOSTS};
-use crate::download::sha1_file;
+use crate::download::{sha1_file, DownloadTask, Progress, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::hosting::{self, HostedServer};
 use crate::instance::{Instance, Loader};
@@ -73,7 +73,21 @@ fn known_client_only(file_name: &str) -> bool {
     CLIENT_ONLY.iter().any(|p| n.starts_with(p))
 }
 
-fn copy_tree(from: &Path, to: &Path, skip: &HashSet<PathBuf>) -> std::io::Result<()> {
+/// How many files `copy_tree` will copy.
+fn count_files(from: &Path, skip: &HashSet<PathBuf>) -> std::io::Result<u64> {
+    let mut n = 0;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if skip.contains(&entry.path()) || kind.is_symlink() {
+            continue;
+        }
+        n += if kind.is_dir() { count_files(&entry.path(), skip)? } else { 1 };
+    }
+    Ok(n)
+}
+
+fn copy_tree(from: &Path, to: &Path, skip: &HashSet<PathBuf>, copied: &mut dyn FnMut()) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
@@ -83,9 +97,10 @@ fn copy_tree(from: &Path, to: &Path, skip: &HashSet<PathBuf>) -> std::io::Result
             continue;
         }
         if kind.is_dir() {
-            copy_tree(&path, &dest, skip)?;
+            copy_tree(&path, &dest, skip, copied)?;
         } else {
             std::fs::copy(&path, &dest)?;
+            copied();
         }
     }
     Ok(())
@@ -119,17 +134,17 @@ fn extract_server_pack(zip_path: &Path, dest: &Path) -> Result<()> {
 }
 
 impl LauncherCore {
-    pub(crate) async fn make_modded_server(&self, mut server: HostedServer, inst: &Instance, version: &VersionJson) -> Result<HostedServer> {
+    pub(crate) async fn make_modded_server(&self, mut server: HostedServer, inst: &Instance, version: &VersionJson, progress: Option<ProgressTx>) -> Result<HostedServer> {
         let dir = hosting::server_dir(self.paths(), &server.id)?;
         server.loader = inst.loader;
         server.loader_version = Some(
             loader::pick_version(&self.downloader, self.paths(), inst.loader, &inst.mc_version, inst.loader_version.as_deref()).await?,
         );
-        let java = java::ensure_java(&self.downloader, self.paths(), version.required_java_major(), version.java_component(), None).await?;
-        self.ensure_server_loader(&server, &java.path).await?;
+        let java = java::ensure_java(&self.downloader, self.paths(), version.required_java_major(), version.java_component(), progress.clone()).await?;
+        self.ensure_server_loader(&server, &java.path, progress.clone()).await?;
 
         // The author's own server pack is complete and already free of client-only mods.
-        let from_pack = match self.apply_server_pack(&inst.id, &dir).await {
+        let from_pack = match self.apply_server_pack(&inst.id, &dir, progress.clone()).await {
             Ok(done) => done,
             Err(e) => {
                 tracing::warn!("server pack not used, copying the instance instead: {e}");
@@ -138,7 +153,7 @@ impl LauncherCore {
             }
         };
         if !from_pack {
-            server.skipped_mods = self.copy_instance_content(&inst.id, &dir).await?;
+            server.skipped_mods = self.copy_instance_content(&inst.id, &dir, progress).await?;
         }
         // Modded movement (jetpacks, elytra mods) gets players kicked unless flight is allowed.
         let props = tokio::fs::read_to_string(dir.join("server.properties")).await.unwrap_or_default();
@@ -148,7 +163,7 @@ impl LauncherCore {
     }
 
     /// Installs the server side of the loader unless it is already there.
-    pub(crate) async fn ensure_server_loader(&self, server: &HostedServer, java_path: &Path) -> Result<()> {
+    pub(crate) async fn ensure_server_loader(&self, server: &HostedServer, java_path: &Path, progress: Option<ProgressTx>) -> Result<()> {
         let dir = hosting::server_dir(self.paths(), &server.id)?;
         if launch_target(&dir, server).is_some() {
             return Ok(());
@@ -169,11 +184,12 @@ impl LauncherCore {
                     .ok_or_else(|| Error::NotFound("a Fabric installer version".into()))?;
                 loader::validate_token(installer)?;
                 let url = format!("{FABRIC_META}/loader/{}/{lv}/{installer}/server/jar", server.mc_version);
-                self.downloader.download_file(&url, &dir.join(FABRIC_JAR), None, None).await?;
+                let task = DownloadTask { url, path: dir.join(FABRIC_JAR), sha1: None, size: None };
+                self.downloader.download_all(vec![task], Tracker::new("loader", progress)).await?;
             }
             Loader::Forge | Loader::NeoForge => {
-                let jar = loader::fetch_installer(&self.downloader, self.paths(), server.loader, &server.mc_version, lv, None).await?;
-                loader::run_installer(java_path, &jar, "--installServer", &dir, None).await?;
+                let jar = loader::fetch_installer(&self.downloader, self.paths(), server.loader, &server.mc_version, lv, progress.as_ref()).await?;
+                loader::run_installer(java_path, &jar, "--installServer", &dir, progress.as_ref()).await?;
             }
         }
         if launch_target(&dir, server).is_none() {
@@ -184,7 +200,7 @@ impl LauncherCore {
 
     /// Uses the server pack of the CurseForge modpack the instance came from, when the
     /// author published one that launchers may download. `Ok(false)` = there is none.
-    async fn apply_server_pack(&self, instance_id: &str, dir: &Path) -> Result<bool> {
+    async fn apply_server_pack(&self, instance_id: &str, dir: &Path, progress: Option<ProgressTx>) -> Result<bool> {
         let meta = self.paths().instance_dir(instance_id)?.join("modpack.json");
         let Ok(bytes) = tokio::fs::read(meta).await else { return Ok(false) };
         let meta: Value = serde_json::from_slice(&bytes)?;
@@ -199,7 +215,8 @@ impl LauncherCore {
         self.curseforge().check_cdn(&url, DOWNLOAD_HOSTS)?;
         let zip_path = self.paths().cache().join("packs").join(format!("{project}-{pack_id}-server.zip"));
         let size = (pack.file_length > 0).then_some(pack.file_length);
-        self.downloader.download_file(&url, &zip_path, pack.sha1.as_deref(), size).await?;
+        let task = DownloadTask { url, path: zip_path.clone(), sha1: pack.sha1.clone(), size };
+        self.downloader.download_all(vec![task], Tracker::new("mods", progress)).await?;
         let (zp, dest) = (zip_path.clone(), dir.to_path_buf());
         tokio::task::spawn_blocking(move || extract_server_pack(&zp, &dest))
             .await
@@ -210,16 +227,33 @@ impl LauncherCore {
 
     /// Copies mods and configs of the instance, leaving out client-only mods (they crash a
     /// server). Returns the file names left out.
-    async fn copy_instance_content(&self, instance_id: &str, dir: &Path) -> Result<Vec<String>> {
+    async fn copy_instance_content(&self, instance_id: &str, dir: &Path, progress: Option<ProgressTx>) -> Result<Vec<String>> {
         let game = self.paths().game_dir(instance_id)?;
         let skip = self.client_only_mods(&game.join("mods")).await?;
         let mut names: Vec<String> = skip.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
         names.sort();
         let dest = dir.to_path_buf();
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            for folder in CONTENT {
-                if game.join(folder).is_dir() {
-                    copy_tree(&game.join(folder), &dest.join(folder), &skip)?;
+            // Mods first, then everything else, each with its own "copied of total" counter.
+            let (mods, configs): (Vec<&str>, Vec<&str>) = CONTENT.iter().copied().partition(|&f| f == "mods");
+            for (stage, folders) in [("mods", mods), ("configs", configs)] {
+                let folders: Vec<&str> = folders.into_iter().filter(|f| game.join(f).is_dir()).collect();
+                let mut total = 0;
+                for folder in &folders {
+                    total += count_files(&game.join(folder), &skip)?;
+                }
+                let mut done = 0;
+                let mut copied = || {
+                    done += 1;
+                    // Big packs have thousands of small files: do not flood the UI.
+                    if done % 10 == 0 || done == total {
+                        if let Some(tx) = &progress {
+                            let _ = tx.send(Progress { stage: stage.into(), files_done: done, files_total: total, ..Progress::default() });
+                        }
+                    }
+                };
+                for folder in folders {
+                    copy_tree(&game.join(folder), &dest.join(folder), &skip, &mut copied)?;
                 }
             }
             Ok(())
@@ -367,8 +401,12 @@ mod tests {
         put(&game.join("config/create.toml"), b"c");
         put(&game.join("saves/world/level.dat"), b"w");
         let server = dir.join("server");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
-        let skipped = core.copy_instance_content(&inst.id, &server).await.unwrap();
+        let skipped = core.copy_instance_content(&inst.id, &server, Some(tx)).await.unwrap();
+        // one counter for mods and another for configs, both ending complete
+        let seen: Vec<(String, u64, u64)> = std::iter::from_fn(|| rx.try_recv().ok()).map(|p| (p.stage, p.files_done, p.files_total)).collect();
+        assert_eq!(seen, [("mods".to_string(), 1, 1), ("configs".to_string(), 1, 1)]);
 
         assert_eq!(skipped, ["hud.jar", "map.jar", "sodium-neoforge.jar"]);
         assert!(server.join("mods/create.jar").is_file() && server.join("config/create.toml").is_file());

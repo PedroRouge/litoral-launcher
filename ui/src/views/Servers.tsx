@@ -3,14 +3,17 @@ import type { CSSProperties, FormEvent } from "react";
 import { WorldBackups } from "../components/cf/WorldBackups";
 import type { BackupSource } from "../components/cf/WorldBackups";
 import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
+import { InstallBar } from "../components/cf/InstallBar";
+import { JobProgress } from "../components/cf/JobProgress";
+import { TunnelRelink } from "../components/cf/TunnelRelink";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
-import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
+import { isCancelled, FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
-import type { AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
+import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
 
 const MAX_LINES = 1500;
 
@@ -49,7 +52,10 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
   const [ramMb, setRamMb] = useState(2048);
   const [litoralOnly, setLitoralOnly] = useState(!!litoral);
   const [eula, setEula] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // The download this dialog started; it keeps going if the dialog is closed.
+  const { runInstall, job, queued } = useLauncher();
+  const [title, setTitle] = useState<string | null>(null);
+  const busy = title !== null;
   const [err, setErr] = useState<string | null>(null);
   const [instanceId, setInstanceId] = useState("");
   const source = instances.find((i) => i.id === instanceId) ?? null;
@@ -73,18 +79,32 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
     };
   }, []);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // Installing or waiting in line: the dialog can be closed either way.
+  const waiting = !!title && job?.title !== title && queued.some((q) => q.title === title);
+
   const valid = name.trim().length >= 2 && eula && !busy;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
-    setBusy(true);
+    const next = t(`Server ${name.trim()}`, `Servidor ${name.trim()}`);
+    const params = { name: name.trim(), mcVersion: source?.mcVersion ?? mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula, instanceId: source?.id ?? null };
+    setTitle(next);
     setErr(null);
     try {
-      onCreated(await ipc.serverCreate({ name: name.trim(), mcVersion: source?.mcVersion ?? mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula, instanceId: source?.id ?? null }));
-      onClose();
+      const created = await runInstall(next, false, null, () => ipc.serverCreate(params));
+      if (mounted.current) {
+        onCreated(created);
+        onClose();
+      }
     } catch (x) {
-      setErr(toAppError(x).message);
-      setBusy(false);
+      if (!mounted.current) return;
+      if (!isCancelled(x)) setErr(toAppError(x).message);
+      setTitle(null);
     }
   };
 
@@ -92,12 +112,12 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
     <Dialog
       wide
       title={t("New server", "Nuevo servidor")}
-      onClose={busy ? () => undefined : onClose}
+      onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>{t("Cancel", "Cancelar")}</Button>
+          <Button onClick={onClose}>{busy ? t("Continue in background", "Seguir en segundo plano") : t("Cancel", "Cancelar")}</Button>
           <Button variant="primary" disabled={!valid} onClick={(e) => void submit(e as unknown as FormEvent)}>
-            {busy ? (modded ? t("Installing server", "Instalando servidor") : t("Downloading server", "Descargando servidor")) : t("Create server", "Crear servidor")}
+            {waiting ? t("Queued", "En cola") : busy ? (modded ? t("Installing server", "Instalando servidor") : t("Downloading server", "Descargando servidor")) : t("Create server", "Crear servidor")}
           </Button>
         </>
       }
@@ -124,9 +144,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
             </select>
           </Field>
         )}
-        {busy && modded && (
-          <p className="field-hint" role="status">{t("Installing the loader and copying mods. This can take several minutes.", "Instalando el loader y copiando los mods. Puede tardar varios minutos.")}</p>
-        )}
+        {title && <JobProgress title={title} />}
         <RamSlider title={t("Memory", "Memoria")} valueMb={Math.min(ramMb, cap)} totalMb={totalRamMb} disabled={busy} onChange={setRamMb} />
         <label className="check-row">
           <input type="checkbox" checked={litoralOnly} disabled={busy} onChange={(e) => setLitoralOnly(e.target.checked)} />
@@ -168,6 +186,14 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const live = s.status !== "stopped";
+  // Java or the loader being downloaded before the server can start.
+  const [preparing, setPreparing] = useState<InstallProgress | null>(null);
+  useEffect(() => {
+    if (s.status !== "preparing") return setPreparing(null);
+    return ipc.onInstallProgress((p) => {
+      if (p.instanceId === `server:${s.id}`) setPreparing(p);
+    });
+  }, [s.id, s.status]);
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -191,6 +217,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onErro
         </div>
         <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
       </div>
+      {preparing && <div className="srv-progress"><InstallBar progress={preparing} /></div>}
       <div className="gcard-foot srv-actions">
         {s.status === "stopped" && (
           <Button variant="primary" disabled={busy} onClick={() => { onSelect(); void run(() => ipc.serverStart(s.id)); }}>{t("Start", "Iniciar")}</Button>
@@ -263,15 +290,20 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
     }
   };
 
+  const [relink, setRelink] = useState(false);
+
   const share = async () => {
     setSharing(true);
+    setRelink(false);
     try {
       const addr = await ipc.serverShare(s.id);
       onAddress(addr);
       setCopied(await copyText(addr));
       window.setTimeout(() => setCopied(false), 2500);
     } catch (x) {
-      onError(toAppError(x).message);
+      const e = toAppError(x);
+      if (e.code === "tunnel_invalid_key") setRelink(true);
+      else onError(e.message);
     } finally {
       setSharing(false);
     }
@@ -280,6 +312,7 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
   const running = s.status === "running" || s.status === "starting";
   return (
     <section className="srv-console" aria-label={t("Server console", "Consola del servidor")}>
+      {relink && <TunnelRelink busy={sharing} onRelink={() => void share()} />}
       <div className="srv-share">
         {s.address ? (
           <>
@@ -466,6 +499,7 @@ export function ServersView() {
   const [copiesFor, setCopiesFor] = useState<string | null>(null);
   const copies = list?.find((s) => s.id === copiesFor) ?? null;
 
+  const { job } = useLauncher();
   const reload = useCallback(() => {
     ipc.serverList().then(
       (l) => { setList(l); setError(null); },
@@ -479,6 +513,11 @@ export function ServersView() {
       setList((cur) => cur?.map((s) => (s.id === e.serverId ? { ...s, status: e.status, address: e.status === "stopped" ? null : s.address } : s)) ?? cur),
     );
   }, [reload]);
+
+  // A server created in the background shows up when its download ends.
+  useEffect(() => {
+    if (!job) reload();
+  }, [job, reload]);
 
   const current = useMemo(() => list?.find((s) => s.id === selected) ?? null, [list, selected]);
   const setAddress = (id: string, a: string | null) => setList((cur) => cur?.map((s) => (s.id === id ? { ...s, address: a } : s)) ?? cur);
@@ -526,7 +565,7 @@ export function ServersView() {
       {creating && (
         <CreateServerDialog
           onClose={() => setCreating(false)}
-          onCreated={(s) => { setList((cur) => [...(cur ?? []), s]); setSelected(s.id); }}
+          onCreated={(s) => { setList((cur) => [...(cur ?? []).filter((x) => x.id !== s.id), s]); setSelected(s.id); }}
         />
       )}
     </div>

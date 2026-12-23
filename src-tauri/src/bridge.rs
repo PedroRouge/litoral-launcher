@@ -913,7 +913,7 @@ where
 }
 
 /// A core whose downloads obey the pause and cancel buttons until the next install starts.
-fn controlled_core(app: &AppHandle) -> LauncherCore {
+pub(crate) fn controlled_core(app: &AppHandle) -> LauncherCore {
     let control = launcher_core::Control::default();
     *lock(&app.state::<AppState>().install) = control.clone();
     core(app).with_control(control)

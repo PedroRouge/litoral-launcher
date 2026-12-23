@@ -125,6 +125,19 @@ describe("email", () => {
 });
 
 describe("skins", () => {
+  it("shows each player's skin in the friend list, or null", async () => {
+    const admin = await bootstrapAdmin();
+    const pal = (await joinWith(await newInvite(admin), "palone")).body.token as string;
+    const up = await api("PUT", "/v1/skin", { token: admin, raw: await png(64, 64) });
+    await api("POST", "/v1/friends/requests", { token: admin, body: { username: "palone" } });
+    const pending = (await api("GET", "/v1/friends", { token: pal })).body;
+    expect(pending.incoming[0].skinUrl).toBe(up.body.url);
+    expect((await api("GET", "/v1/friends", { token: admin })).body.outgoing[0].skinUrl).toBeNull();
+    await api("POST", `/v1/friends/requests/${pending.incoming[0].id}/accept`, { token: pal });
+    expect((await api("GET", "/v1/friends", { token: pal })).body.friends[0].skinUrl).toBe(up.body.url);
+    expect((await api("GET", "/v1/friends", { token: admin })).body.friends[0].skinUrl).toBeNull();
+  });
+
   it("uploads, serves publicly by hash with long caching, and reports its own skin", async () => {
     const t = await bootstrapAdmin();
     const up = await api("PUT", "/v1/skin?model=slim", { token: t, raw: await png(64, 64) });

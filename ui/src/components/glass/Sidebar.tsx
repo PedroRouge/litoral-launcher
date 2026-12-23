@@ -76,7 +76,7 @@ function SkinImageHead({ src, name, size, fallback }: { src: string; name: strin
 }
 
 export function SkinHead({ name, size = 36, skin }: { name: string; size?: number; skin?: string | null }) {
-  if (skin) return <SkinImageHead src={skin} name={name} size={size} fallback={<SkinHead name={name} size={size} />} />;
+  if (skin) return <SkinImageHead key={skin} src={skin} name={name} size={size} fallback={<SkinHead name={name} size={size} />} />;
   const seed = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
   const pal = PALETTES[seed % PALETTES.length] ?? PALETTES[0]!;
   const px: string[] = Array(64).fill(pal.skin);

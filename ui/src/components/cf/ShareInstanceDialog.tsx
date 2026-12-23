@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
+import { findSkin } from "../../lib/friendSkin";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { Instance, RecipeBuild } from "../../lib/types";
 import { Button, Dialog, Field } from "../glass/Glass";
 import { AlertIcon, CheckIcon } from "../glass/Icons";
+import { SkinHead } from "../glass/Sidebar";
 
 export function ShareInstanceDialog({ inst, onClose }: { inst: Instance; onClose: () => void }) {
   const { language } = useLanguage();
@@ -59,12 +61,15 @@ export function ShareInstanceDialog({ inst, onClose }: { inst: Instance; onClose
       {litoral && list.length === 0 && <p className="field-hint field-hint-err" role="alert">{t("Add a friend first.", "Primero agregá un amigo.")}</p>}
       {list.length > 0 && !done && (
         <Field label={t("Send to", "Enviar a")}>
+          <div className="friend-pick">
+          <SkinHead name={to} size={34} skin={findSkin(friends, to)} />
           <select className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("Friend", "Amigo")}>
             {list.map((f) => <option key={f.username} value={f.username}>{f.username}</option>)}
           </select>
+          </div>
         </Field>
       )}
-      {preview && !done && <p className="friend-sub">{t(`${preview.recipe.mods.length} files in the recipe.`, `${preview.recipe.mods.length} archivos en la receta.`)}</p>}
+      {preview && !done && <p className="friend-sub">{preview.recipe.mods.length === 1 ? t("1 file in the recipe.", "1 archivo en la receta.") : t(`${preview.recipe.mods.length} files in the recipe.`, `${preview.recipe.mods.length} archivos en la receta.`)}</p>}
       {done && <div className="notice notice-ok" role="status"><CheckIcon width={16} height={16} /><p>{t(`Sent to ${to}. They can install it from the chat.`, `Enviado a ${to}. Lo puede instalar desde el chat.`)}</p></div>}
       {err && <p className="form-err" role="alert">{err}</p>}
     </Dialog>
