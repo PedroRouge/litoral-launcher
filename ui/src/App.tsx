@@ -6,8 +6,8 @@ import { TitleBar } from "./components/glass/TitleBar";
 import { Welcome } from "./components/glass/Welcome";
 import { LauncherProvider, useLauncher } from "./hooks/useLauncher";
 import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
-import { isTauri } from "./lib/ipc";
-import { LanguageProvider } from "./lib/language";
+import { ipc, isTauri, toAppError } from "./lib/ipc";
+import { LanguageProvider, useLanguage } from "./lib/language";
 import { ConsoleView } from "./views/Console";
 import { FriendsView } from "./views/Friends";
 import { InstancesView } from "./views/Instances";
@@ -17,13 +17,19 @@ import { ServersView } from "./views/Servers";
 import { SettingsView } from "./views/Settings";
 
 function Shell() {
-  const { view, toast, accounts, litoral, useLitoral, chooseLitoral } = useLauncher();
+  const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify } = useLauncher();
+  const { language } = useLanguage();
   const { noticeVisible } = useUpdater();
 
   // A signed-in Litoral account that was never picked as the active one just becomes the active one.
   useEffect(() => {
     if (litoral && !useLitoral && !accounts.active) chooseLitoral(true);
   }, [litoral, useLitoral, accounts.active, chooseLitoral]);
+  // The Rust side decides what closing the window does and which notifications to show.
+  useEffect(() => {
+    ipc.setBackgroundPrefs(settings.closeToTray, settings.serverNotifications, language)
+      .catch((e) => notify(toAppError(e).message, "err"));
+  }, [settings.closeToTray, settings.serverNotifications, language, notify]);
   const needsAccount = !accounts.active && !useLitoral && !litoral;
 
   return (

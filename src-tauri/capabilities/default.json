@@ -13,6 +13,7 @@
     "dialog:allow-save",
     "updater:default",
     "process:allow-restart",
+    "notification:default",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

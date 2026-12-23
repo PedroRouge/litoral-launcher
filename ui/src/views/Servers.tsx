@@ -10,6 +10,7 @@ import { TunnelRelink } from "../components/cf/TunnelRelink";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
+import { useUpdater } from "../hooks/useUpdater";
 import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
 import { isCancelled, FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
@@ -203,6 +204,7 @@ const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   starting: ["Starting", "Iniciando"],
   running: ["Running", "En marcha"],
   stopping: ["Stopping", "Deteniendo"],
+  restarting: ["Restarting", "Reiniciando"],
 };
 
 function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChanged, onError }: {
@@ -211,6 +213,8 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [busy, setBusy] = useState(false);
+  // An update is being installed: nothing may start until the launcher comes back.
+  const installing = useUpdater().state.kind === "restarting";
   const [confirm, setConfirm] = useState(false);
   const live = s.status !== "stopped";
   // Java or the loader being downloaded before the server can start.
@@ -268,6 +272,18 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         </div>
         <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
       </div>
+      <label className="check-row srv-note">
+        <input
+          type="checkbox"
+          checked={s.autoRestart}
+          disabled={busy}
+          onChange={(e) => {
+            const enabled = e.target.checked;
+            void run(async () => { await ipc.serverSetAutoRestart(s.id, enabled); onChanged(); });
+          }}
+        />
+        <span>{t("Restart if it crashes", "Reiniciar si se cae")}</span>
+      </label>
       {s.pendingMods.length > 0 && (
         <p className="srv-note field-hint field-hint-err" role="alert">
           {s.pendingMods.length === 1
@@ -303,9 +319,9 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
       {preparing && <div className="srv-progress"><InstallBar progress={preparing} /></div>}
       <div className="gcard-foot srv-actions">
         {s.status === "stopped" && (
-          <Button variant="primary" disabled={busy} onClick={() => { onSelect(); void run(start); }}>{t("Start", "Iniciar")}</Button>
+          <Button variant="primary" disabled={busy || installing} title={installing ? t("Installing an update", "Instalando una actualización") : undefined} onClick={() => { onSelect(); void run(start); }}>{t("Start", "Iniciar")}</Button>
         )}
-        {(s.status === "starting" || s.status === "running") && (
+        {(s.status === "starting" || s.status === "running" || s.status === "restarting") && (
           <Button disabled={busy} onClick={() => void run(() => ipc.serverStop(s.id))}>{t("Stop", "Detener")}</Button>
         )}
         {(s.status === "stopping" || s.status === "starting") && (
@@ -630,7 +646,7 @@ export function ServersView() {
       {list && list.length === 0 && (
         <section className="mods-empty enter">
           <h2>{t("No servers yet", "Todavía no hay servidores")}</h2>
-          <p>{t("Create one, start it and share its address with your friends. The server runs on your PC, so keep the launcher open while you play.", "Creá uno, inicialo y compartí su dirección con tus amigos. El servidor corre en tu PC, así que dejá el launcher abierto mientras jugás.")}</p>
+          <p>{t("Create one, start it and share its address with your friends. The server runs on your PC, so keep the PC on; you can close the launcher window.", "Creá uno, inicialo y compartí su dirección con tus amigos. El servidor corre en tu PC: dejala encendida; la ventana del launcher se puede cerrar.")}</p>
         </section>
       )}
       {list && list.length > 0 && (

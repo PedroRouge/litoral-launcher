@@ -101,6 +101,10 @@ export interface AppSettings {
   autoUpdate: boolean;
   /** Back up worlds that changed when the game closes. */
   autoBackup: boolean;
+  /** Closing the window with a server up keeps the launcher in the system tray. */
+  closeToTray: boolean;
+  /** Windows notifications when a player joins or a server crashes. */
+  serverNotifications: boolean;
 }
 
 export interface Accounts {
@@ -356,7 +360,7 @@ export interface ExportSummary {
   bytes: number;
 }
 
-export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping";
+export type ServerStatus = "stopped" | "preparing" | "starting" | "running" | "stopping" | "restarting";
 
 export interface ServerInfo {
   id: string;
@@ -376,6 +380,8 @@ export interface ServerInfo {
   pendingMods: string[];
   /** Public address once a tunnel was opened to it. */
   address: string | null;
+  /** Start it again when it crashes. */
+  autoRestart: boolean;
 }
 
 /** What a mod sync changed, by file name. */

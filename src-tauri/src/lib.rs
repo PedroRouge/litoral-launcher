@@ -1,6 +1,7 @@
 // The real engine is reached only through ridge.rs.
 use launcher_core as _;
 
+mod background;
 mod bridge;
 mod commands;
 mod events;
@@ -43,7 +44,16 @@ pub fn run() {
     #[cfg(windows)]
     migrate_webview_data();
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First plugin: a second launch brings back the window hidden in the tray instead of running a
+    // second launcher that would take over (and kill) the servers of the first one.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        let _ = events::show_window(app);
+    }));
+    let builder = builder
+        .on_window_event(background::on_window_event)
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init());
@@ -94,6 +104,9 @@ pub fn run() {
             commands::play,
             commands::kill_game,
             commands::set_low_power,
+            commands::set_background_prefs,
+            commands::server_set_auto_restart,
+            commands::servers_stop_for_update,
             commands::get_logs,
             commands::running_instance,
             commands::list_versions,
@@ -167,7 +180,7 @@ pub fn run() {
             let state = handle.state::<state::AppState>();
             if state::lock(&state.running).is_some() {
                 api.prevent_exit();
-            } else if servers::any_running(handle) {
+            } else if servers::any_active(handle) {
                 // Save and stop hosted servers before the launcher quits (they would otherwise be killed mid-save).
                 api.prevent_exit();
                 let h = handle.clone();

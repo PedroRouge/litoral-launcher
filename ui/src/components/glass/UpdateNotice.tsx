@@ -7,23 +7,28 @@ export function UpdateNotice() {
   const { state, noticeVisible, gameRunning, restart, download, dismissNotice } = useUpdater();
   const { language } = useLanguage();
   const downloading = state.kind === "downloading";
-  if (!(downloading || (noticeVisible && (state.kind === "ready" || state.kind === "available")))) return null;
+  const restarting = state.kind === "restarting";
+  if (!(downloading || restarting || (noticeVisible && (state.kind === "ready" || state.kind === "available")))) return null;
 
   const v = state.info.version;
   const ready = state.kind === "ready";
   const pct = state.kind === "downloading" && state.progress !== null ? Math.round(state.progress * 100) : null;
 
-  const title = downloading
+  const title = restarting
+    ? tx(language, `Installing ${v}`, `Instalando ${v}`)
+    : downloading
     ? tx(language, `Downloading ${v}`, `Descargando ${v}`)
     : ready
       ? tx(language, `Version ${v} is ready`, `La versión ${v} está lista`)
       : tx(language, `Version ${v} is available`, `La versión ${v} está disponible`);
-  const hint = downloading
+  const hint = restarting
+    ? tx(language, "Saving and stopping hosted servers.", "Guardando y deteniendo los servidores.")
+    : downloading
     ? pct === null ? tx(language, "Just a moment.", "Un momento.") : `${pct}%`
     : ready
       ? gameRunning
         ? tx(language, "Restart after you close the game.", "Reiniciá cuando cierres el juego.")
-        : tx(language, "Restart to finish updating.", "Reiniciá para terminar de actualizar.")
+        : tx(language, "Restart to update. Running servers are saved and stopped first.", "Reiniciá para actualizar. Antes se guardan y detienen los servidores.")
       : tx(language, "Download it now or later.", "Descargala ahora o más tarde.");
 
   return (
@@ -42,7 +47,7 @@ export function UpdateNotice() {
           </span>
         )}
       </div>
-      {!downloading && (
+      {!downloading && !restarting && (
         <div className="update-notice-actions">
           <Button variant="ghost" onClick={dismissNotice}>{tx(language, "Later", "Más tarde")}</Button>
           {ready ? (

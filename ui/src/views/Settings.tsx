@@ -140,6 +140,23 @@ export function SettingsView() {
             <Toggle label={tx(language, "Low power while playing", "Ahorro de recursos al jugar")} checked={settings.lowPower} onChange={(v) => updateSettings({ lowPower: v })} />
           </div>
         </section>
+        <section className="group enter" style={{ "--i": 4 } as CSSProperties} aria-labelledby="g-servers">
+          <h2 id="g-servers">{tx(language, "Hosted servers", "Servidores alojados")}</h2>
+          <div className="row">
+            <span className="row-text">
+              <b>{tx(language, "Keep running when the window is closed", "Seguir encendido al cerrar la ventana")}</b>
+              <small>{tx(language, "With a server running, closing leaves the launcher in the system tray. Quit from its icon.", "Con un servidor en marcha, al cerrar el launcher queda en la bandeja del sistema. Para salir, usá su ícono.")}</small>
+            </span>
+            <Toggle label={tx(language, "Keep running when the window is closed", "Seguir encendido al cerrar la ventana")} checked={settings.closeToTray} onChange={(v) => updateSettings({ closeToTray: v })} />
+          </div>
+          <div className="row">
+            <span className="row-text">
+              <b>{tx(language, "Server notifications", "Avisos del servidor")}</b>
+              <small>{tx(language, "Windows notifies you when a player joins or a server crashes.", "Windows te avisa cuando entra un jugador o se cae un servidor.")}</small>
+            </span>
+            <Toggle label={tx(language, "Server notifications", "Avisos del servidor")} checked={settings.serverNotifications} onChange={(v) => updateSettings({ serverNotifications: v })} />
+          </div>
+        </section>
         <UpdatesGroup />
         <AboutGroup />
       </div>
@@ -165,7 +182,7 @@ function UpdatesGroup() {
     case "available": status = tx(language, `Version ${state.info.version} is available.`, `La versión ${state.info.version} está disponible.`); break;
     case "downloading": status = pct === null ? tx(language, `Downloading update ${state.info.version}`, `Descargando la actualización ${state.info.version}`) : tx(language, `Downloading update ${state.info.version} (${pct}%)`, `Descargando la actualización ${state.info.version} (${pct}%)`); break;
     case "ready": status = gameRunning ? tx(language, `Version ${state.info.version} is ready. Restart after you close the game.`, `La versión ${state.info.version} está lista. Reiniciá cuando cierres el juego.`) : tx(language, `Version ${state.info.version} is ready to install.`, `La versión ${state.info.version} está lista para instalar.`); break;
-    case "restarting": status = tx(language, "Restarting to finish the update", "Reiniciando para terminar la actualización"); break;
+    case "restarting": status = tx(language, "Saving and stopping hosted servers, then restarting to update", "Guardando y deteniendo los servidores, después reinicia para actualizar"); break;
     case "error": status = state.stage === "download" ? tx(language, "Couldn't download the update.", "No se pudo descargar la actualización.") : tx(language, "Couldn't install the update.", "No se pudo instalar la actualización."); break;
   }
 

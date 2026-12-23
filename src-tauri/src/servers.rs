@@ -2,9 +2,13 @@
 //! (`server-log`, `server-state`). The process handling itself lives in `launcher_core::hosting`.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use launcher_core::hosting::{HostedServer, NewServer, RunningServer};
+use launcher_core::server_watch::{self, RestartPolicy, MAX_RESTARTS};
 use launcher_core::{yggdrasil, LauncherCore, LogLine, LogStream};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,6 +19,8 @@ use crate::server_progress::{self, Plan};
 use crate::state::{lock, AppState};
 
 const MAX_LOG_LINES: usize = 1500;
+/// Time the port and the world files get to be released before a restart.
+const RESTART_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +36,7 @@ pub struct ServerLog {
 #[serde(rename_all = "camelCase")]
 pub struct ServerStateEvent {
     pub server_id: String,
-    /// `stopped` | `preparing` | `starting` | `running` | `stopping`
+    /// `stopped` | `preparing` | `starting` | `running` | `stopping` | `restarting`
     pub status: String,
     pub exit_code: Option<i32>,
 }
@@ -56,6 +62,7 @@ pub struct ServerInfo {
     pub pending_mods: Vec<String>,
     /// Public address once "share" opened a tunnel to it.
     pub address: Option<String>,
+    pub auto_restart: bool,
 }
 
 #[derive(Default)]
@@ -64,12 +71,22 @@ struct Entry {
     handle: Option<RunningServer>,
     logs: VecDeque<ServerLog>,
     address: Option<String>,
+    name: String,
+    /// The player asked it to stop: its exit is not a crash.
+    requested: bool,
+    /// Changes on every start and stop, so a restart waiting its turn knows it was called off.
+    generation: u64,
+    policy: RestartPolicy,
+    /// Last fatal line printed by the current process.
+    fatal: Option<String>,
 }
 
 /// Everything about running servers, keyed by server id.
 #[derive(Default)]
 pub struct Servers {
     inner: std::sync::Mutex<HashMap<String, Entry>>,
+    /// The launcher is closing: nothing may start again.
+    quitting: AtomicBool,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -91,6 +108,15 @@ fn set_status(app: &AppHandle, id: &str, status: &str, code: Option<i32>) {
         m.entry(id.to_string()).or_default().status = status.to_string();
     }
     let _ = app.emit("server-state", &ServerStateEvent { server_id: id.to_string(), status: status.to_string(), exit_code: code });
+    crate::tray::refresh(app);
+}
+
+fn active(status: &str) -> bool {
+    !matches!(status, "" | "stopped")
+}
+
+fn with_entry<T>(app: &AppHandle, id: &str, f: impl FnOnce(&mut Entry) -> T) -> T {
+    f(lock(&servers(app).inner).entry(id.to_string()).or_default())
 }
 
 fn push_log(app: &AppHandle, id: &str, line: String, level: &str) {
@@ -129,7 +155,7 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         let sv = servers(app);
         let m = lock(&sv.inner);
         match m.get(&s.id) {
-            Some(e) if e.handle.as_ref().is_some_and(|h| h.is_running()) || e.status == "preparing" => {
+            Some(e) if active(&e.status) => {
                 (e.status.clone(), e.address.clone())
             }
             _ => ("stopped".to_string(), None),
@@ -149,6 +175,7 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         source_instance_id: s.source_instance_id,
         pending_mods,
         address,
+        auto_restart: s.auto_restart,
     }
 }
 
@@ -182,13 +209,33 @@ pub fn is_running(app: &AppHandle, id: &str) -> bool {
 }
 
 fn is_active(app: &AppHandle, id: &str) -> bool {
-    let sv = servers(app);
-    let m = lock(&sv.inner);
-    m.get(id).is_some_and(|e| e.status == "preparing" || e.handle.as_ref().is_some_and(|h| h.is_running()))
+    lock(&servers(app).inner).get(id).is_some_and(|e| active(&e.status))
+}
+
+/// A launcher message in the language of the UI.
+fn say(app: &AppHandle, en: impl Into<String>, es: impl Into<String>) -> String {
+    if crate::background::prefs(app).spanish { es.into() } else { en.into() }
+}
+
+/// Records that the player wants this server down, which also calls off a restart that is waiting.
+fn mark_requested(app: &AppHandle, id: &str) {
+    let waiting = with_entry(app, id, |e| {
+        e.requested = true;
+        e.generation += 1;
+        if e.status == "restarting" {
+            e.address = None;
+        }
+        e.status == "restarting"
+    });
+    if waiting {
+        push_log(app, id, say(app, "[launcher] Automatic restart cancelled", "[launcher] Reinicio automático cancelado"), "info");
+        set_status(app, id, "stopped", None);
+    }
 }
 
 /// Stops a running server and waits for its process to exit: Windows keeps its files locked until then.
 async fn stop_and_wait(app: &AppHandle, id: &str) -> Result<(), String> {
+    mark_requested(app, id);
     let Ok(h) = handle_of(app, id) else { return Ok(()) };
     let mut exit = h.exit_watch();
     h.stop();
@@ -215,6 +262,18 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     if is_active(app, id) {
         return Err("The server is already running".into());
     }
+    with_entry(app, id, |e| {
+        e.logs.clear();
+        e.address = None;
+        e.requested = false;
+        e.generation += 1;
+        e.policy = RestartPolicy::default();
+    });
+    launch(app, id).await
+}
+
+/// Starts the process and follows it. Used by the player's start and by automatic restarts.
+async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     let c = core(app);
     let server = launcher_core::hosting::get(c.paths(), id).await.map_err(err)?;
     // A Litoral-only server checks logins against the host's own account server.
@@ -225,16 +284,13 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     } else {
         None
     };
-    {
-        let sv = servers(app);
-        let mut m = lock(&sv.inner);
-        let e = m.entry(id.to_string()).or_default();
-        e.logs.clear();
+    with_entry(app, id, |e| {
         e.handle = None;
-        e.address = None;
-    }
+        e.fatal = None;
+        e.name = server.name.clone();
+    });
     set_status(app, id, "preparing", None);
-    push_log(app, id, "[launcher] Preparing the server (Java and files)".into(), "info");
+    push_log(app, id, say(app, "[launcher] Preparing the server (Java and files)", "[launcher] Preparando el servidor (Java y archivos)"), "info");
     let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
     let (ptx, forwarder) = server_progress::channel(app, Some(format!("server:{id}")), Plan::Start);
     let started = c.server_start(id, api_root.as_deref(), tx, Some(ptx)).await;
@@ -242,22 +298,34 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     let handle = match started {
         Ok(h) => h,
         Err(e) => {
-            push_log(app, id, format!("[launcher] Could not start: {e}"), "error");
+            push_log(app, id, say(app, format!("[launcher] Could not start: {e}"), format!("[launcher] No se pudo iniciar: {e}")), "error");
             set_status(app, id, "stopped", None);
             return Err(err(e));
         }
     };
-    {
-        let sv = servers(app);
-        lock(&sv.inner).entry(id.to_string()).or_default().handle = Some(handle.clone());
-    }
+    // A stop or a quit that arrived while the files were being prepared.
+    let unwanted = servers(app).quitting.load(Ordering::SeqCst)
+        || with_entry(app, id, |e| {
+            e.handle = Some(handle.clone());
+            e.requested
+        });
     set_status(app, id, "starting", None);
+    if unwanted {
+        handle.stop();
+    }
 
     let (a1, id1) = (app.clone(), id.to_string());
-    tauri::async_runtime::spawn(async move {
+    let pump = tauri::async_runtime::spawn(async move {
         while let Some(l) = rx.recv().await {
             let level = level_of(&l);
             let done = l.line.contains("Done (") && l.line.contains("For help");
+            if let Some(fatal) = server_watch::crash_marker(&l.line) {
+                with_entry(&a1, &id1, |e| e.fatal = Some(fatal.to_string()));
+            }
+            if let Some(player) = server_watch::joined_player(&l.line) {
+                let name = with_entry(&a1, &id1, |e| e.name.clone());
+                crate::background::player_joined(&a1, &name, player);
+            }
             push_log(&a1, &id1, l.line, level);
             if done {
                 set_status(&a1, &id1, "running", None);
@@ -277,18 +345,84 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
                 break None;
             }
         };
-        // Give the log pump a moment to flush the last lines before announcing the stop.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        {
-            let sv = servers(&a2);
-            let mut m = lock(&sv.inner);
-            if let Some(e) = m.get_mut(&id2) {
-                e.address = None;
-            }
-        }
-        set_status(&a2, &id2, "stopped", code);
+        // Let the log pump read the last lines: they say why it ended.
+        let _ = tokio::time::timeout(Duration::from_secs(2), pump).await;
+        exited(&a2, &id2, code).await;
     });
     Ok(())
+}
+
+/// Boxed to break the cycle `launch` -> watcher -> `exited` -> `launch`.
+fn relaunch(app: AppHandle, id: String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
+    Box::pin(async move { launch(&app, &id).await })
+}
+
+/// The process ended: stop, or start it again if it crashed and the server wants that.
+async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
+    let (requested, fatal, name, generation) = with_entry(app, id, |e| (e.requested, e.fatal.take(), e.name.clone(), e.generation));
+    let quitting = servers(app).quitting.load(Ordering::SeqCst);
+    if quitting || !server_watch::is_crash(requested, code, fatal.is_some()) {
+        with_entry(app, id, |e| e.address = None);
+        set_status(app, id, "stopped", code);
+        return;
+    }
+    // A fatal line of the server is quoted as it was printed.
+    let reason = fatal.unwrap_or_else(|| match code {
+        Some(c) => say(app, format!("exit code {c}"), format!("código de salida {c}")),
+        None => say(app, "the process was ended", "el proceso fue terminado"),
+    });
+    push_log(app, id, say(app, format!("[launcher] The server crashed: {reason}"), format!("[launcher] El servidor se cayó: {reason}")), "error");
+    let mut restarting = false;
+    loop {
+        let enabled = launcher_core::hosting::get(core(app).paths(), id).await.is_ok_and(|s| s.auto_restart);
+        // Checked under the same lock as the change: a stop in between wins.
+        let attempt = {
+            let sv = servers(app);
+            let mut m = lock(&sv.inner);
+            let e = m.entry(id.to_string()).or_default();
+            if !enabled || e.generation != generation {
+                None
+            } else {
+                let attempt = e.policy.try_restart(now_ms());
+                if attempt.is_some() {
+                    e.status = "restarting".into();
+                }
+                attempt
+            }
+        };
+        if !restarting {
+            crate::background::server_crashed(app, &name, attempt.is_some());
+        }
+        let Some(attempt) = attempt else {
+            if enabled && with_entry(app, id, |e| e.generation == generation) {
+                let text = say(
+                    app,
+                    format!("[launcher] It crashed too often ({MAX_RESTARTS} restarts in 10 minutes): automatic restart stopped"),
+                    format!("[launcher] Se cayó demasiadas veces ({MAX_RESTARTS} reinicios en 10 minutos): no se reinicia más"),
+                );
+                push_log(app, id, text, "error");
+            }
+            break;
+        };
+        restarting = true;
+        set_status(app, id, "restarting", code);
+        let secs = RESTART_DELAY.as_secs();
+        let text = say(
+            app,
+            format!("[launcher] Restarting in {secs} seconds (attempt {attempt} of {MAX_RESTARTS})"),
+            format!("[launcher] Reiniciando en {secs} segundos (intento {attempt} de {MAX_RESTARTS})"),
+        );
+        push_log(app, id, text, "warn");
+        tokio::time::sleep(RESTART_DELAY).await;
+        if servers(app).quitting.load(Ordering::SeqCst) || with_entry(app, id, |e| e.generation != generation) {
+            return;
+        }
+        if relaunch(app.clone(), id.to_string()).await.is_ok() {
+            return;
+        }
+    }
+    with_entry(app, id, |e| e.address = None);
+    set_status(app, id, "stopped", code);
 }
 
 /// Sends the whitelist / operator changes the server does not have yet.
@@ -381,6 +515,11 @@ fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {
 }
 
 pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
+    let restarting = with_entry(app, id, |e| e.status == "restarting");
+    mark_requested(app, id);
+    if restarting {
+        return Ok(());
+    }
     let h = handle_of(app, id)?;
     set_status(app, id, "stopping", None);
     h.stop();
@@ -388,12 +527,17 @@ pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
 }
 
 pub fn kill(app: &AppHandle, id: &str) -> Result<(), String> {
-    handle_of(app, id)?.kill();
+    let h = handle_of(app, id)?;
+    mark_requested(app, id);
+    h.kill();
     Ok(())
 }
 
 pub fn command(app: &AppHandle, id: &str, line: &str) -> Result<(), String> {
     let h = handle_of(app, id)?;
+    if line.trim().trim_start_matches('/') == "stop" {
+        mark_requested(app, id);
+    }
     h.command(line).map_err(err)?;
     push_log(app, id, format!("> {}", line.trim()), "info");
     Ok(())
@@ -415,29 +559,57 @@ pub async fn share(app: &AppHandle, id: &str) -> Result<String, String> {
     Ok(address)
 }
 
-/// Used when the launcher quits: asks every running server to save and stop, and waits for them.
+/// Asks every server to save and stop and calls off pending restarts. `false` if any is still up after `max`.
+async fn stop_all(app: &AppHandle, max: Duration) -> bool {
+    servers(app).quitting.store(true, Ordering::SeqCst);
+    let ids: Vec<String> = lock(&servers(app).inner).keys().cloned().collect();
+    for id in &ids {
+        mark_requested(app, id);
+    }
+    let running = || -> Vec<RunningServer> { lock(&servers(app).inner).values().filter_map(|e| e.handle.clone()).filter(|h| h.is_running()).collect() };
+    // A server still being prepared is stopped by `launch` as soon as its process exists.
+    let preparing = || lock(&servers(app).inner).values().any(|e| e.status == "preparing");
+    server_watch::stop_cleanly(running, preparing, max).await
+}
+
+/// Used when the launcher quits: a server that does not stop in time is killed.
 pub async fn stop_all_and_wait(app: &AppHandle, max: Duration) {
-    let handles: Vec<RunningServer> = {
-        let sv = servers(app);
-        let m = lock(&sv.inner);
-        m.values().filter_map(|e| e.handle.clone()).filter(|h| h.is_running()).collect()
-    };
-    for h in &handles {
-        h.stop();
-    }
-    let deadline = tokio::time::Instant::now() + max;
-    while handles.iter().any(|h| h.is_running()) && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    for h in &handles {
-        if h.is_running() {
+    if !stop_all(app, max).await {
+        let handles: Vec<RunningServer> = lock(&servers(app).inner).values().filter_map(|e| e.handle.clone()).collect();
+        for h in handles.iter().filter(|h| h.is_running()) {
             h.kill();
         }
     }
 }
 
-pub fn any_running(app: &AppHandle) -> bool {
-    let sv = servers(app);
-    let m = lock(&sv.inner);
-    m.values().any(|e| e.handle.as_ref().is_some_and(|h| h.is_running()))
+/// Before an update replaces the launcher: every server must have saved and stopped, or nothing is installed.
+pub async fn stop_for_update(app: &AppHandle) -> Result<(), String> {
+    let stopped = stop_all(app, Duration::from_secs(60)).await;
+    // The launcher stays open if the install fails, so servers can be started again.
+    servers(app).quitting.store(false, Ordering::SeqCst);
+    if stopped {
+        Ok(())
+    } else {
+        Err(say(
+            app,
+            "server_still_running: a hosted server has not finished stopping. Check its console and try the update again.",
+            "server_still_running: un servidor todavía no terminó de detenerse. Revisá su consola y volvé a intentar la actualización.",
+        ))
+    }
+}
+
+/// A server that is up, on its way up or about to be restarted.
+pub fn any_active(app: &AppHandle) -> bool {
+    lock(&servers(app).inner).values().any(|e| active(&e.status))
+}
+
+/// `(name, status)` of every active server, for the tray menu.
+pub fn active_servers(app: &AppHandle) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = lock(&servers(app).inner).values().filter(|e| active(&e.status)).map(|e| (e.name.clone(), e.status.clone())).collect();
+    out.sort();
+    out
+}
+
+pub async fn set_auto_restart(app: &AppHandle, id: &str, enabled: bool) -> Result<(), String> {
+    launcher_core::hosting::set_auto_restart(core(app).paths(), id, enabled).await.map_err(err)
 }
