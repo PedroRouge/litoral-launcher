@@ -226,6 +226,9 @@ describe("sessionserver", () => {
     const one = await ygg("GET", "/minecraftservices/minecraft/profile/lookup/name/sTeVe");
     expect(one.body).toEqual({ id, name: "Steve" });
     expect((await ygg("GET", "/minecraftservices/minecraft/profile/lookup/name/ghost")).status).toBe(404);
+    // The path a real 1.21.11 server asks for through authlib-injector.
+    expect((await ygg("GET", "/api/minecraft/profile/lookup/name/steve")).body).toEqual({ id, name: "Steve" });
+    expect((await ygg("POST", "/api/minecraft/profile/lookup/bulk/byname", { body: ["steve"] })).body).toEqual([{ id, name: "Steve" }]);
   });
 
   it("gives profiles to accounts created before the uuid column existed", async () => {
