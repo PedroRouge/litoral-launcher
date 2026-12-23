@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "gg.litoral.invites.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["PauseScreenMixin", "TitleScreenMixin", "MinecraftMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

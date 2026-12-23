@@ -209,6 +209,8 @@ pub struct LaunchInput<'a> {
     pub version: &'a VersionJson,
     pub java: &'a Path,
     pub java_major: u32,
+    /// Extra JVM system properties, placed right after our own flags.
+    pub extra_jvm: &'a [String],
 }
 
 pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<RunningGame> {
@@ -219,6 +221,7 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
         version,
         java,
         java_major,
+        extra_jvm,
     } = input;
 
     let client_jar = paths.client_jar(&version.base_id)?;
@@ -285,6 +288,7 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
     if let Some(a) = &session.authlib {
         args.extend(a.jvm_args());
     }
+    args.extend(extra_jvm.iter().cloned());
     match version.arguments.as_ref() {
         Some(a) if !a.jvm.is_empty() => args.extend(expand_args(&a.jvm, &vars)),
         _ => {
