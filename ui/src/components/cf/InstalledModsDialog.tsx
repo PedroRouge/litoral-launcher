@@ -14,7 +14,7 @@ type State =
   | { status: "ready"; list: InstalledMod[] };
 
 export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose: () => void }) {
-  const { gameBusy, refreshInstances, notify, install, resetInstall } = useLauncher();
+  const { gameBusy, refreshInstances, notify, install, resetInstall, job } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [updates, setUpdates] = useState<ModUpdate[] | null>(null);
@@ -166,7 +166,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
             {checking ? t("Checking", "Buscando") : t("Check for updates", "Buscar actualizaciones")}
           </Button>
           {updates && updates.length > 0 && (
-            <Button variant="primary" disabled={updating || running} onClick={() => void runUpdate()}>
+            <Button variant="primary" disabled={updating || running || !!job} onClick={() => void runUpdate()}>
               {t(`Update all (${updates.length})`, `Actualizar todos (${updates.length})`)}
             </Button>
           )}
@@ -185,7 +185,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                     {u.newReleaseType !== "release" ? ` · ${u.newReleaseType}` : ""}
                   </small>
                 </span>
-                <Button disabled={updating || running} onClick={() => void runUpdate([u.projectId])}>
+                <Button disabled={updating || running || !!job} onClick={() => void runUpdate([u.projectId])}>
                   {t("Update", "Actualizar")}
                 </Button>
               </li>
@@ -202,7 +202,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                     <strong>{new Date(b.createdMs).toLocaleString(language === "es" ? "es-AR" : "en-US")}</strong>
                     <small>{b.mods.map((m) => m.projectName).join(", ")}</small>
                   </span>
-                  <Button disabled={updating || running} onClick={() => void restore(b)}>
+                  <Button disabled={updating || running || !!job} onClick={() => void restore(b)}>
                     {t("Restore", "Restaurar")}
                   </Button>
                 </li>
@@ -237,11 +237,11 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                 </span>
                 {m.autoDependency && <span className="tag-pill" data-kind="dep">{t("Dependency", "Dependencia")}</span>}
                 {m.updateVersionId && (
-                  <Button variant="primary" disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "update")}>
+                  <Button variant="primary" disabled={running || !!job || mrBusy === m.projectId} onClick={() => void mrAct(m, "update")}>
                     {mrBusy === m.projectId ? t("Working", "Trabajando") : t(`Update to ${m.updateName ?? "latest"}`, `Actualizar a ${m.updateName ?? "la última"}`)}
                   </Button>
                 )}
-                <button type="button" className="icon-btn" aria-label={t(`Remove ${m.name}`, `Quitar ${m.name}`)} disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
+                <button type="button" className="icon-btn" aria-label={t(`Remove ${m.name}`, `Quitar ${m.name}`)} disabled={running || !!job || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
                   <TrashIcon width={16} height={16} />
                 </button>
               </li>
@@ -265,7 +265,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                   </span>
                   <span className="imod-actions">
                     <Button onClick={() => setConfirm(null)} disabled={removing === m.projectId}>{t("Cancel", "Cancelar")}</Button>
-                    <Button variant="danger" disabled={removing === m.projectId || running} onClick={() => void remove(m)}>
+                    <Button variant="danger" disabled={removing === m.projectId || running || !!job} onClick={() => void remove(m)}>
                       {removing === m.projectId ? t("Removing", "Quitando") : t("Remove", "Quitar")}
                     </Button>
                   </span>

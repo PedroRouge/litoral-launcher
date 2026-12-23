@@ -33,7 +33,7 @@ export function ProjectDialog({
   onClose: () => void;
   onBlocked: (instanceId: string) => void;
 }) {
-  const { instances, selected, select, setView, gameBusy, install, resetInstall, addPending, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, install, job, runInstall, addPending, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   // Mods, resource packs and shaders install into an instance; only mods need a loader.
   const isMod = kind !== "modpacks";
@@ -84,21 +84,21 @@ export function ProjectDialog({
   const busyGame = isMod && !!target && gameBusy(target.id);
   const noFiles = files.status === "ready" && list.length === 0;
   const blockedByAuthor = project.allowModDistribution === false || (file ? !file.downloadable : false);
-  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target);
+  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target) && !job;
 
   const run = async () => {
     if (!canInstall) return;
     setErr(null);
-    resetInstall();
     setPhase("installing");
     try {
       if (isMod && target) {
-        const r = await ipc.cfInstallMod(target.id, project.id, file?.id);
+        const r = await runInstall(project.name, false, target.id, () => ipc.cfInstallMod(target.id, project.id, file?.id));
         addPending(target.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setModResult(r);
       } else {
-        const r = await ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined);
+        const name = packName.trim() || project.name;
+        const r = await runInstall(name, true, null, () => ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined));
         addPending(r.instance.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setPackResult(r);
@@ -118,11 +118,10 @@ export function ProjectDialog({
 
   const blockedList = modResult?.blockedFiles ?? packResult?.blockedFiles ?? [];
   const blockedInstanceId = isMod ? target?.id : packResult?.instance.id;
-  const canClose = phase !== "installing";
 
   const footer = (
     <>
-      <Button onClick={onClose} disabled={!canClose}>{phase === "done" ? tx(language, "Close", "Cerrar") : tx(language, "Cancel", "Cancelar")}</Button>
+      <Button onClick={onClose}>{phase === "installing" ? tx(language, "Continue in background", "Seguir en segundo plano") : phase === "done" ? tx(language, "Close", "Cerrar") : tx(language, "Cancel", "Cancelar")}</Button>
       {phase === "done" && blockedList.length > 0 && blockedInstanceId && (
         <Button variant={packResult ? "glass" : "primary"} onClick={() => onBlocked(blockedInstanceId)}>
           {tx(language, "Manual downloads", "Descargas manuales")} ({blockedList.length})
@@ -152,7 +151,7 @@ export function ProjectDialog({
   );
 
   return (
-    <Dialog wide title={project.name} onClose={canClose ? onClose : () => undefined} footer={footer}>
+    <Dialog wide title={project.name} onClose={onClose} footer={footer}>
       <div className="pd-head">
         <ProjectLogo url={project.logoUrl} name={project.name} size={56} />
         <div className="pd-head-text">
@@ -266,6 +265,7 @@ export function ProjectDialog({
               <p>{tx(language, "The author blocks third-party downloads. After installing you will download this file yourself from CurseForge.", "El autor no permite descargas desde launchers externos. Después de instalar, vas a tener que descargar este archivo desde CurseForge.")}</p>
             </div>
           )}
+          {job && phase === "form" && <p className="field-hint" role="status">{tx(language, `Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
           {err && <p ref={errRef} className="form-err" role="alert">{err}</p>}
         </div>
       )}

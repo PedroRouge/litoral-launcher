@@ -11,6 +11,8 @@ import type { RadioOption } from "../components/glass/Glass";
 import { RamSlider } from "../components/glass/RamSlider";
 import { AlertIcon, GaugeIcon, ImportIcon, ShareIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { Scene } from "../components/glass/Scene";
+import { DownloadStatus } from "../components/glass/DownloadStatus";
+import { Problems } from "../components/cf/PackResult";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatGb, formatMods } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
@@ -235,7 +237,7 @@ function ConfirmDelete({ inst, onClose, onConfirm }: { inst: Instance; onClose: 
 }
 
 export function InstancesView() {
-  const { instances, createInstance, updateInstance, deleteInstance, play, launch, select, setView, pending, notify } = useLauncher();
+  const { instances, createInstance, updateInstance, deleteInstance, play, launch, select, setView, pending, notify, job, failures, setFailures } = useLauncher();
   const { language } = useLanguage();
   const [dialog, setDialog] = useState<
     | { kind: "create" }
@@ -243,6 +245,7 @@ export function InstancesView() {
     | { kind: "delete"; inst: Instance }
     | { kind: "mods"; inst: Instance }
     | { kind: "blocked"; instanceId: string }
+  | { kind: "failed"; instanceId: string }
     | { kind: "import"; path: string }
     | { kind: "export"; inst: Instance }
     | { kind: "tools"; inst: Instance }
@@ -292,29 +295,31 @@ export function InstancesView() {
               <div className="gcard-title">
                 <strong title={i.name}>{i.name}</strong>
                 <span>v{i.mcVersion} &middot; {LOADER_LABEL[i.loader]}</span>
-                <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>
+                {job?.instanceId === i.id
+                  ? <DownloadStatus title={tx(language, "Downloading", "Descargando")} />
+                  : <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>}
               </div>
               <div className="gcard-actions">
-                <button type="button" className="icon-btn" aria-label={tx(language, `Edit ${i.name}`, `Editar ${i.name}`)} title={tx(language, "Edit", "Editar")} onClick={() => setDialog({ kind: "edit", inst: i })}>
+                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Edit ${i.name}`, `Editar ${i.name}`)} title={tx(language, "Edit", "Editar")} onClick={() => setDialog({ kind: "edit", inst: i })}>
                   <PencilIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={tx(language, `Tools for ${i.name}`, `Herramientas de ${i.name}`)} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
+                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Tools for ${i.name}`, `Herramientas de ${i.name}`)} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
                   <GaugeIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={tx(language, `Share ${i.name}`, `Compartir ${i.name}`)} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
+                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Share ${i.name}`, `Compartir ${i.name}`)} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
                   <ShareIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={tx(language, `Export ${i.name}`, `Exportar ${i.name}`)} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
+                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Export ${i.name}`, `Exportar ${i.name}`)} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
                   <ImportIcon width={16} height={16} style={{ transform: "scaleY(-1)" }} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={tx(language, `Delete ${i.name}`, `Eliminar ${i.name}`)} title={tx(language, "Delete", "Eliminar")} disabled={launch.phase !== "idle" && launch.instanceId === i.id} onClick={() => setDialog({ kind: "delete", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Delete ${i.name}`, `Eliminar ${i.name}`)} title={tx(language, "Delete", "Eliminar")} disabled={job?.instanceId === i.id || (launch.phase !== "idle" && launch.instanceId === i.id)} onClick={() => setDialog({ kind: "delete", inst: i })}>
                   <TrashIcon width={16} height={16} />
                 </button>
               </div>
             </div>
             <div className="gcard-foot">
                 {i.loader !== "vanilla" && (
-                  <button type="button" className="mini-btn" aria-label={tx(language, `Installed mods in ${i.name}`, `Mods instalados en ${i.name}`)} onClick={() => setDialog({ kind: "mods", inst: i })}>
+                  <button type="button" className="mini-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Installed mods in ${i.name}`, `Mods instalados en ${i.name}`)} onClick={() => setDialog({ kind: "mods", inst: i })}>
                     <ModsIcon width={14} height={14} /> {tx(language, "Installed mods", "Mods instalados")}
                   </button>
                 )}
@@ -323,12 +328,23 @@ export function InstancesView() {
                     <AlertIcon width={14} height={14} /> {tx(language, `Pending files: ${pending[i.id]?.length}`, `Pendientes: ${pending[i.id]?.length}`)}
                   </button>
                 )}
-              <button type="button" className="icon-btn icon-play" aria-label={tx(language, `Play ${i.name}`, `Jugar ${i.name}`)} disabled={locked} onClick={() => void play(i.id)}>
+              {(failures[i.id]?.length ?? 0) > 0 && (
+                <button type="button" className="mini-btn mini-warn" onClick={() => setDialog({ kind: "failed", instanceId: i.id })}>
+                  <AlertIcon width={14} height={14} /> {tx(language, `Failed: ${failures[i.id]?.length}`, `Fallaron: ${failures[i.id]?.length}`)}
+                </button>
+              )}
+              <button type="button" className="icon-btn icon-play" aria-label={tx(language, `Play ${i.name}`, `Jugar ${i.name}`)} disabled={locked || job?.instanceId === i.id} onClick={() => void play(i.id)}>
                 <PlayIcon width={14} height={14} />
               </button>
             </div>
           </article>
         ))}
+        {job?.pack && !instances.some((i) => i.id === job.instanceId) && (
+          <article className="gcard gcard-new gcard-loading">
+            <strong title={job.title}>{job.title}</strong>
+            <DownloadStatus title={tx(language, "Downloading instance", "Descargando instancia")} />
+          </article>
+        )}
         <button type="button" className="gcard gcard-new enter" style={{ "--i": instances.length + 1 } as CSSProperties} onClick={() => setDialog({ kind: "create" })}>
           <PlusIcon width={22} height={22} />
           <span>{tx(language, "Create a new instance", "Crear una instancia")}</span>
@@ -360,6 +376,18 @@ export function InstancesView() {
       {dialog?.kind === "tools" && <InstanceToolsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "export" && <ExportInstanceDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "blocked" && <BlockedDialog instanceId={dialog.instanceId} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "failed" && (
+        <Dialog
+          title={tx(language, "Failed downloads", "Descargas que fallaron")}
+          onClose={() => setDialog(null)}
+          footer={<>
+            <Button onClick={() => { setFailures(dialog.instanceId, []); setDialog(null); }}>{tx(language, "Dismiss", "Descartar")}</Button>
+            <Button variant="primary" onClick={() => setDialog(null)}>{tx(language, "Close", "Cerrar")}</Button>
+          </>}
+        >
+          <Problems failed={failures[dialog.instanceId] ?? []} blocked={[]} />
+        </Dialog>
+      )}
       {dialog?.kind === "import" && (
         <ImportPackDialog path={dialog.path} onClose={() => setDialog(null)} onBlocked={(id) => setDialog({ kind: "blocked", instanceId: id })} />
       )}
