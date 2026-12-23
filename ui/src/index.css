@@ -791,3 +791,8 @@ button.pcard:active { transform: scale(0.985); }
 .chat-msg[data-mine="true"] > p, .chat-msg[data-mine="true"] .chat-inst { background: rgba(120,200,120,.18); }
 .chat-inst { display: flex; flex-direction: column; gap: 6px; }
 .chat-badge { margin-left: 6px; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #e5484d; color: #fff; font-size: 11px; line-height: 18px; display: inline-block; text-align: center; }
+
+/* Six action buttons no longer fit beside the name: the name gets its own row, the buttons sit under it. */
+.gcard-body { flex-direction: column; align-items: stretch; gap: 6px; }
+.gcard-title { width: 100%; }
+.gcard-actions { flex-wrap: wrap; justify-content: flex-end; }
