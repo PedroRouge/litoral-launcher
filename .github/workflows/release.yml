@@ -1,0 +1,133 @@
+name: Release
+
+# Same steps as scripts/release.ps1, triggered by pushing a tag such as v0.2.0.
+# The version comes from the tag. An annotated tag's message becomes the release notes.
+# Authenticode signing (scripts/sign-file.ps1) is not configured here.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Tag '$tag' is not vX.Y.Z." }
+          # scripts/release.ps1 also creates the tag: do not fail if that release is already published.
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          $exists = if ($LASTEXITCODE -eq 0) { 'true' } else { 'false' }
+          if ($exists -eq 'true') { Write-Host "::notice::Release $tag already exists, nothing to do." }
+          "VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
+          "RELEASE_EXISTS=$exists" >> $env:GITHUB_ENV
+          exit 0
+
+      - uses: actions/setup-node@v4
+        if: env.RELEASE_EXISTS == 'false'
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.RELEASE_EXISTS == 'false'
+
+      - name: Set version
+        if: env.RELEASE_EXISTS == 'false'
+        run: |
+          $version = $env:VERSION
+          function Set-Version([string]$Path, [string]$Pattern) {
+            $full = Join-Path $PWD $Path
+            $text = [System.IO.File]::ReadAllText($full)
+            $regex = [regex]$Pattern
+            if (-not $regex.IsMatch($text)) { throw "No version field found in $Path." }
+            [System.IO.File]::WriteAllText($full, $regex.Replace($text, "`${1}`"$version`"", 1))
+          }
+          foreach ($file in 'package.json', 'ui/package.json', 'src-tauri/tauri.conf.json') {
+            Set-Version $file '("version"\s*:\s*)"[^"]*"'
+          }
+          Set-Version 'Cargo.toml' '(?m)(\[workspace\.package\][^\[]*?\nversion\s*=\s*)"[^"]*"'
+
+      - name: Install dependencies
+        if: env.RELEASE_EXISTS == 'false'
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci (root) failed.' }
+          npm --prefix ui ci --no-audit --no-fund
+
+      - name: Build and sign
+        if: env.RELEASE_EXISTS == 'false'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # The key has no password, so this secret does not need to exist.
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Secret TAURI_SIGNING_PRIVATE_KEY is not set.' }
+          npm run tauri build
+
+      - name: Build the setup window (litoral-installer)
+        if: env.RELEASE_EXISTS == 'false'
+        run: cargo build --release -p litoral-installer --features custom-protocol
+
+      - name: Collect artifacts, write latest.json and publish
+        if: env.RELEASE_EXISTS == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:VERSION
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+
+          # checkout can leave the tag as lightweight: fetch the real object to read its message.
+          git fetch --force origin "+refs/tags/${tag}:refs/tags/${tag}"
+          $notes = ''
+          if ((git cat-file -t "refs/tags/$tag") -eq 'tag') {
+            $notes = ((git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' $tag) -join "`n").Trim()
+          }
+          if (-not $notes) { $notes = "Litoral Launcher $version" }
+
+          $nsisDir = 'target/release/bundle/nsis'
+          $setup = Get-ChildItem $nsisDir -Filter "*_${version}_x64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Installer for $version not found in $nsisDir." }
+          $sig = Get-Item "$($setup.FullName).sig"
+
+          $out = Join-Path $PWD 'dist-installers'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $assetName = "Litoral-Launcher_${version}_x64-setup.exe"
+          $asset = Join-Path $out $assetName
+          Copy-Item $setup.FullName $asset
+          Copy-Item $sig.FullName "$asset.sig"
+          # Stable name: the website's /download always serves this one.
+          $bootstrap = Join-Path $out 'Litoral-Launcher-Setup.exe'
+          Copy-Item 'target/release/litoral-installer.exe' $bootstrap
+
+          $latest = [ordered]@{
+            version   = $version
+            notes     = $notes
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = ([System.IO.File]::ReadAllText($sig.FullName)).Trim()
+                url       = "https://github.com/$repo/releases/download/$tag/$assetName"
+              }
+            }
+          }
+          $latestPath = Join-Path $out 'latest.json'
+          [System.IO.File]::WriteAllText($latestPath, (($latest | ConvertTo-Json -Depth 6) + "`n"))
+
+          gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo --verify-tag --title "Litoral Launcher $version" --notes $notes
