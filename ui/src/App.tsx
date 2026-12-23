@@ -9,6 +9,7 @@ import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
 import { isTauri } from "./lib/ipc";
 import { LanguageProvider } from "./lib/language";
 import { ConsoleView } from "./views/Console";
+import { FriendsView } from "./views/Friends";
 import { InstancesView } from "./views/Instances";
 import { ModsView } from "./views/Mods";
 import { PlayView } from "./views/Play";
@@ -36,6 +37,7 @@ function Shell() {
           {view === "play" && <PlayView />}
           {view === "instances" && <InstancesView />}
           {view === "mods" && <ModsView />}
+          {view === "friends" && <FriendsView />}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}
         </main>

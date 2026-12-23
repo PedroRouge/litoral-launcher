@@ -82,10 +82,19 @@ export async function login(req: Request, env: Env): Promise<Response> {
   return json({ user: { id: row.id, username: row.username, email: row.email, isAdmin: !!row.is_admin }, ...s });
 }
 
-export async function authenticate(req: Request, env: Env): Promise<AuthUser> {
+export async function authenticate(req: Request, env: Env, allowLauncherToken = false): Promise<AuthUser> {
   const h = req.headers.get("authorization") ?? "";
   const m = /^Bearer (.+)$/.exec(h);
   if (!m) throw new ApiError(401, "unauthorized", "Missing session token.");
+  if (allowLauncherToken) {
+    // The launcher signs in through the game's login (Yggdrasil), so it only holds that token. It is
+    // accepted for the friends features only; everything else still needs a website session.
+    const hash = await sha256Hex(m[1]!);
+    const viaGame = await env.DB.prepare(
+      "SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?",
+    ).bind(hash, now()).first<{ id: number; username: string; email: string | null; isAdmin: number }>();
+    if (viaGame) return { ...viaGame, isAdmin: !!viaGame.isAdmin };
+  }
   const row = await env.DB.prepare(
     "SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
   )

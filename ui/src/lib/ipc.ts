@@ -19,6 +19,7 @@ import type {
   InstancePatch,
   JvmPreset,
   LaunchProgress,
+  FriendsState,
   LitoralAccount,
   Loader,
   LoaderVersion,
@@ -282,6 +283,16 @@ const mockCf = createMockCf({
   delay: mockDelay,
 });
 
+let mockFriends: FriendsState = {
+  friends: [
+    { username: "Alex_Lit", online: true, status: "online", activity: "Jugando ATM10", lastSeen: null },
+    { username: "Sami", online: true, status: "away", activity: null, lastSeen: null },
+    { username: "Nico_77", online: false, status: "offline", activity: null, lastSeen: Math.floor(Date.now() / 1000) - 7200 },
+  ],
+  incoming: [{ id: 41, username: "Zoe_Craft", createdAt: Math.floor(Date.now() / 1000) - 600 }],
+  outgoing: [{ id: 42, username: "Mateo", createdAt: Math.floor(Date.now() / 1000) - 3600 }],
+};
+
 const mockBackend = {
   listLoaderVersions: async (loader: Loader, mc: string): Promise<LoaderVersion[]> => {
     await mockDelay(700);
@@ -397,6 +408,35 @@ const mockBackend = {
   },
   pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
     window.prompt(`Browser preview: type a ${kind} path`, current),
+  friendsList: async (): Promise<FriendsState | null> => {
+    if (!window.sessionStorage.getItem("mockLitoral")) return null;
+    await new Promise((r) => setTimeout(r, 250));
+    return mockFriends;
+  },
+  friendsRequest: async (username: string): Promise<string> => {
+    const name = username.trim();
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new Error("bad_username: That is not a valid username.");
+    if (name.toLowerCase() === "nobody") throw new Error("user_not_found: No user with that name.");
+    if (mockFriends.friends.some((f) => f.username.toLowerCase() === name.toLowerCase())) throw new Error("already_friends: You are already friends.");
+    mockFriends = { ...mockFriends, outgoing: [...mockFriends.outgoing, { id: Date.now(), username: name, createdAt: Date.now() / 1000 }] };
+    return "pending";
+  },
+  friendsRespond: async (id: number, accept: boolean): Promise<void> => {
+    const req = mockFriends.incoming.find((r) => r.id === id);
+    mockFriends = {
+      ...mockFriends,
+      incoming: mockFriends.incoming.filter((r) => r.id !== id),
+      friends: accept && req ? [...mockFriends.friends, { username: req.username, online: false, status: "offline", activity: null, lastSeen: null }] : mockFriends.friends,
+    };
+  },
+  friendsRemove: async (username: string): Promise<void> => {
+    mockFriends = {
+      friends: mockFriends.friends.filter((f) => f.username !== username),
+      incoming: mockFriends.incoming,
+      outgoing: mockFriends.outgoing.filter((r) => r.username !== username),
+    };
+  },
+  friendsPresence: async (): Promise<void> => undefined,
   litoralSkin: async (): Promise<string | null> => {
     try {
       return window.sessionStorage.getItem("mockLitoralSkin");
@@ -489,6 +529,11 @@ const real = {
   },
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
   litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
+  friendsList: () => tauriInvoke<FriendsState | null>("friends_list"),
+  friendsRequest: (username: string) => tauriInvoke<string>("friends_request", { username }),
+  friendsRespond: (id: number, accept: boolean) => tauriInvoke<void>("friends_respond", { id, accept }),
+  friendsRemove: (username: string) => tauriInvoke<void>("friends_remove", { username }),
+  friendsPresence: (status: string, activity: string | null) => tauriInvoke<void>("friends_presence", { status, activity }),
   litoralStatus: () => tauriInvoke<LitoralAccount | null>("litoral_status"),
   litoralLogin: (server: string, username: string, password: string) =>
     tauriInvoke<LitoralAccount>("litoral_login", { server, username, password }),
@@ -568,6 +613,14 @@ export const ipc = {
   litoralStatus: wrap(() => backend().litoralStatus()),
   /** PNG data URL of the signed-in account's skin, or null. */
   litoralSkin: wrap(() => backend().litoralSkin()),
+  /** Friends and requests; null when nobody is signed in with a Litoral account. */
+  friendsList: wrap(() => backend().friendsList()),
+  /** "pending", or "accepted" when they had already asked you. */
+  friendsRequest: wrap((username: string) => backend().friendsRequest(username)),
+  friendsRespond: wrap((id: number, accept: boolean) => backend().friendsRespond(id, accept)),
+  /** Removes a friend or cancels a request you sent. */
+  friendsRemove: wrap((username: string) => backend().friendsRemove(username)),
+  friendsPresence: wrap((status: string, activity: string | null) => backend().friendsPresence(status, activity)),
   /** `server` can be just a domain. The password is sent once and never stored. */
   litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
   litoralLogout: wrap(() => backend().litoralLogout()),

@@ -157,3 +157,12 @@ export const FolderIcon = (p: P) => (
     <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 9.7v8.8A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5v-11Z" />
   </svg>
 );
+
+export const FriendsIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="9" cy="8" r="3.4" />
+    <path d="M2.8 20c.4-3.4 3.1-5.6 6.2-5.6s5.8 2.2 6.2 5.6" />
+    <path d="M16 4.9a3.3 3.3 0 0 1 0 6.2" />
+    <path d="M18.2 14.8c1.7.7 2.8 2.3 3 4.2" />
+  </svg>
+);

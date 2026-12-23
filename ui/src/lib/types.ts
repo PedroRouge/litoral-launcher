@@ -82,6 +82,25 @@ export interface Accounts {
 }
 
 /** The signed-in Litoral account. Tokens stay in the Rust side and never reach the UI. */
+export interface Friend {
+  username: string;
+  online: boolean;
+  /** "online", "away" or "offline". */
+  status: string;
+  activity: string | null;
+  lastSeen: number | null;
+}
+export interface FriendRequest {
+  id: number;
+  username: string;
+  createdAt: number;
+}
+export interface FriendsState {
+  friends: Friend[];
+  incoming: FriendRequest[];
+  outgoing: FriendRequest[];
+}
+
 export interface LitoralAccount {
   name: string;
   uuid: string;

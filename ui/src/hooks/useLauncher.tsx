@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { ipc, prefs } from "../lib/ipc";
 import type {
   Accounts,
+  FriendsState,
   LitoralAccount,
   AppSettings,
   BlockedFile,
@@ -37,7 +38,7 @@ export interface LaunchError {
   message: string;
 }
 
-export type View = "play" | "instances" | "mods" | "settings" | "console";
+export type View = "play" | "instances" | "mods" | "friends" | "settings" | "console";
 
 interface LauncherCtx {
   view: View;
@@ -69,6 +70,10 @@ interface LauncherCtx {
   litoral: LitoralAccount | null;
   /** PNG data URL of the signed-in Litoral account's skin, for the profile head. */
   litoralSkin: string | null;
+  /** Friends of the signed-in Litoral account; null until loaded or when signed out. */
+  friends: FriendsState | null;
+  /** Reloads friends and requests, and returns the fresh list. */
+  refreshFriends: () => Promise<FriendsState | null>;
   /** True when Play should use the Litoral account instead of the offline name. */
   useLitoral: boolean;
   chooseLitoral: (on: boolean) => void;
@@ -137,6 +142,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
+  const [friends, setFriends] = useState<FriendsState | null>(null);
   const [useLitoralPref, setUseLitoralPref] = useState<boolean>(() => prefs.loadUseLitoral());
   const [toast, setToast] = useState<Toast | null>(null);
   const [launchError, setLaunchError] = useState<LaunchError | null>(null);
@@ -454,6 +460,35 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const refreshFriends = useCallback(async () => {
+    const f = await ipc.friendsList();
+    setFriends(f);
+    return f;
+  }, []);
+
+  // Friends: refresh the list every minute and tell the server we are here every two, with what we are playing.
+  const playingName = launch.phase === "running" ? instances.find((i) => i.id === launch.instanceId)?.name ?? null : null;
+  useEffect(() => {
+    if (!litoral) {
+      setFriends(null);
+      return;
+    }
+    let alive = true;
+    const pull = () => ipc.friendsList().then((f) => alive && setFriends(f), () => undefined);
+    const ping = () => ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
+    ping().then(pull);
+    const a = window.setInterval(pull, 60_000);
+    const b = window.setInterval(ping, 120_000);
+    const onFocus = () => document.visibilityState === "visible" && pull();
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      window.clearInterval(a);
+      window.clearInterval(b);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [litoral, playingName]);
+
   const gameBusy = useCallback(
     (id: string) => launch.phase !== "idle" && launch.instanceId === id,
     [launch],
@@ -468,12 +503,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending],
   );
 

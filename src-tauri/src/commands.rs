@@ -243,6 +243,31 @@ pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -
     bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
 }
 
+#[tauri::command]
+pub async fn friends_list(app: AppHandle) -> CmdResult<Option<launcher_core::friends::FriendsState>> {
+    bridge::friends_list(&app).await
+}
+
+#[tauri::command]
+pub async fn friends_request(app: AppHandle, username: String) -> CmdResult<String> {
+    bridge::friends_request(&app, username).await
+}
+
+#[tauri::command]
+pub async fn friends_respond(app: AppHandle, id: i64, accept: bool) -> CmdResult<()> {
+    bridge::friends_respond(&app, id, accept).await
+}
+
+#[tauri::command]
+pub async fn friends_remove(app: AppHandle, username: String) -> CmdResult<()> {
+    bridge::friends_remove(&app, username).await
+}
+
+#[tauri::command]
+pub async fn friends_presence(app: AppHandle, status: String, activity: Option<String>) -> CmdResult<()> {
+    bridge::friends_presence(&app, status, activity).await
+}
+
 /// The signed-in Litoral account, if any. Tokens never leave the Rust side.
 #[tauri::command]
 pub async fn litoral_skin(app: AppHandle) -> CmdResult<Option<String>> {

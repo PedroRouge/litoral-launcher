@@ -23,7 +23,7 @@ const SKIN_RGBA = (w: number, h: number) => {
 const png = (w: number, h: number, extra: Uint8Array[] = []) => encodePng(w, h, SKIN_RGBA(w, h), extra);
 
 beforeEach(async () => {
-  await env.DB.batch(["friendships", "skins", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["friendships", "skins", "invites", "sessions", "ygg_tokens", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 async function bootstrapAdmin() {
@@ -236,5 +236,39 @@ describe("open registration", () => {
     const r = await openApi("POST", "/v1/register", { username: "sneaky", password: "correct-horse" }, true);
     expect(r.status).toBe(403);
     expect(r.body.error.code).toBe("setup_code");
+  });
+});
+
+describe("friends with the launcher's game token", () => {
+  it("accepts a Yggdrasil token for friends and presence only", async () => {
+    const admin = await bootstrapAdmin();
+    const code = await newInvite(admin);
+    const joined = await joinWith(code, "pal_one");
+    expect(joined.status).toBe(201);
+    const auth = await SELF.fetch("https://api.test/yggdrasil/authserver/authenticate", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "10.9.99.1" },
+      body: JSON.stringify({ agent: { name: "Minecraft", version: 1 }, username: "pal_one", password: "correct-horse" }),
+    });
+    const game = ((await auth.json()) as any).accessToken as string;
+    expect(game).toBeTruthy();
+
+    const add = await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss" } });
+    expect(add.status).toBe(201);
+    expect((await api("PUT", "/v1/presence", { token: game, body: { status: "online", activity: "Jugando ATM10" } })).status).toBe(200);
+    const list = await api("GET", "/v1/friends", { token: game });
+    expect(list.status).toBe(200);
+    expect(list.body.outgoing.map((o: any) => o.username)).toEqual(["boss"]);
+    // the boss (website session) sees the request and the friend's activity after accepting
+    const seen = await api("GET", "/v1/friends", { token: admin });
+    expect(seen.body.incoming[0].username).toBe("pal_one");
+    expect((await api("POST", `/v1/friends/requests/${seen.body.incoming[0].id}/accept`, { token: admin })).status).toBe(200);
+    expect((await api("GET", "/v1/friends", { token: admin })).body.friends[0].activity).toBe("Jugando ATM10");
+
+    // not for anything else
+    expect((await api("GET", "/v1/me", { token: game })).status).toBe(401);
+    expect((await api("DELETE", "/v1/me", { token: game, body: { password: "correct-horse" } })).status).toBe(401);
+    expect((await api("GET", "/v1/admin/users", { token: game })).status).toBe(401);
+    expect((await api("GET", "/v1/friends", { token: "garbage" })).status).toBe(401);
   });
 });
