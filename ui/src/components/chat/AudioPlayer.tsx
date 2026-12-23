@@ -6,14 +6,10 @@ import { PauseIcon, PlayIcon } from "../glass/Icons";
 const BARS = 44;
 
 async function waveform(data: ArrayBuffer): Promise<{ bars: number[]; seconds: number }> {
-  const ctx = new AudioContext();
-  try {
-    // decodeAudioData takes ownership of the buffer, so it gets a copy.
-    const audio = await ctx.decodeAudioData(data.slice(0));
-    return { bars: peaks(audio.getChannelData(0), BARS), seconds: audio.duration };
-  } finally {
-    void ctx.close();
-  }
+  // Offline: decodes without opening an audio device, however many players are on screen.
+  // decodeAudioData takes ownership of the buffer, so it gets a copy.
+  const audio = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(data.slice(0));
+  return { bars: peaks(audio.getChannelData(0), BARS), seconds: audio.duration };
 }
 
 interface Props {

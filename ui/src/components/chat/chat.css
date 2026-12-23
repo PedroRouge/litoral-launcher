@@ -63,6 +63,7 @@
 .cmsg-actions > button { min-width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; }
 .cmsg-actions > button:hover { background: rgba(255, 255, 255, 0.1); }
 .cmsg-actions .cemoji { top: calc(100% + 4px); right: 0; }
+.cmsg-actions .cemoji[data-up] { top: auto; bottom: calc(100% + 4px); }
 .creacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .creacts button { height: 24px; padding: 0 8px; border-radius: 8px; font-size: 13px; background: rgba(255, 255, 255, 0.07); border: 1px solid transparent; transition: transform 0.15s var(--spring); }
 .creacts button:active { transform: scale(0.92); }
@@ -77,7 +78,10 @@
 .cimage button { display: block; border-radius: 12px; overflow: hidden; }
 .cimage img { display: block; max-width: min(360px, 100%); max-height: 240px; }
 .cimage-wait { display: grid; place-items: center; width: 260px; height: 146px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); color: var(--ink-3); font-size: 12.5px; }
-.cimage-full { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto; border-radius: 10px; }
+.scrim:has(> .cview) { padding: 0; }
+.dialog.cview { width: 100%; height: 100%; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+.cview .dialog-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.cview .dialog-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
 
 .cfile, .caudio { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line-soft); max-width: 100%; }
 .cfile { width: 300px; }
@@ -85,6 +89,7 @@
 .cfile-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .cfile-text span { font-size: 12px; color: var(--ink-3); }
 .caudio { width: 340px; }
+.caudio-box { max-width: 100%; }
 .caudio-play { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--green); color: var(--on-green); transition: transform 0.15s var(--spring); }
 .caudio-play:active { transform: scale(0.92); }
 .caudio-play:disabled { opacity: 0.5; }
@@ -145,7 +150,7 @@
   .conv-foot { padding: 0 8px 8px; }
   .composer-bar { gap: 0; }
   .cicon { width: 30px; }
-  .caudio, .cfile { width: 100%; }
+  .caudio-box, .caudio, .cfile { width: 100%; }
   .composer-pop .cemoji { right: -76px; width: 248px; grid-template-columns: repeat(7, 1fr); }
   .conv-upload { margin-left: 10px; margin-right: 10px; }
 }

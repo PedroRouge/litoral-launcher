@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { sortPeers } from "../../lib/chat";
 import { tx, useLanguage } from "../../lib/language";
@@ -17,19 +17,26 @@ export function ChatScreen() {
   const uploads = useUploads(() => setSentTick((n) => n + 1));
   const list = sortPeers(friends?.friends ?? [], unreadBy);
 
+  // Leaving unmounts the chat: hand the focus back to the button that opened it.
+  const origin = useRef(chatPeer);
+  const leave = useCallback(() => {
+    setView("friends");
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-chat="${CSS.escape(origin.current ?? "")}"]`)?.focus());
+  }, [setView]);
+
   // Escape goes back, unless it is closing a picker, a dialog or a recording.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector('[role="dialog"], [data-pop], .composer-rec')) setView("friends");
+      if (e.key === "Escape" && !document.querySelector('[role="dialog"], [data-pop], .composer-rec')) leave();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [setView]);
+  }, [leave]);
 
   return (
     <main className="chat" id="main">
       <aside className="chat-rail">
-        <button type="button" className="chat-back" onClick={() => setView("friends")}>
+        <button type="button" className="chat-back" onClick={leave}>
           <BackIcon width={17} height={17} />
           <span>{t("Back", "Volver")}</span>
         </button>

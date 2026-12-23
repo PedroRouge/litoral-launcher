@@ -57,7 +57,7 @@ function FriendRow({ f, onRemove, onInvite, onJoin, onChat, unread }: { f: Frien
       </span>
       <i className="friend-dot" data-s={status} aria-hidden="true" />
       {onChat && (
-        <Button onClick={onChat} aria-label={tx(language, `Chat with ${f.username}`, `Chat con ${f.username}`)}>
+        <Button onClick={onChat} data-chat={f.username} aria-label={tx(language, `Chat with ${f.username}`, `Chat con ${f.username}`)}>
           Chat{unread ? <span className="chat-badge" aria-label={tx(language, `${unread} unread`, `${unread} sin leer`)}>{unread}</span> : null}
         </Button>
       )}

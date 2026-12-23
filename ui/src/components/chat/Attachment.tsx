@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { createPortal } from "react-dom";
 import { formatSize, isAudio, isImage } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
 import { useLauncher } from "../../hooks/useLauncher";
@@ -9,6 +11,8 @@ import { DownloadIcon, FileIcon } from "../glass/Icons";
 import { Button, Dialog } from "../glass/Glass";
 import { useAttachment } from "./attachmentStore";
 import { AudioPlayer } from "./AudioPlayer";
+
+const AUTO_WAVE_BYTES = 2 * 1024 * 1024;
 
 function useSave(a: ChatAttachment) {
   const { notify } = useLauncher();
@@ -38,22 +42,27 @@ function Failed({ code, message, retry }: { code: string | null; message: string
   );
 }
 
+/** Turns true once the element comes into view (or within `margin` of it). */
+function useSeen(box: RefObject<HTMLElement | null>, margin = "0px") {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || seen) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: margin });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen, margin]);
+  return seen;
+}
+
 function ImageAttachment({ a }: { a: ChatAttachment }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const box = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
+  const seen = useSeen(box, "300px");
   const [open, setOpen] = useState(false);
   const { file, error, retry } = useAttachment(a, seen);
   const { save, saving } = useSave(a);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el || seen) return;
-    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "300px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [seen]);
 
   if (error) return <Failed code={error.code} message={error.message} retry={retry} />;
   return (
@@ -65,25 +74,34 @@ function ImageAttachment({ a }: { a: ChatAttachment }) {
       ) : (
         <span className="cimage-wait">{t("Loading image…", "Cargando imagen…")}</span>
       )}
-      {open && file && (
+      {open && file && createPortal(
         <Dialog
-          wide
+          className="cview"
           title={a.name}
           onClose={() => setOpen(false)}
           footer={<><Button onClick={() => setOpen(false)}>{t("Close", "Cerrar")}</Button><Button variant="primary" disabled={saving} onClick={() => void save()}>{t("Save", "Guardar")}</Button></>}
         >
-          <img className="cimage-full" src={file.url} alt={a.name} />
-        </Dialog>
+          <img src={file.url} alt={a.name} />
+        </Dialog>,
+        // Out of the message: inside it the viewer is trapped and clipped.
+        document.querySelector(".window") ?? document.body,
       )}
     </div>
   );
 }
 
 function AudioAttachment({ a }: { a: ChatAttachment }) {
+  const box = useRef<HTMLDivElement>(null);
+  const seen = useSeen(box);
   const [wanted, setWanted] = useState(false);
-  const { file, error, retry } = useAttachment(a, wanted);
+  // The wave needs the bytes: short recordings load when shown, long files wait for Play.
+  const { file, error, retry } = useAttachment(a, wanted || (seen && a.size <= AUTO_WAVE_BYTES));
   if (error) return <Failed code={error.code} message={error.message} retry={retry} />;
-  return <AudioPlayer src={file?.url ?? null} data={file?.data ?? null} durationMs={a.durationMs} onNeed={() => setWanted(true)} loading={wanted && !file} label={a.name} />;
+  return (
+    <div ref={box} className="caudio-box">
+      <AudioPlayer src={file?.url ?? null} data={file?.data ?? null} durationMs={a.durationMs} onNeed={() => setWanted(true)} loading={wanted && !file} label={a.name} />
+    </div>
+  );
 }
 
 function FileAttachment({ a }: { a: ChatAttachment }) {

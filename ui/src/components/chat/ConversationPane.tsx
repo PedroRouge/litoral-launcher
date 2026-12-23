@@ -58,7 +58,7 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
     if (stick.current) toBottom();
     else if (chat.messages.length) setBelow(true);
   }, [chat.messages.length]);
-  useLayoutEffect(() => { if (stick.current) toBottom(); }, [chat.typing, mine.length, chat.reactions.length]);
+  useLayoutEffect(() => { if (stick.current) toBottom(); }, [chat.typing, mine.length, mine.filter((u) => u.error).length, chat.reactions.length]);
 
   // The badges clear as soon as the conversation is read, and a finished upload shows at once.
   useEffect(() => { if (chat.loaded) refreshUnread(); }, [chat.loaded, refreshUnread]);
@@ -146,7 +146,7 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
           <div className="conv-upload" key={u.key} data-error={u.error !== null}>
             <span className="cfile-text">
               <strong>{u.file.name}</strong>
-              <span>{u.error ?? (u.sent >= u.total ? t("Processing…", "Procesando…") : `${formatSize(u.sent)} / ${formatSize(u.total)}`)}</span>
+              <span role={u.error ? "alert" : undefined}>{u.error ?? (u.sent >= u.total ? t("Processing…", "Procesando…") : `${formatSize(u.sent)} / ${formatSize(u.total)}`)}</span>
             </span>
             {u.error ? (
               <>

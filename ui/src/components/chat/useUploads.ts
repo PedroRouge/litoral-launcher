@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { chatError } from "../../lib/chatText";
-import { useLauncher } from "../../hooks/useLauncher";
 import { ipc, toAppError } from "../../lib/ipc";
-import { tx, useLanguage } from "../../lib/language";
+import { useLanguage } from "../../lib/language";
 import type { ChatUpload } from "../../lib/types";
 
 export interface Upload {
@@ -15,7 +14,6 @@ export interface Upload {
 
 /** Files on their way. Kept above the conversation so switching friends does not lose them. */
 export function useUploads(onDone: () => void) {
-  const { notify } = useLauncher();
   const { language } = useLanguage();
   const [uploads, setUploads] = useState<Upload[]>([]);
   const bytes = useRef(new Map<number, Uint8Array>());
@@ -39,9 +37,8 @@ export function useUploads(onDone: () => void) {
       done.current();
     } catch (e) {
       const err = toAppError(e);
-      const text = chatError(language, err.code, err.message);
-      patch(key, { error: text });
-      notify(tx(language, `${file.name} was not sent. ${text}`, `No se envió ${file.name}. ${text}`), "err");
+      // Shown on the upload itself; a toast would repeat it over the composer.
+      patch(key, { error: chatError(language, err.code, err.message) });
     }
   };
 
