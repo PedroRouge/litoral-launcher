@@ -23,7 +23,7 @@ use crate::model::{
     LaunchProgress, LitoralAccount, Loader, LoaderVersion, LogLevel, ManualImportResult, ModInstallResult,
     ModpackInstallResult, NewInstance, SceneId,
 };
-use crate::model::{ModBackup, ModUpdate, ModUpdateOutcome, ModUpdateResult};
+use crate::model::{ModUpdate, ModUpdateOutcome, ModUpdateResult};
 use crate::state::{lock, AppState};
 
 /// Log lines forwarded to the webview per flush window; the rest only reach the replay buffer.
@@ -310,6 +310,39 @@ pub async fn backup_restore(app: &AppHandle, id: &str, backup: String) -> Result
 
 pub async fn backup_delete(app: &AppHandle, id: &str, backup: &str) -> Result<(), String> {
     launcher_core::backups::delete_backup(core(app).paths(), id, backup).map_err(err)
+}
+
+/// Runs a backup operation on a server's worlds off the async threads.
+async fn server_store<T: Send + 'static>(
+    app: &AppHandle,
+    id: &str,
+    run: impl FnOnce(launcher_core::backups::Store) -> launcher_core::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let (paths, id) = (core(app).paths().clone(), id.to_string());
+    tokio::task::spawn_blocking(move || run(launcher_core::backups::Store::server(&paths, &id)?))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(err)
+}
+
+pub async fn server_backup_worlds(app: &AppHandle, id: &str) -> Result<Vec<String>, String> {
+    server_store(app, id, |s| s.list_worlds()).await
+}
+
+pub async fn server_backup_list(app: &AppHandle, id: &str) -> Result<Vec<crate::model::WorldBackup>, String> {
+    server_store(app, id, |s| Ok(s.list_backups()?.into_iter().map(wb).collect())).await
+}
+
+pub async fn server_backup_create(app: &AppHandle, id: &str, world: String) -> Result<crate::model::WorldBackup, String> {
+    server_store(app, id, move |s| s.backup_world(&world, "manual").map(wb)).await
+}
+
+pub async fn server_backup_restore(app: &AppHandle, id: &str, backup: String) -> Result<crate::model::WorldBackup, String> {
+    server_store(app, id, move |s| s.restore_backup(&backup).map(wb)).await
+}
+
+pub async fn server_backup_delete(app: &AppHandle, id: &str, backup: String) -> Result<(), String> {
+    server_store(app, id, move |s| s.delete_backup(&backup)).await
 }
 
 /// Downloads Java 21 and 17 in the background the first time the launcher runs, so the first launch does not wait for it.
@@ -862,19 +895,42 @@ async fn with_install_progress<T, F, Fut>(
     run: F,
 ) -> Result<T, String>
 where
-    F: FnOnce(mpsc::UnboundedSender<Progress>) -> Fut,
+    F: FnOnce(LauncherCore, mpsc::UnboundedSender<Progress>) -> Fut,
     Fut: std::future::Future<Output = launcher_core::Result<T>>,
 {
     let (tx, rx) = mpsc::unbounded_channel::<Progress>();
     let fwd = tauri::async_runtime::spawn(forward_install(app.clone(), instance_id.clone(), pack, rx));
-    let res = run(tx).await;
+    let res = run(controlled_core(app), tx).await;
     if tokio::time::timeout(Duration::from_secs(2), fwd).await.is_err() {
         tracing::warn!("install progress forwarder did not finish in time");
     }
-    if let Err(e) = &res {
-        log_install_error(app, instance_id.as_deref(), &e.to_string());
+    if let Err(e) = res.as_ref() {
+        if !matches!(e, launcher_core::Error::Cancelled) {
+            log_install_error(app, instance_id.as_deref(), &e.to_string());
+        }
     }
     res.map_err(err)
+}
+
+/// A core whose downloads obey the pause and cancel buttons until the next install starts.
+fn controlled_core(app: &AppHandle) -> LauncherCore {
+    let control = launcher_core::Control::default();
+    *lock(&app.state::<AppState>().install) = control.clone();
+    core(app).with_control(control)
+}
+
+pub fn install_cancel(app: &AppHandle) {
+    lock(&app.state::<AppState>().install).cancel();
+}
+
+pub fn install_pause(app: &AppHandle, paused: bool) {
+    let state = app.state::<AppState>();
+    let control = lock(&state.install);
+    if paused {
+        control.pause();
+    } else {
+        control.resume();
+    }
 }
 
 /// Keeps what made an install fail in `<data>/logs/install.log`, so it can still be read later.
@@ -904,9 +960,8 @@ pub async fn cf_install_mod(
     file_id: Option<u32>,
 ) -> Result<ModInstallResult, String> {
     ensure_catalog(app).await;
-    let c = core(app);
     let id = instance_id.to_string();
-    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+    let r = with_install_progress(app, Some(id.clone()), false, |c, tx| async move {
         c.cf_install_mod(&id, project_id, file_id, Some(tx)).await
     })
     .await?;
@@ -983,7 +1038,7 @@ pub async fn cf_update_mods(
     project_ids: Option<Vec<u32>>,
 ) -> Result<ModUpdateResult, String> {
     ensure_catalog(app).await;
-    let c = core(app);
+    let c = controlled_core(app);
     let id = instance_id.to_string();
     let (tx, rx) = mpsc::unbounded_channel::<Progress>();
     let fwd = tauri::async_runtime::spawn(forward_update(app.clone(), id.clone(), rx));
@@ -1004,16 +1059,44 @@ pub async fn cf_update_mods(
     })
 }
 
-pub async fn cf_list_mod_backups(app: &AppHandle, instance_id: &str) -> Result<Vec<ModBackup>, String> {
-    let l = core(app).cf_list_mod_backups(instance_id).await.map_err(err)?;
-    Ok(l.into_iter()
-        .map(|b| ModBackup { id: b.id, created_ms: b.created_ms, mods: b.mods.into_iter().map(cf_installed).collect() })
-        .collect())
+pub async fn cf_list_mod_backups(app: &AppHandle, instance_id: &str) -> Result<Vec<launcher_core::ModBackupInfo>, String> {
+    core(app).cf_list_mod_backups(instance_id).await.map_err(err)
 }
 
-pub async fn cf_restore_mod_backup(app: &AppHandle, instance_id: &str, backup_id: &str) -> Result<Vec<InstalledMod>, String> {
-    let l = core(app).cf_restore_mod_backup(instance_id, backup_id).await.map_err(err)?;
-    Ok(l.into_iter().map(cf_installed).collect())
+pub async fn cf_restore_mod_backup(app: &AppHandle, instance_id: &str, backup_id: &str) -> Result<u32, String> {
+    core(app).cf_restore_mod_backup(instance_id, backup_id).await.map_err(err)
+}
+
+pub async fn mr_update_all(app: &AppHandle, instance_id: &str) -> Result<launcher_core::MrUpdateResult, String> {
+    let c = controlled_core(app);
+    let id = instance_id.to_string();
+    let (tx, rx) = mpsc::unbounded_channel::<Progress>();
+    let fwd = tauri::async_runtime::spawn(forward_update(app.clone(), id.clone(), rx));
+    let res = c.mr_update_all(&id, Some(tx)).await;
+    if tokio::time::timeout(Duration::from_secs(2), fwd).await.is_err() {
+        tracing::warn!("update progress forwarder did not finish in time");
+    }
+    let r = res.map_err(err)?;
+    emit_done(app, Some(instance_id.to_string()), "Updated");
+    Ok(r)
+}
+
+pub async fn mod_orphans(app: &AppHandle, instance_id: &str) -> Result<Vec<launcher_core::Orphan>, String> {
+    ensure_catalog(app).await;
+    core(app).mod_orphans(instance_id).await.map_err(err)
+}
+
+pub async fn pack_status(app: &AppHandle, instance_id: &str) -> Result<Option<launcher_core::PackStatus>, String> {
+    ensure_catalog(app).await;
+    core(app).pack_status(instance_id).await.map_err(err)
+}
+
+pub async fn pack_update(app: &AppHandle, instance_id: &str, version_id: String) -> Result<launcher_core::PackUpdateResult, String> {
+    ensure_catalog(app).await;
+    let id = instance_id.to_string();
+    let r = with_install_progress(app, Some(id.clone()), false, |c, tx| async move { c.pack_update(&id, &version_id, Some(tx)).await }).await?;
+    emit_done(app, Some(instance_id.to_string()), "Modpack updated");
+    Ok(r)
 }
 
 fn modpack_result(r: launcher_core::ModpackInstallResult) -> ModpackInstallResult {
@@ -1035,8 +1118,7 @@ pub async fn cf_install_modpack(
     name: Option<String>,
 ) -> Result<ModpackInstallResult, String> {
     ensure_catalog(app).await;
-    let c = core(app);
-    let r = with_install_progress(app, None, true, |tx| async move {
+    let r = with_install_progress(app, None, true, |c, tx| async move {
         c.cf_install_modpack(project_id, file_id, name.as_deref(), Some(tx)).await
     })
     .await?;
@@ -1045,10 +1127,9 @@ pub async fn cf_install_modpack(
 }
 
 pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) -> Result<ModpackInstallResult, String> {
-    let c = core(app);
     // A `.litoralpack` (exported by this launcher) or a Modrinth `.mrpack`.
     if path.to_ascii_lowercase().ends_with(".litoralpack") {
-        let r = with_install_progress(app, None, false, |tx| async move {
+        let r = with_install_progress(app, None, false, |c, tx| async move {
             c.import_instance(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
         })
         .await?;
@@ -1063,7 +1144,7 @@ pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) 
             failed_files: vec![],
         });
     }
-    let r = with_install_progress(app, None, true, |tx| async move {
+    let r = with_install_progress(app, None, true, |c, tx| async move {
         c.install_mrpack(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
     })
     .await?;
@@ -1078,9 +1159,8 @@ pub async fn export_instance(
     include_worlds: bool,
     include_personal: bool,
 ) -> Result<crate::model::ExportSummary, String> {
-    let c = core(app);
     let id = instance_id.to_string();
-    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+    let r = with_install_progress(app, Some(id.clone()), false, |c, tx| async move {
         c.export_instance(
             &id,
             std::path::Path::new(&dest),
@@ -1186,9 +1266,8 @@ pub async fn mr_list_versions(app: &AppHandle, project: &str, mc_version: Option
 }
 
 pub async fn mr_install(app: &AppHandle, instance_id: &str, project: &str, version: Option<String>, kind: CfKind) -> Result<crate::model::MrInstallOut, String> {
-    let c = core(app);
     let (id, project) = (instance_id.to_string(), project.to_string());
-    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+    let r = with_install_progress(app, Some(id.clone()), false, |c, tx| async move {
         c.mr_install(&id, &project, version.as_deref(), core_kind(kind), Some(tx)).await
     })
     .await?;
@@ -1200,8 +1279,7 @@ pub async fn mr_install(app: &AppHandle, instance_id: &str, project: &str, versi
 }
 
 pub async fn mr_install_modpack(app: &AppHandle, project: String, version: Option<String>, name: Option<String>) -> Result<ModpackInstallResult, String> {
-    let c = core(app);
-    let r = with_install_progress(app, None, true, |tx| async move {
+    let r = with_install_progress(app, None, true, |c, tx| async move {
         c.mr_install_modpack(&project, version.as_deref(), name.as_deref(), Some(tx)).await
     })
     .await?;
@@ -1246,8 +1324,7 @@ pub async fn share_send(app: &AppHandle, instance_id: &str, username: String) ->
 
 pub async fn share_install(app: &AppHandle, recipe: launcher_core::share::SharedInstance) -> Result<launcher_core::share::RecipeInstall, String> {
     ensure_catalog(app).await;
-    let c = core(app);
-    let r = with_install_progress(app, None, false, |tx| async move { c.share_install(&recipe, Some(tx)).await }).await?;
+    let r = with_install_progress(app, None, false, |c, tx| async move { c.share_install(&recipe, Some(tx)).await }).await?;
     emit_done(app, Some(r.instance_id.clone()), "Instance installed");
     Ok(r)
 }
@@ -1279,7 +1356,7 @@ pub async fn skin_remove(app: &AppHandle) -> Result<(), String> {
 pub async fn mr_list_installed(app: &AppHandle, instance_id: &str, check_updates: bool) -> Result<Vec<crate::model::MrInstalledOut>, String> {
     let c = core(app);
     let list = c.mr_list_installed(instance_id).await.map_err(err)?;
-    let ups = if check_updates { c.mr_check_updates(instance_id).await.unwrap_or_default() } else { Vec::new() };
+    let ups = if check_updates { c.mr_check_updates(instance_id).await.map_err(err)? } else { Vec::new() };
     Ok(list
         .into_iter()
         .map(|m| {

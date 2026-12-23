@@ -31,12 +31,18 @@ use crate::util::write_atomic;
 use crate::LauncherCore;
 
 mod mirror;
+mod modbackup;
+mod orphans;
+mod packupdate;
 mod portable;
 mod modrinth;
 mod updates;
 pub use portable::{ExportOptions, ExportSummary, ImportSummary};
-pub use modrinth::{MrInstallResult, MrInstalled, MrProject, MrSearchResult, MrVersion, MODRINTH_API};
-pub use updates::{ModBackupInfo, ModUpdate, ModUpdateOutcome, ModUpdateResult};
+pub use modrinth::{MrInstallResult, MrUpdateResult, MrInstalled, MrProject, MrSearchResult, MrVersion, MODRINTH_API};
+pub use modbackup::ModBackupInfo;
+pub use orphans::Orphan;
+pub use packupdate::{PackStatus, PackUpdateResult, PackVersion};
+pub use updates::{ModUpdate, ModUpdateOutcome, ModUpdateResult};
 
 /// The Litoral server's catalog proxy, used by everyone unless they bring their own CurseForge key.
 pub const DEFAULT_PROXY: &str = "https://litoral-launcher-api.pedrorouge2022.workers.dev/cf/v1";
@@ -1382,6 +1388,9 @@ impl LauncherCore {
             .position(|m| m.project_id == project_id)
             .ok_or_else(|| Error::NotFound(format!("mod {project_id} in instance {instance_id}")))?;
         let m = f.mods.remove(pos);
+        // Saved before anything is deleted, so a removal can be undone.
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_REMOVE)?;
+        set.add_cf(&m).await?;
         if valid_folder(&m.folder) && safe_file_name(&m.file_name).is_ok() {
             let jar = self.paths.game_dir(instance_id)?.join(&m.folder).join(&m.file_name);
             match tokio::fs::remove_file(jar).await {
@@ -1391,6 +1400,7 @@ impl LauncherCore {
             }
         }
         write_state(&path, &f).await?;
+        self.commit_backup(instance_id, set).await;
         Ok(m)
     }
 
@@ -1406,6 +1416,22 @@ impl LauncherCore {
         file_id: Option<u32>,
         tx: Option<ProgressTx>,
     ) -> Result<ModInstallResult> {
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
+        let out = self.cf_install_mod_into(instance_id, project_id, file_id, tx, &mut set).await;
+        self.commit_backup(instance_id, set).await;
+        out
+    }
+
+    /// Like `cf_install_mod`, saving what it replaces into `set`.
+    async fn cf_install_mod_into(
+        &self,
+        instance_id: &str,
+        project_id: u32,
+        file_id: Option<u32>,
+        tx: Option<ProgressTx>,
+        set: &mut modbackup::BackupSet,
+    ) -> Result<ModInstallResult> {
+        self.control.check()?;
         let inst = instance::get(&self.paths, instance_id).await?;
         // Resource packs and shaders work on any instance and have no loader; only mods need one.
         let class = self.cf.get_projects(&[project_id]).await?.get(&project_id).and_then(|p| p.class_id);
@@ -1443,7 +1469,40 @@ impl LauncherCore {
             })
             .collect();
 
-        let placed = self.place_items(&game_dir, items, &projects, Tracker::new("mods", tx)).await?;
+        // Copy what is about to be replaced, and remember which files are new (to clean up a cancel).
+        let mut replaced = Vec::new();
+        let mut fresh = Vec::new();
+        for it in &items {
+            let old = existing.mods.iter().find(|m| m.project_id == it.file.project_id && m.folder == it.folder);
+            if let Some(old) = old.filter(|m| m.file_id != it.file.id) {
+                set.add_cf(old).await?;
+                replaced.push(old.clone());
+            }
+            if safe_file_name(&it.file.file_name).is_ok() {
+                let path = game_dir.join(it.folder).join(&it.file.file_name);
+                if tokio::fs::metadata(&path).await.is_err() {
+                    fresh.push(path);
+                }
+            }
+        }
+
+        let placed = match self.place_items(&game_dir, items, &projects, Tracker::new("mods", tx)).await {
+            Ok(p) => p,
+            Err(e) => {
+                for path in fresh {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                for old in &replaced {
+                    set.revert_cf(old).await;
+                }
+                return Err(e);
+            }
+        };
+        for old in &replaced {
+            if !placed.installed.iter().any(|m| m.project_id == old.project_id && m.folder == old.folder) {
+                set.revert_cf(old).await;
+            }
+        }
 
         let _g = self.cf.inner.state_lock.lock().await;
         let mpath = mods_json(&self.paths, instance_id)?;
@@ -1538,6 +1597,7 @@ impl LauncherCore {
             ));
         }
         let mut failures = self.downloader.download_all_lenient(tasks, tracker.clone()).await;
+        self.control.check()?;
         if !failures.is_empty() {
             // Throttled CDN or a flaky line: one calmer pass over what is left.
             let again = failures.into_iter().map(|(t, _)| t).collect();
@@ -1546,6 +1606,7 @@ impl LauncherCore {
         // Failed or author-blocked files that are also published on Modrinth come from there.
         let failures = self.mirror_failures(failures).await;
         self.mirror_blocked(game_dir, &mut out, &mut accepted).await;
+        self.control.check()?;
         let failed_paths: HashMap<PathBuf, String> =
             failures.into_iter().map(|(t, e)| (t.path, e.to_string())).collect();
         for (path, m) in accepted {
@@ -1808,6 +1869,7 @@ impl LauncherCore {
         tokio::task::spawn_blocking(move || zip_extract_prefix(&zp, &prefix, &dest))
             .await
             .map_err(|e| Error::Task(e.to_string()))??;
+        self.control.check()?;
 
         let _g = self.cf.inner.state_lock.lock().await;
         let mut state = ModsFile::default();
@@ -1816,6 +1878,7 @@ impl LauncherCore {
         }
         write_state(&mods_json(&self.paths, &inst.id)?, &state).await?;
         write_state(&self.paths.instance_dir(&inst.id)?.join("modpack.json"), &meta).await?;
+        self.record_pack_files(&inst.id).await?;
         self.add_pending(&inst.id, &placed.blocked).await?;
         Ok((placed.installed.len() as u32, placed.blocked, failed))
     }
@@ -1906,6 +1969,7 @@ impl LauncherCore {
         let total = tasks.len() as u32;
         let tracker = Tracker::new("mods", tx.clone());
         let mut failures = self.downloader.download_all_lenient(tasks, tracker.clone()).await;
+        self.control.check()?;
         // Second pass: the next listed mirror, or the same address again more calmly.
         if !failures.is_empty() {
             let again = failures
@@ -1920,6 +1984,7 @@ impl LauncherCore {
             failures = self.downloader.gentle().download_all_lenient(again, tracker).await;
         }
         let failures = self.mirror_failures(failures).await;
+        self.control.check()?;
         let mut bad = 0u32;
         for (t, e) in failures {
             bad += 1;
@@ -1933,11 +1998,13 @@ impl LauncherCore {
                 .await
                 .map_err(|e| Error::Task(e.to_string()))??;
         }
+        self.control.check()?;
         write_state(
             &self.paths.instance_dir(&inst.id)?.join("modpack.json"),
             &json!({ "source": "modrinth", "name": index.name, "version": index.version_id }),
         )
         .await?;
+        self.record_pack_files(&inst.id).await?;
         Ok((total.saturating_sub(bad), failed))
     }
 }
@@ -2480,7 +2547,7 @@ mod tests {
         assert!(core.cf_update_mods(&inst.id, None, None).await.unwrap().backup_id.is_none());
 
         let back = core.cf_restore_mod_backup(&inst.id, &id).await.unwrap();
-        assert_eq!(back[0].file_id, 1000);
+        assert_eq!(back, 1);
         assert_eq!(std::fs::read(mods.join("a.jar")).unwrap(), JAR_A);
         assert!(!mods.join("a2.jar").exists());
         assert_eq!(core.cf_list_installed_mods(&inst.id).await.unwrap()[0].file_id, 1000);

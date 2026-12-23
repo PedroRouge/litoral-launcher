@@ -1,18 +1,18 @@
 import { useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { tx, useLanguage } from "../../lib/language";
-import { ipc, toAppError } from "../../lib/ipc";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import type { ModpackInstallResult } from "../../lib/types";
 import { Button, Dialog, Field } from "../glass/Glass";
 import { CheckIcon, ImportIcon } from "../glass/Icons";
-import { InstallBar } from "./InstallBar";
+import { JobProgress } from "./JobProgress";
 import { Problems } from "./PackResult";
 
 /** Imports a Modrinth .mrpack or a Litoral .litoralpack into a new instance (no API key needed). */
 export function ImportPackDialog({
   path, onClose, onBlocked,
 }: { path: string; onClose: () => void; onBlocked: (instanceId: string) => void }) {
-  const { install, job, runInstall, addPending, refreshInstances, select, setView } = useLauncher();
+  const { job, runInstall, addPending, refreshInstances, select, setView } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const file = path.split(/[\\/]/).pop() ?? path;
@@ -21,17 +21,19 @@ export function ImportPackDialog({
   const [err, setErr] = useState<string | null>(null);
   const [result, setResult] = useState<ModpackInstallResult | null>(null);
 
+  const jobTitle = name.trim() || file.replace(/\.(mrpack|litoralpack)$/i, "");
+
   const run = async () => {
     setErr(null);
     setPhase("installing");
     try {
-      const r = await runInstall(name.trim() || file.replace(/\.(mrpack|litoralpack)$/i, ""), true, null, () => ipc.importMrpack(path, name.trim() || undefined));
+      const r = await runInstall(jobTitle, true, null, () => ipc.importMrpack(path, name.trim() || undefined));
       addPending(r.instance.id, r.blockedFiles);
       await refreshInstances().catch(() => undefined);
       setResult(r);
       setPhase("done");
     } catch (e) {
-      setErr(toAppError(e).message);
+      if (!isCancelled(e)) setErr(toAppError(e).message);
       setPhase("form");
     }
   };
@@ -49,7 +51,7 @@ export function ImportPackDialog({
           {phase === "done" && result ? (
             <Button variant="primary" onClick={() => { select(result.instance.id); setView("play"); onClose(); }}>{t("Go to instance", "Ir a la instancia")}</Button>
           ) : (
-            <Button variant="primary" disabled={phase === "installing" || !!job} onClick={() => void run()}>
+            <Button variant="primary" disabled={phase === "installing"} onClick={() => void run()}>
               <ImportIcon width={16} height={16} /> {phase === "installing" ? t("Importing", "Importando") : err ? t("Try again", "Reintentar") : t("Import", "Importar")}
             </Button>
           )}
@@ -73,11 +75,11 @@ export function ImportPackDialog({
               disabled={phase === "installing"}
             />
           </Field>
-          {job && phase === "form" && <p className="field-hint" role="status">{t(`Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
+          {job && phase === "form" && <p className="field-hint" role="status">{t(`It will start after ${job.title} finishes.`, `Va a empezar cuando termine ${job.title}.`)}</p>}
           {err && <p className="form-err" role="alert">{err}</p>}
         </div>
       )}
-      {phase === "installing" && <InstallBar progress={install} steps />}
+      {phase === "installing" && <JobProgress title={jobTitle} steps />}
       {phase === "done" && result && (
         <div className="pd-result">
           <div className="notice notice-ok" role="status">

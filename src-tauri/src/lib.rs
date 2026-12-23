@@ -138,6 +138,17 @@ pub fn run() {
             commands::game_invite_dismiss,
             commands::litoral_login,
             commands::litoral_logout,
+            commands::install_cancel,
+            commands::install_pause,
+            commands::mr_update_all,
+            commands::mod_orphans,
+            commands::pack_status,
+            commands::pack_update,
+            commands::server_backup_worlds,
+            commands::server_backup_list,
+            commands::server_backup_create,
+            commands::server_backup_restore,
+            commands::server_backup_delete,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the launcher");

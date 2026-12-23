@@ -61,13 +61,22 @@ pub struct MrInstallResult {
     pub failed_files: Vec<FailedFile>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct MrState {
-    #[serde(default)]
-    mods: Vec<MrInstalled>,
+/// Outcome of updating every Modrinth file that has a newer release.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MrUpdateResult {
+    pub updated: Vec<String>,
+    pub failed: Vec<String>,
+    pub backup_id: Option<String>,
 }
 
-fn state_path(paths: &Paths, id: &str) -> Result<PathBuf> {
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct MrState {
+    #[serde(default)]
+    pub(super) mods: Vec<MrInstalled>,
+}
+
+pub(super) fn state_path(paths: &Paths, id: &str) -> Result<PathBuf> {
     Ok(paths.instance_dir(id)?.join("modrinth.json"))
 }
 
@@ -221,6 +230,23 @@ impl LauncherCore {
         kind: CfKind,
         tx: Option<ProgressTx>,
     ) -> Result<MrInstallResult> {
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
+        let out = self.mr_install_into(instance_id, project, version_id, kind, tx, &mut set).await;
+        self.commit_backup(instance_id, set).await;
+        out
+    }
+
+    /// Like `mr_install`, saving what it replaces into `set`.
+    async fn mr_install_into(
+        &self,
+        instance_id: &str,
+        project: &str,
+        version_id: Option<&str>,
+        kind: CfKind,
+        tx: Option<ProgressTx>,
+        set: &mut modbackup::BackupSet,
+    ) -> Result<MrInstallResult> {
+        self.control.check()?;
         if kind == CfKind::Modpacks {
             return Err(Error::Invalid("modpacks are installed as a new instance".into()));
         }
@@ -296,7 +322,34 @@ impl LauncherCore {
             }
         }
         let tasks: Vec<DownloadTask> = placed.iter().map(|(_, t)| DownloadTask { url: t.url.clone(), path: t.path.clone(), sha1: t.sha1.clone(), size: t.size }).collect();
+        // Copy what is about to be replaced, and remember which files are new (to clean up a cancel).
+        let mut replaced = Vec::new();
+        let mut fresh = Vec::new();
+        for (m, t) in &placed {
+            let old = state.mods.iter().find(|o| o.project_id == m.project_id && o.folder == m.folder);
+            if let Some(old) = old.filter(|o| o.version_id != m.version_id) {
+                set.add_mr(old).await?;
+                replaced.push(old.clone());
+            }
+            if tokio::fs::metadata(&t.path).await.is_err() {
+                fresh.push(t.path.clone());
+            }
+        }
         let failures = self.downloader.download_all_lenient(tasks, Tracker::new("mods", tx)).await;
+        if let Err(e) = self.control.check() {
+            for path in fresh {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            for old in &replaced {
+                set.revert_mr(old).await;
+            }
+            return Err(e);
+        }
+        for old in &replaced {
+            if placed.iter().any(|(m, t)| m.project_id == old.project_id && failures.iter().any(|(f, _)| f.path == t.path)) {
+                set.revert_mr(old).await;
+            }
+        }
         let mut installed = Vec::new();
         for (m, t) in placed {
             if let Some((_, e)) = failures.iter().find(|(ft, _)| ft.path == t.path) {
@@ -329,6 +382,8 @@ impl LauncherCore {
         let mut state: MrState = read_state(&path).await;
         let i = state.mods.iter().position(|m| m.project_id == project).ok_or_else(|| Error::NotFound(format!("Modrinth project {project} in this instance")))?;
         let m = state.mods.remove(i);
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_REMOVE)?;
+        set.add_mr(&m).await?;
         if valid_folder(&m.folder) && safe_file_name(&m.file_name).is_ok() {
             let f = self.paths.game_dir(instance_id)?.join(&m.folder).join(&m.file_name);
             if let Err(e) = tokio::fs::remove_file(&f).await {
@@ -338,6 +393,7 @@ impl LauncherCore {
             }
         }
         write_state(&path, &state).await?;
+        self.commit_backup(instance_id, set).await;
         Ok(m)
     }
 
@@ -350,11 +406,43 @@ impl LauncherCore {
             let l = if m.folder == "mods" { loader.as_deref() } else { None };
             let Ok(list) = self.mr_versions_raw(&m.project_id, Some(&inst.mc_version), l).await else { continue };
             if let Some(newest) = best(&list).and_then(parse_version) {
-                if newest.id != m.version_id && newest.release_type == ReleaseType::Release {
+                // A release older than the installed build (a beta picked by hand) is not an update.
+                let current = list.iter().find(|v| v["id"].as_str() == Some(&m.version_id)).and_then(parse_version);
+                let older = current.is_some_and(|c| c.date > newest.date);
+                if newest.id != m.version_id && newest.release_type == ReleaseType::Release && !older {
                     out.push((m, newest));
                 }
             }
         }
+        Ok(out)
+    }
+
+    /// Updates every Modrinth file with a newer release, as one backup set. Progress stages:
+    /// `update` (message "i/n name") plus the download stages.
+    pub async fn mr_update_all(&self, instance_id: &str, tx: Option<ProgressTx>) -> Result<MrUpdateResult> {
+        let updates = self.mr_check_updates(instance_id).await?;
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
+        let mut out = MrUpdateResult::default();
+        let total = updates.len();
+        for (i, (m, v)) in updates.iter().enumerate() {
+            if self.control.ready().await.is_err() {
+                break;
+            }
+            send_stage(&tx, "update", format!("{}/{} {}", i + 1, total, m.name));
+            let kind = match m.folder.as_str() {
+                "resourcepacks" => CfKind::ResourcePacks,
+                "shaderpacks" => CfKind::Shaders,
+                _ => CfKind::Mods,
+            };
+            match self.mr_install_into(instance_id, &m.project_id, Some(&v.id), kind, tx.clone(), &mut set).await {
+                Ok(r) if r.installed.iter().any(|x| x.project_id == m.project_id) => out.updated.push(m.name.clone()),
+                Ok(r) => out.failed.push(format!("{}: {}", m.name, r.failed_files.first().map_or("not installed", |f| f.reason.as_str()))),
+                Err(Error::Cancelled) => break,
+                Err(e) => out.failed.push(format!("{}: {e}", m.name)),
+            }
+        }
+        out.backup_id = self.commit_backup(instance_id, set).await;
+        self.control.check()?;
         Ok(out)
     }
 
@@ -388,6 +476,14 @@ impl LauncherCore {
         };
         let res = self.install_mrpack(&dest, pack_name.as_deref(), tx).await;
         let _ = tokio::fs::remove_file(&dest).await;
+        // Which project and version this is, so the pack can be updated later.
+        if let (Ok(r), Some(project_id)) = (&res, ver["project_id"].as_str()) {
+            let path = self.paths.instance_dir(&r.instance.id)?.join("modpack.json");
+            let mut meta: Value = read_state(&path).await;
+            meta["project_id"] = json!(project_id);
+            meta["version_id"] = json!(mv.id);
+            write_state(&path, &meta).await?;
+        }
         res
     }
 }

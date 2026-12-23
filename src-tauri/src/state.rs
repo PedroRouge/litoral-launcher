@@ -27,6 +27,8 @@ pub struct AppState {
     pub ingame: std::sync::Arc<crate::ingame::Shared>,
     /// Servers hosted on this PC (processes, console buffers, tunnel addresses).
     pub servers: std::sync::Arc<crate::servers::Servers>,
+    /// Pause / cancel of the install in progress.
+    pub install: Mutex<launcher_core::Control>,
     /// Ring buffer so a re-opened window can replay the log.
     pub logs: Mutex<VecDeque<GameLog>>,
 }

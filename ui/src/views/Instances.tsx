@@ -11,7 +11,7 @@ import type { RadioOption } from "../components/glass/Glass";
 import { RamSlider } from "../components/glass/RamSlider";
 import { AlertIcon, GaugeIcon, ImportIcon, ShareIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { Scene } from "../components/glass/Scene";
-import { DownloadStatus } from "../components/glass/DownloadStatus";
+import { DownloadControls, DownloadStatus } from "../components/glass/DownloadStatus";
 import { Problems } from "../components/cf/PackResult";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatGb, formatMods } from "../lib/format";
@@ -343,6 +343,7 @@ export function InstancesView() {
           <article className="gcard gcard-new gcard-loading">
             <strong title={job.title}>{job.title}</strong>
             <DownloadStatus title={tx(language, "Downloading instance", "Descargando instancia")} />
+            <DownloadControls />
           </article>
         )}
         <button type="button" className="gcard gcard-new enter" style={{ "--i": instances.length + 1 } as CSSProperties} onClick={() => setDialog({ kind: "create" })}>

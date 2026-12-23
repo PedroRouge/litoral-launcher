@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL, formatBytes, formatCount, formatDate } from "../../lib/format";
-import { ipc, toAppError } from "../../lib/ipc";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { CfKind, ModpackInstallResult, MrInstallOut, MrProject, MrVersion } from "../../lib/types";
 import { Button, Dialog, Field } from "../glass/Glass";
 import { AlertIcon, CheckIcon, DownloadIcon } from "../glass/Icons";
 import { ExternalLink } from "./ExternalLink";
-import { InstallBar } from "./InstallBar";
+import { JobProgress } from "./JobProgress";
 import { ProjectLogo } from "./ProjectLogo";
 
 const REL = { release: "Release", beta: "Beta", alpha: "Alpha" } as const;
 
 export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project: MrProject; kind: CfKind; mcVersion?: string; onClose: () => void }) {
-  const { instances, selected, select, setView, gameBusy, install, job, runInstall, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, job, runInstall, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const isMod = kind !== "modpacks";
@@ -57,19 +57,21 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
 
   const ver = versions?.find((v) => v.id === versionId);
   const busy = isMod && !!target && gameBusy(target.id);
-  const canInstall = phase === "form" && !!ver && !busy && !vanilla && (!isMod || !!target) && !job;
+  const canInstall = phase === "form" && !!ver && !busy && !vanilla && (!isMod || !!target);
+
+  const jobTitle = isMod ? (target ? `${project.name} (${target.name})` : project.name) : packName.trim() || project.name;
 
   const run = async () => {
     if (!canInstall) return;
     setErr(null);
     setPhase("installing");
     try {
-      if (isMod && target) setModOut(await runInstall(project.name, false, target.id, () => ipc.mrInstall(target.id, project.id, versionId, kind)));
-      else setPackOut(await runInstall(packName.trim() || project.name, true, null, () => ipc.mrInstallModpack(project.id, versionId, packName.trim() || undefined)));
+      if (isMod && target) setModOut(await runInstall(jobTitle, false, target.id, () => ipc.mrInstall(target.id, project.id, versionId, kind)));
+      else setPackOut(await runInstall(jobTitle, true, null, () => ipc.mrInstallModpack(project.id, versionId, packName.trim() || undefined)));
       await refreshInstances().catch(() => undefined);
       setPhase("done");
     } catch (e) {
-      setErr(toAppError(e).message);
+      if (!isCancelled(e)) setErr(toAppError(e).message);
       setPhase("form");
     }
   };
@@ -147,12 +149,12 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
               <div><dt>{t("Date", "Fecha")}</dt><dd>{formatDate(ver.date)}</dd></div>
             </dl>
           )}
-          {job && phase === "form" && <p className="field-hint" role="status">{t(`Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
+          {job && phase === "form" && <p className="field-hint" role="status">{t(`It will start after ${job.title} finishes.`, `Va a empezar cuando termine ${job.title}.`)}</p>}
           {err && <p className="form-err" role="alert">{err}</p>}
         </div>
       )}
 
-      {phase === "installing" && <InstallBar progress={install} steps={!isMod} />}
+      {phase === "installing" && <JobProgress title={jobTitle} steps={!isMod} />}
 
       {phase === "done" && modOut && (
         <div className="pd-result">

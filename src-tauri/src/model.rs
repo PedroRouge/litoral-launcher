@@ -338,14 +338,6 @@ pub struct ModUpdateResult {
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct ModBackup {
-    pub id: String,
-    pub created_ms: u64,
-    pub mods: Vec<InstalledMod>,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
 pub struct ExportSummary {
     pub path: String,
     pub files: u32,

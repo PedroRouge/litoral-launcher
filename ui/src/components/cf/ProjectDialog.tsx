@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL, formatBytes, formatCount, formatDate } from "../../lib/format";
-import { ipc, toAppError } from "../../lib/ipc";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import type { CfFile, CfKind, CfProject, Instance, ModInstallResult, ModpackInstallResult } from "../../lib/types";
 import { Button, Dialog, Field } from "../glass/Glass";
 import { AlertIcon, CheckIcon, DownloadIcon } from "../glass/Icons";
 import { ExternalLink } from "./ExternalLink";
-import { InstallBar } from "./InstallBar";
+import { JobProgress } from "./JobProgress";
 import { Problems } from "./PackResult";
 import { ProjectLogo } from "./ProjectLogo";
 import { useLanguage, tx } from "../../lib/language";
@@ -33,7 +33,7 @@ export function ProjectDialog({
   onClose: () => void;
   onBlocked: (instanceId: string) => void;
 }) {
-  const { instances, selected, select, setView, gameBusy, install, job, runInstall, addPending, refreshInstances } = useLauncher();
+  const { instances, selected, select, setView, gameBusy, job, runInstall, addPending, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   // Mods, resource packs and shaders install into an instance; only mods need a loader.
   const isMod = kind !== "modpacks";
@@ -84,7 +84,9 @@ export function ProjectDialog({
   const busyGame = isMod && !!target && gameBusy(target.id);
   const noFiles = files.status === "ready" && list.length === 0;
   const blockedByAuthor = project.allowModDistribution === false || (file ? !file.downloadable : false);
-  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target) && !job;
+  const canInstall = phase === "form" && files.status === "ready" && !!file && !busyGame && !vanilla && (!isMod || !!target);
+
+  const jobTitle = isMod ? (target ? `${project.name} (${target.name})` : project.name) : packName.trim() || project.name;
 
   const run = async () => {
     if (!canInstall) return;
@@ -92,20 +94,19 @@ export function ProjectDialog({
     setPhase("installing");
     try {
       if (isMod && target) {
-        const r = await runInstall(project.name, false, target.id, () => ipc.cfInstallMod(target.id, project.id, file?.id));
+        const r = await runInstall(jobTitle, false, target.id, () => ipc.cfInstallMod(target.id, project.id, file?.id));
         addPending(target.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setModResult(r);
       } else {
-        const name = packName.trim() || project.name;
-        const r = await runInstall(name, true, null, () => ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined));
+        const r = await runInstall(jobTitle, true, null, () => ipc.cfInstallModpack(project.id, file?.id, packName.trim() || undefined));
         addPending(r.instance.id, r.blockedFiles);
         await refreshInstances().catch(() => undefined);
         setPackResult(r);
       }
       setPhase("done");
     } catch (e) {
-      setErr(toAppError(e).message);
+      if (!isCancelled(e)) setErr(toAppError(e).message);
       setPhase("form");
     }
   };
@@ -265,12 +266,12 @@ export function ProjectDialog({
               <p>{tx(language, "The author blocks third-party downloads. After installing you will download this file yourself from CurseForge.", "El autor no permite descargas desde launchers externos. Después de instalar, vas a tener que descargar este archivo desde CurseForge.")}</p>
             </div>
           )}
-          {job && phase === "form" && <p className="field-hint" role="status">{tx(language, `Wait for ${job.title} to finish downloading.`, `Esperá a que termine de descargarse ${job.title}.`)}</p>}
+          {job && phase === "form" && <p className="field-hint" role="status">{tx(language, `It will start after ${job.title} finishes.`, `Va a empezar cuando termine ${job.title}.`)}</p>}
           {err && <p ref={errRef} className="form-err" role="alert">{err}</p>}
         </div>
       )}
 
-      {phase === "installing" && <InstallBar progress={install} steps={!isMod} />}
+      {phase === "installing" && <JobProgress title={jobTitle} steps={!isMod} />}
 
       {phase === "done" && modResult && (
         <div className="pd-result">

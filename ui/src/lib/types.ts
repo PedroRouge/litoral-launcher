@@ -249,7 +249,42 @@ export interface ModUpdateResult {
 export interface ModBackup {
   id: string;
   createdMs: number;
-  mods: InstalledMod[];
+  reason: "update" | "remove";
+  /** Display names of the saved mods. */
+  names: string[];
+}
+
+export interface MrUpdateResult {
+  updated: string[];
+  failed: string[];
+  backupId: string | null;
+}
+
+/** A dependency nothing needs any more. */
+export interface Orphan {
+  source: CatalogSource;
+  id: string;
+  name: string;
+}
+
+export interface PackStatus {
+  name: string;
+  version: string;
+  /** False for packs imported from a file or installed before updates were supported. */
+  updatable: boolean;
+  available: { versionId: string; name: string } | null;
+}
+
+export interface PackUpdateResult {
+  version: string;
+  added: number;
+  updated: number;
+  removed: number;
+  /** Files left alone because the player changed them. */
+  kept: string[];
+  blockedFiles: BlockedFile[];
+  backupId: string | null;
+  worldBackups: number;
 }
 
 export interface ModInstallResult {
@@ -422,6 +457,14 @@ export interface ServerAccess {
   whitelistEnabled: boolean;
   whitelist: string[];
   ops: string[];
+}
+
+export interface AccessSaved {
+  access: ServerAccess;
+  /** New names with no account: they were left out. */
+  unknown: string[];
+  /** `open`: an offline-mode server takes any name, so there is nothing to check. */
+  check: "verified" | "unverified" | "open";
 }
 
 export interface MrInstalledMod {

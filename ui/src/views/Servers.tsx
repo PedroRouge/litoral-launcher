@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
+import { WorldBackups } from "../components/cf/WorldBackups";
+import type { BackupSource } from "../components/cf/WorldBackups";
 import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
@@ -8,7 +10,7 @@ import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
-import type { ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
+import type { AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
 
 const MAX_LINES = 1500;
 
@@ -158,8 +160,8 @@ const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   stopping: ["Stopping", "Deteniendo"],
 };
 
-function ServerCard({ s, active, onSelect, onAccess, onRemoved, onError }: {
-  s: ServerInfo; active: boolean; onSelect: () => void; onAccess: () => void; onRemoved: () => void; onError: (m: string) => void;
+function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onError }: {
+  s: ServerInfo; active: boolean; onSelect: () => void; onAccess: () => void; onCopies: () => void; onRemoved: () => void; onError: (m: string) => void;
 }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
@@ -203,6 +205,7 @@ function ServerCard({ s, active, onSelect, onAccess, onRemoved, onError }: {
         )}
         <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
+        <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
@@ -367,24 +370,50 @@ function NameList({ label, hint, names, onChange }: { label: string; hint: strin
   );
 }
 
+function ServerBackupsDialog({ s, onClose }: { s: ServerInfo; onClose: () => void }) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const source = useMemo<BackupSource>(() => ({
+    worlds: () => ipc.serverBackupWorlds(s.id),
+    list: () => ipc.serverBackupList(s.id),
+    create: (w) => ipc.serverBackupCreate(s.id, w),
+    restore: (b) => ipc.serverBackupRestore(s.id, b),
+    remove: (b) => ipc.serverBackupDelete(s.id, b),
+  }), [s.id]);
+  const blocked = s.status === "stopped" ? null : t("Stop the server to save or restore copies.", "Detené el servidor para guardar o restaurar copias.");
+  return (
+    <Dialog wide title={t(`World copies of ${s.name}`, `Copias del mundo de ${s.name}`)} onClose={onClose} footer={<Button onClick={onClose}>{t("Close", "Cerrar")}</Button>}>
+      <div className="tools-pane">
+        <WorldBackups
+          source={source}
+          emptyText={t("This server has no world yet. Start it once to create one.", "Este servidor todavía no tiene mundo. Inicialo una vez para crearlo.")}
+          createBlocked={blocked}
+          restoreBlocked={blocked}
+        />
+      </div>
+    </Dialog>
+  );
+}
+
 function AccessDialog({ s, onClose }: { s: ServerInfo; onClose: () => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [a, setA] = useState<ServerAccess | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<AccessSaved | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     ipc.serverAccessGet(s.id).then(setA, (e) => setErr(toAppError(e).message));
   }, [s.id]);
-  const patch = (p: Partial<ServerAccess>) => { setSaved(false); setA((cur) => (cur ? { ...cur, ...p } : cur)); };
+  const patch = (p: Partial<ServerAccess>) => { setSaved(null); setA((cur) => (cur ? { ...cur, ...p } : cur)); };
   const save = async () => {
     if (!a) return;
     setBusy(true);
     setErr(null);
     try {
-      setA(await ipc.serverAccessSet(s.id, a.whitelistEnabled, a.whitelist, a.ops));
-      setSaved(true);
+      const out = await ipc.serverAccessSet(s.id, a.whitelistEnabled, a.whitelist, a.ops);
+      setA(out.access);
+      setSaved(out);
     } catch (e) {
       setErr(toAppError(e).message);
     } finally {
@@ -408,7 +437,17 @@ function AccessDialog({ s, onClose }: { s: ServerInfo; onClose: () => void }) {
           <NameList label={t("Whitelisted players", "Jugadores en la lista blanca")} hint={t("Names are checked by the server, so use each player's exact name.", "El servidor comprueba los nombres, usá el nombre exacto de cada jugador.")} names={a.whitelist} onChange={(whitelist) => patch({ whitelist })} />
           <NameList label={t("Operators", "Operadores")} hint={t("Operators can use admin commands in game.", "Los operadores pueden usar comandos de administrador en el juego.")} names={a.ops} onChange={(ops) => patch({ ops })} />
           <p className="friend-sub">{live ? t("The server is running: changes apply as soon as you save.", "El servidor está encendido: los cambios se aplican al guardar.") : t("The server is stopped: changes apply the next time it starts.", "El servidor está apagado: los cambios se aplican en el próximo inicio.")}</p>
-          {saved && <p className="friend-sub" role="status">{t("Saved.", "Guardado.")}</p>}
+          {saved && saved.unknown.length > 0 && (
+            <p className="form-err" role="alert">
+              {t(
+                `No player with this name exists, so it was not added: ${saved.unknown.join(", ")}. Check the spelling.`,
+                `No existe ningún jugador con este nombre, así que no se agregó: ${saved.unknown.join(", ")}. Revisá cómo está escrito.`,
+              )}
+            </p>
+          )}
+          {saved && saved.check === "unverified" && <p className="field-hint field-hint-err" role="alert">{t("Saved, but the account server did not answer, so the names could not be checked.", "Se guardó, pero el servidor de cuentas no respondió y no se pudieron comprobar los nombres.")}</p>}
+          {saved && saved.check === "open" && <p className="field-hint" role="status">{t("Saved. This server takes any name, so it cannot check whether a player exists.", "Guardado. Este servidor acepta cualquier nombre, así que no puede comprobar si el jugador existe.")}</p>}
+          {saved && saved.check === "verified" && saved.unknown.length === 0 && <p className="friend-sub" role="status">{t("Saved.", "Guardado.")}</p>}
         </div>
       )}
       {err && <p className="form-err" role="alert">{err}</p>}
@@ -424,6 +463,8 @@ export function ServersView() {
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [accessFor, setAccessFor] = useState<ServerInfo | null>(null);
+  const [copiesFor, setCopiesFor] = useState<string | null>(null);
+  const copies = list?.find((s) => s.id === copiesFor) ?? null;
 
   const reload = useCallback(() => {
     ipc.serverList().then(
@@ -471,6 +512,7 @@ export function ServersView() {
               s={s}
               active={s.id === selected}
               onSelect={() => setSelected(s.id)}
+              onCopies={() => setCopiesFor(s.id)}
               onAccess={() => setAccessFor(s)}
               onRemoved={() => { if (selected === s.id) setSelected(null); reload(); }}
               onError={setError}
@@ -480,6 +522,7 @@ export function ServersView() {
       )}
       {current && <ConsolePanel s={current} onAddress={(a) => setAddress(current.id, a)} onError={setError} />}
       {accessFor && <AccessDialog s={accessFor} onClose={() => setAccessFor(null)} />}
+      {copies && <ServerBackupsDialog s={copies} onClose={() => setCopiesFor(null)} />}
       {creating && (
         <CreateServerDialog
           onClose={() => setCreating(false)}

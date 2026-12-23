@@ -93,6 +93,10 @@ impl LauncherCore {
         let total = recipe.mods.len();
         let (mut ok, mut failed) = (0u32, Vec::new());
         for (i, m) in recipe.mods.iter().enumerate() {
+            if let Err(e) = self.control.ready().await {
+                self.discard_failed_install(&inst.id).await;
+                return Err(e);
+            }
             if let Some(tx) = &tx {
                 let _ = tx.send(crate::download::Progress { stage: "share".into(), message: Some(format!("{}/{} {}", i + 1, total, m.name)), ..Default::default() });
             }
@@ -110,6 +114,10 @@ impl LauncherCore {
                 Ok(false) => failed.push(format!("{} (blocked or failed download)", m.name)),
                 Err(e) => failed.push(format!("{}: {e}", m.name)),
             }
+        }
+        if let Err(e) = self.control.check() {
+            self.discard_failed_install(&inst.id).await;
+            return Err(e);
         }
         Ok(RecipeInstall { instance_id: inst.id, installed: ok, failed })
     }

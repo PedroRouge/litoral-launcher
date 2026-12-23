@@ -186,3 +186,15 @@ export const ShareIcon = (p: P) => (
     <path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6" />
   </svg>
 );
+
+export const PauseIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M8.5 5v14M15.5 5v14" />
+  </svg>
+);
+
+export const CloseIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);

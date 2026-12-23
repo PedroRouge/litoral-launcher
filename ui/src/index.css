@@ -808,6 +808,10 @@ button.pcard:active { transform: scale(0.985); }
 .dl-track i { display: block; height: 100%; background: #d4ff00; transition: width 0.3s var(--ease); }
 .dl-side { margin-top: auto; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(212, 255, 0, 0.3); background: rgba(0, 0, 0, 0.25); color: inherit; cursor: pointer; }
 .dl-side + .profile-wrap { margin-top: 8px; }
+.dl-more { color: var(--ink-3); font-size: 11.5px; }
+.dl[data-paused] .dl-track i { background: var(--warn); }
+.dl-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gcard-loading .dl-controls { justify-content: center; margin-top: 0; }
 .gcard-loading { cursor: default; padding: 16px; gap: 14px; justify-content: center; }
 .gcard-loading strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gcard-title .dl { margin-top: 4px; }

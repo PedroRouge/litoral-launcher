@@ -32,6 +32,9 @@ export interface MockDeps {
   isRunning: (id: string) => boolean;
   devFail: (cmd: string) => void;
   delay: (ms: number) => Promise<void>;
+  /** A slice of an install: honours pause and cancel. */
+  step: (ms: number) => Promise<void>;
+  beginInstall: () => void;
 }
 
 export const MOCK_PAGE_SIZE = 12;
@@ -230,10 +233,11 @@ export function createMockCf(deps: MockDeps) {
   });
 
   const packInstance = async (name: string, mc: string, loader: Loader, id: string, total: number, blockedList: BlockedFile[]) => {
+    deps.beginInstall();
     progress("pack", 0.02, "Downloading pack", null);
-    await deps.delay(500);
+    await deps.step(500);
     progress("pack", 0.12, "Downloading pack", null);
-    await deps.delay(350);
+    await deps.step(350);
     const unique = `${id}-${Math.random().toString(36).slice(2, 6)}`;
     const inst: Instance = {
       id: unique, name, fullName: name, mcVersion: mc, loader, loaderVersion: null,
@@ -242,14 +246,19 @@ export function createMockCf(deps: MockDeps) {
     };
     deps.setInstances([...deps.getInstances(), inst]);
     progress("instance", 0.16, "Creating instance", unique);
-    await deps.delay(300);
+    // Cancelling removes the half-made instance, as the backend does.
+    const drop = (e: unknown): never => {
+      deps.setInstances(deps.getInstances().filter((i) => i.id !== unique));
+      throw e;
+    };
+    await deps.step(300).catch(drop);
     for (let n = 1; n <= 12; n++) {
       const done = Math.round((total * n) / 12);
       progress("mods", 0.16 + 0.7 * (n / 12), `Mods ${done}/${total}`, unique);
-      await deps.delay(220);
+      await deps.step(220).catch(drop);
     }
     progress("overrides", 0.92, "Applying overrides", unique);
-    await deps.delay(500);
+    await deps.step(500).catch(drop);
     progress("done", 1, "Done", unique);
     if (blockedList.length) blocked[unique] = blockedList;
     installed[unique] = [];
@@ -308,8 +317,9 @@ export function createMockCf(deps: MockDeps) {
       if (!plain && inst.loader === "vanilla") throw new Error("curseforge_vanilla_instance: this instance has no mod loader");
       const files = buildFiles(p).filter((f) => f.gameVersions.includes(inst.mcVersion) && (plain || f.gameVersions.includes(LOADER_TAG[inst.loader as Exclude<Loader, "vanilla">])));
       const file = files.find((f) => f.id === fileId) ?? files[0];
+      deps.beginInstall();
       progress("mods", 0.1, "Resolving dependencies", instanceId);
-      await deps.delay(450);
+      await deps.step(450);
       if (!file) throw new Error("curseforge_no_compatible_file: no file matches this Minecraft version and loader");
       if (p.id === 9001) {
         progress("done", 1, "Done", instanceId);
@@ -318,7 +328,7 @@ export function createMockCf(deps: MockDeps) {
         return { installed: [], blockedFiles: [b], failedFiles: [], unresolvedDependencies: [] };
       }
       progress("mods", 0.45, "Downloading mods", instanceId);
-      await deps.delay(600);
+      await deps.step(600);
       if (p.id === 9002) {
         progress("done", 1, "Done", instanceId);
         return { installed: [], blockedFiles: [], failedFiles: [{ projectId: p.id, fileId: file.id, name: p.name, reason: "Checksum mismatch after download" }], unresolvedDependencies: [] };

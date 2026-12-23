@@ -159,6 +159,26 @@ async fn post(http: &Client, api_root: &str, path: &str, body: Value) -> Result<
 }
 
 /// Signs in with the account name and password. The password is only sent, never kept.
+/// Which of `names` are accounts on this server, spelled as the server has them.
+pub async fn existing_names(http: &Client, api_root: &str, names: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    // The protocol caps how many names one request may ask for.
+    for chunk in names.chunks(10) {
+        let url = format!("{}/api/profiles/minecraft", api_root.trim_end_matches('/'));
+        let resp = http
+            .post(url)
+            .timeout(std::time::Duration::from_secs(10))
+            .json(chunk)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| Error::auth("auth_server", format!("could not check the player names: {e}")))?;
+        let found: Value = resp.json().await.map_err(|e| Error::auth("auth_server", format!("unexpected answer: {e}")))?;
+        out.extend(found.as_array().into_iter().flatten().filter_map(|p| p["name"].as_str().map(str::to_string)));
+    }
+    Ok(out)
+}
+
 pub async fn login(http: &Client, api_root: &str, username: &str, password: &str) -> Result<Account> {
     let (status, v) = post(
         http,

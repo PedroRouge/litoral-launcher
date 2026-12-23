@@ -27,6 +27,9 @@ pub enum Error {
     /// A folder that something still holds open. Starts with `folder_in_use: `.
     #[error("{0}")]
     Busy(String),
+    /// The player cancelled the install.
+    #[error("cancelled: the download was cancelled")]
+    Cancelled,
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("task: {0}")]

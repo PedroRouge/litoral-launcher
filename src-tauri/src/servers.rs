@@ -273,13 +273,67 @@ pub async fn access_get(app: &AppHandle, id: &str) -> Result<launcher_core::host
     launcher_core::hosting::access_get(core(app).paths(), id).await.map_err(err)
 }
 
+/// What saving the player lists did.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessSaved {
+    pub access: launcher_core::hosting::Access,
+    /// New names with no account: they were left out.
+    pub unknown: Vec<String>,
+    /// `verified` (every new name exists), `unverified` (the account server did not answer)
+    /// or `open` (an offline-mode server takes any name, so there is nothing to check).
+    pub check: &'static str,
+}
+
+/// The new names that have no account on the server the players sign in to.
+async fn unknown_names(app: &AppHandle, id: &str, added: &[String]) -> (Vec<String>, &'static str) {
+    if added.is_empty() {
+        return (Vec::new(), "verified");
+    }
+    let c = core(app);
+    match launcher_core::hosting::get(c.paths(), id).await {
+        Ok(s) if !s.litoral_only => return (Vec::new(), "open"),
+        Ok(_) => {}
+        Err(_) => return (Vec::new(), "unverified"),
+    }
+    let account = yggdrasil::AccountStore::new(c.paths()).load().await.ok().flatten();
+    let (Some(account), Ok(http)) = (account, yggdrasil::http_client()) else { return (Vec::new(), "unverified") };
+    match yggdrasil::existing_names(&http, &account.api_root, added).await {
+        Ok(found) => (added.iter().filter(|n| !found.iter().any(|f| f.eq_ignore_ascii_case(n))).cloned().collect(), "verified"),
+        Err(e) => {
+            tracing::warn!("{e}");
+            (Vec::new(), "unverified")
+        }
+    }
+}
+
 /// Saves the lists; a running server gets the changes right away, a stopped one at its next start.
-pub async fn access_set(app: &AppHandle, id: &str, enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> Result<launcher_core::hosting::Access, String> {
-    let a = launcher_core::hosting::access_set(core(app).paths(), id, enabled, &whitelist, &ops).await.map_err(err)?;
+pub async fn access_set(app: &AppHandle, id: &str, enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> Result<AccessSaved, String> {
+    let before = launcher_core::hosting::access_get(core(app).paths(), id).await.map_err(err)?;
+    let known: Vec<String> = before.whitelist.iter().chain(&before.ops).map(|n| n.to_ascii_lowercase()).collect();
+    let mut added: Vec<String> = Vec::new();
+    for n in whitelist.iter().chain(&ops).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        if !known.contains(&n.to_ascii_lowercase()) && !added.iter().any(|a| a.eq_ignore_ascii_case(n)) {
+            added.push(n.to_string());
+        }
+    }
+    let (unknown, check) = unknown_names(app, id, &added).await;
+    let keep = |list: Vec<String>| -> Vec<String> {
+        list.into_iter().filter(|n| !unknown.iter().any(|u| u.eq_ignore_ascii_case(n.trim()))).collect()
+    };
+    let access = launcher_core::hosting::access_set(core(app).paths(), id, enabled, &keep(whitelist), &keep(ops)).await.map_err(err)?;
     if handle_of(app, id).is_ok() {
         apply_access(app, id).await;
     }
-    Ok(a)
+    Ok(AccessSaved { access, unknown, check })
+}
+
+/// World files must not change under a running server.
+pub fn ensure_stopped(app: &AppHandle, id: &str) -> Result<(), String> {
+    if is_active(app, id) {
+        return Err("Stop the server first".into());
+    }
+    Ok(())
 }
 
 fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {

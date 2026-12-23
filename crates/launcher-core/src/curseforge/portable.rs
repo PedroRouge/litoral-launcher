@@ -287,8 +287,8 @@ impl LauncherCore {
         let finish = async {
             let game_dir = self.paths.game_dir(&inst.id)?;
             tokio::fs::create_dir_all(&game_dir).await?;
-            let (dest, wanted2) = (game_dir.clone(), wanted.clone());
-            let files = tokio::task::spawn_blocking(move || extract_verified(&zp, &wanted2, &dest, tx.as_ref()))
+            let (dest, wanted2, control) = (game_dir.clone(), wanted.clone(), self.control.clone());
+            let files = tokio::task::spawn_blocking(move || extract_verified(&zp, &wanted2, &dest, tx.as_ref(), &control))
                 .await
                 .map_err(|e| Error::Task(e.to_string()))??;
             let mods: Vec<InstalledMod> = m
@@ -318,13 +318,14 @@ impl LauncherCore {
 }
 
 /// Extracts only manifest-listed files, checking size and SHA-1 of each.
-fn extract_verified(zip_path: &Path, wanted: &HashMap<String, PFile>, dest: &Path, tx: Option<&ProgressTx>) -> Result<u32> {
+fn extract_verified(zip_path: &Path, wanted: &HashMap<String, PFile>, dest: &Path, tx: Option<&ProgressTx>, control: &crate::control::Control) -> Result<u32> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut budget = MAX_EXTRACT_BYTES;
     let total = wanted.len() as u64;
     let mut buf = vec![0u8; 64 * 1024];
     for i in 0..z.len() {
+        control.check()?;
         let mut e = z.by_index(i)?;
         let name = e.name().replace('\\', "/");
         let Some(rel) = name.strip_prefix("files/") else { continue };

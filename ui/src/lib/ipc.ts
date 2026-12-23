@@ -5,6 +5,8 @@
  * so the whole UI can be reviewed without the Rust side.
  */
 import { createMockCf } from "./mockCf";
+import { mockControl } from "./mockControl";
+import { createMockUpdates } from "./mockUpdates";
 import type {
   Accounts,
   AppSettings,
@@ -24,6 +26,11 @@ import type {
   ModBackup,
   ModUpdate,
   ModUpdateResult,
+  AccessSaved,
+  MrUpdateResult,
+  Orphan,
+  PackStatus,
+  PackUpdateResult,
   Instance,
   InstancePatch,
   JvmPreset,
@@ -72,7 +79,11 @@ export class AppError extends Error {
   }
 }
 
+/** The player pressed Cancel (or removed a waiting download): not an error to report. */
+export const isCancelled = (e: unknown): boolean => toAppError(e).code === "cancelled";
+
 const COPY: Record<string, string> = {
+  cancelled: "Download cancelled.",
   java_not_found: "Java executable not found",
   curseforge_key_missing: "Add your CurseForge API key in Settings to use the catalog.",
   curseforge_key_invalid: "CurseForge rejected that API key. Check that you copied all of it.",
@@ -313,6 +324,14 @@ const mockCf = createMockCf({
   isRunning: (id) => mockRunning === id,
   devFail,
   delay: mockDelay,
+  step: mockControl.step,
+  beginInstall: mockControl.begin,
+});
+
+const mockUpdates = createMockUpdates({
+  devFail,
+  delay: mockDelay,
+  progress: (instanceId, progress, message) => mockBus.emit<InstallProgress>("install-progress", { instanceId, stage: "update", progress, message }),
 });
 
 let mockFriends: FriendsState = {
@@ -480,7 +499,14 @@ const mockBackend = {
   },
   serverKill: async (id: string): Promise<void> => mockBackendServerStop(id),
   serverAccessGet: async (_id: string): Promise<ServerAccess> => ({ whitelistEnabled: false, whitelist: [], ops: [] }),
-  serverAccessSet: async (_id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]): Promise<ServerAccess> => ({ whitelistEnabled, whitelist, ops }),
+  serverAccessSet: async (_id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]): Promise<AccessSaved> => {
+    await mockDelay(400);
+    devFail("server_access_set");
+    // In the preview, names containing "fake" or "noexiste" have no account.
+    const missing = (n: string) => /fake|noexiste/i.test(n);
+    const unknown = [...new Set([...whitelist, ...ops].filter(missing))];
+    return { access: { whitelistEnabled, whitelist: whitelist.filter((n) => !missing(n)), ops: ops.filter((n) => !missing(n)) }, unknown, check: "verified" };
+  },
   serverCommand: async (id: string, line: string): Promise<void> => {
     mockBus.emit<ServerLog>("server-log", { serverId: id, line: `> ${line}`, level: "info", ts: Date.now() });
   },
@@ -630,12 +656,19 @@ const mockBackend = {
     mockInstances = [...mockInstances, inst];
     return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [] };
   },
-  mrListInstalled: async (_instanceId: string, _check: boolean): Promise<MrInstalledMod[]> => [
-    { projectId: "AANobbMI", versionId: "v1", name: "Sodium", fileName: "sodium-1.0.jar", folder: "mods", autoDependency: false, updateVersionId: "v2", updateName: "1.1.0" },
-  ],
-  mrRemove: async (_instanceId: string, _project: string): Promise<void> => {
-    await sleep(200);
-  },
+  mrListInstalled: async (_instanceId: string, _check: boolean): Promise<MrInstalledMod[]> => mockUpdates.mrList(),
+  mrRemove: mockUpdates.mrRemove,
+  mrUpdateAll: mockUpdates.mrUpdateAll,
+  modOrphans: mockUpdates.orphans,
+  packStatus: mockUpdates.packStatus,
+  packUpdate: mockUpdates.packUpdate,
+  installPause: async (paused: boolean): Promise<void> => mockControl.pause(paused),
+  installCancel: async (): Promise<void> => mockControl.cancel(),
+  serverBackupWorlds: mockUpdates.serverBackupWorlds,
+  serverBackupList: mockUpdates.serverBackupList,
+  serverBackupCreate: mockUpdates.serverBackupCreate,
+  serverBackupRestore: mockUpdates.serverBackupRestore,
+  serverBackupDelete: mockUpdates.serverBackupDelete,
   chatSend: async (username: string, text: string): Promise<void> => {
     mockChat.push({ id: ++mockChatId, mine: true, kind: "text", createdAt: Date.now() / 1000, text, with: username });
   },
@@ -688,12 +721,16 @@ const mockBackend = {
   cfSearch: mockCf.search,
   cfListFiles: mockCf.listFiles,
   cfInstallMod: mockCf.installMod,
-  cfRemoveMod: mockCf.removeMod,
+  cfRemoveMod: async (instanceId: string, projectId: number): Promise<void> => {
+    const gone = (await mockCf.listInstalled(instanceId)).find((m) => m.projectId === projectId);
+    await mockCf.removeMod(instanceId, projectId);
+    if (gone) mockUpdates.saveModBackup("remove", [gone.projectName]);
+  },
   cfListInstalledMods: mockCf.listInstalled,
   cfCheckModUpdates: async (_instanceId: string): Promise<ModUpdate[]> => [],
   cfUpdateMods: async (_instanceId: string, _projectIds?: number[]): Promise<ModUpdateResult> => ({ outcomes: [], backupId: null, blockedFiles: [] }),
-  cfListModBackups: async (_instanceId: string): Promise<ModBackup[]> => [],
-  cfRestoreModBackup: async (_instanceId: string, _backupId: string): Promise<InstalledMod[]> => [],
+  cfListModBackups: mockUpdates.listModBackups,
+  cfRestoreModBackup: mockUpdates.restoreModBackup,
   cfInstallModpack: mockCf.installModpack,
   cfImportManualFiles: mockCf.importManual,
   importMrpack: mockCf.importMrpack,
@@ -763,7 +800,7 @@ const real = {
   serverKill: (id: string) => tauriInvoke<void>("server_kill", { id }),
   serverAccessGet: (id: string) => tauriInvoke<ServerAccess>("server_access_get", { id }),
   serverAccessSet: (id: string, whitelistEnabled: boolean, whitelist: string[], ops: string[]) =>
-    tauriInvoke<ServerAccess>("server_access_set", { id, whitelistEnabled, whitelist, ops }),
+    tauriInvoke<AccessSaved>("server_access_set", { id, whitelistEnabled, whitelist, ops }),
   serverCommand: (id: string, line: string) => tauriInvoke<void>("server_command", { id, line }),
   serverLogs: (id: string) => tauriInvoke<ServerLog[]>("server_logs", { id }),
   serverShare: (id: string) => tauriInvoke<string>("server_share", { id }),
@@ -815,7 +852,18 @@ const real = {
     tauriInvoke<ModUpdateResult>("cf_update_mods", { instanceId, projectIds: projectIds ?? null }),
   cfListModBackups: (instanceId: string) => tauriInvoke<ModBackup[]>("cf_list_mod_backups", { instanceId }),
   cfRestoreModBackup: (instanceId: string, backupId: string) =>
-    tauriInvoke<InstalledMod[]>("cf_restore_mod_backup", { instanceId, backupId }),
+    tauriInvoke<number>("cf_restore_mod_backup", { instanceId, backupId }),
+  mrUpdateAll: (instanceId: string) => tauriInvoke<MrUpdateResult>("mr_update_all", { instanceId }),
+  modOrphans: (instanceId: string) => tauriInvoke<Orphan[]>("mod_orphans", { instanceId }),
+  packStatus: (instanceId: string) => tauriInvoke<PackStatus | null>("pack_status", { instanceId }),
+  packUpdate: (instanceId: string, versionId: string) => tauriInvoke<PackUpdateResult>("pack_update", { instanceId, versionId }),
+  installPause: (paused: boolean) => tauriInvoke<void>("install_pause", { paused }),
+  installCancel: () => tauriInvoke<void>("install_cancel"),
+  serverBackupWorlds: (id: string) => tauriInvoke<string[]>("server_backup_worlds", { id }),
+  serverBackupList: (id: string) => tauriInvoke<WorldBackup[]>("server_backup_list", { id }),
+  serverBackupCreate: (id: string, world: string) => tauriInvoke<WorldBackup>("server_backup_create", { id, world }),
+  serverBackupRestore: (id: string, backup: string) => tauriInvoke<WorldBackup>("server_backup_restore", { id, backup }),
+  serverBackupDelete: (id: string, backup: string) => tauriInvoke<void>("server_backup_delete", { id, backup }),
   cfInstallModpack: (projectId: number, fileId?: number, name?: string) =>
     tauriInvoke<ModpackInstallResult>("cf_install_modpack", { projectId, fileId, name }),
   cfImportManualFiles: (instanceId: string, dir: string) =>
@@ -956,6 +1004,17 @@ export const ipc = {
   cfUpdateMods: wrap((instanceId: string, projectIds?: number[]) => backend().cfUpdateMods(instanceId, projectIds)),
   cfListModBackups: wrap((instanceId: string) => backend().cfListModBackups(instanceId)),
   cfRestoreModBackup: wrap((instanceId: string, backupId: string) => backend().cfRestoreModBackup(instanceId, backupId)),
+  mrUpdateAll: wrap((instanceId: string) => backend().mrUpdateAll(instanceId)),
+  modOrphans: wrap((instanceId: string) => backend().modOrphans(instanceId)),
+  packStatus: wrap((instanceId: string) => backend().packStatus(instanceId)),
+  packUpdate: wrap((instanceId: string, versionId: string) => backend().packUpdate(instanceId, versionId)),
+  installPause: wrap((paused: boolean) => backend().installPause(paused)),
+  installCancel: wrap(() => backend().installCancel()),
+  serverBackupWorlds: wrap((id: string) => backend().serverBackupWorlds(id)),
+  serverBackupList: wrap((id: string) => backend().serverBackupList(id)),
+  serverBackupCreate: wrap((id: string, world: string) => backend().serverBackupCreate(id, world)),
+  serverBackupRestore: wrap((id: string, backup: string) => backend().serverBackupRestore(id, backup)),
+  serverBackupDelete: wrap((id: string, backup: string) => backend().serverBackupDelete(id, backup)),
   cfInstallModpack: wrap((projectId: number, fileId?: number, name?: string) =>
     backend().cfInstallModpack(projectId, fileId, name)),
   cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),

@@ -122,7 +122,7 @@ impl LauncherCore {
 
     /// A failed pack install removes its half-built instance but keeps the files that
     /// downloaded well, so the next attempt only fetches what is missing.
-    pub(super) async fn discard_failed_install(&self, instance_id: &str) {
+    pub(crate) async fn discard_failed_install(&self, instance_id: &str) {
         if let (Some(resume), Ok(game)) = (self.downloader.resume_dir(), self.paths.game_dir(instance_id)) {
             if tokio::fs::create_dir_all(resume).await.is_ok() {
                 for folder in ["mods", "resourcepacks", "shaderpacks"] {

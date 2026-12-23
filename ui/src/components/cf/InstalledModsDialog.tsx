@@ -1,146 +1,166 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
-import { ipc, toAppError } from "../../lib/ipc";
+import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import type { CfKind, Instance, InstalledMod, ModBackup, ModUpdate, MrInstalledMod } from "../../lib/types";
-import { InstallBar } from "./InstallBar";
+import { modRows } from "../../lib/modRows";
+import type { ModRow } from "../../lib/modRows";
+import type { Instance, InstalledMod, ModBackup, ModUpdate, MrInstalledMod, Orphan } from "../../lib/types";
 import { Button, Dialog } from "../glass/Glass";
-import { AlertIcon, TrashIcon } from "../glass/Icons";
+import { AlertIcon } from "../glass/Icons";
+import { JobProgress } from "./JobProgress";
+import { ModBackups } from "./ModBackups";
+import { ModList } from "./ModList";
 
-type State =
+type Load =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; list: InstalledMod[] };
+  | { status: "ready"; cf: InstalledMod[]; mr: MrInstalledMod[] };
 
 export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose: () => void }) {
-  const { gameBusy, refreshInstances, notify, install, resetInstall, job } = useLauncher();
+  const { gameBusy, refreshInstances, notify, job, queued, runInstall } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const [updates, setUpdates] = useState<ModUpdate[] | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [updErr, setUpdErr] = useState<string | null>(null);
-  const [updNote, setUpdNote] = useState<string | null>(null);
+  const [data, setData] = useState<Load>({ status: "loading" });
+  const [cfUpdates, setCfUpdates] = useState<ModUpdate[]>([]);
   const [backups, setBackups] = useState<ModBackup[]>([]);
-  const [state, setState] = useState<State>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const [confirm, setConfirm] = useState<number | null>(null);
-  const [removing, setRemoving] = useState<number | null>(null);
-  const [rowErr, setRowErr] = useState<string | null>(null);
+  const [orphans, setOrphans] = useState<Orphan[]>([]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const title = t(`Mod updates of ${inst.name}`, `Actualización de mods de ${inst.name}`);
+  const updating = job?.title === title || queued.some((q) => q.title === title);
   const running = gameBusy(inst.id);
-  const [mr, setMr] = useState<MrInstalledMod[]>([]);
-  const [mrBusy, setMrBusy] = useState<string | null>(null);
-  const [mrErr, setMrErr] = useState<string | null>(null);
-  const loadMr = () => ipc.mrListInstalled(inst.id, true).then(setMr, () => undefined);
-  useEffect(() => {
-    void loadMr();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inst.id]);
-  const mrKind = (folder: string): CfKind => (folder === "resourcepacks" ? "resourcepacks" : folder === "shaderpacks" ? "shaders" : "mods");
-  const mrAct = async (m: MrInstalledMod, what: "update" | "remove") => {
-    setMrBusy(m.projectId);
-    setMrErr(null);
+  // Nothing may change the mods folder while the game or a download for this instance is using it.
+  const locked = running || updating || busyKey !== null || job?.instanceId === inst.id;
+
+  const load = useCallback(async () => {
     try {
-      if (what === "remove") await ipc.mrRemove(inst.id, m.projectId);
-      else await ipc.mrInstall(inst.id, m.projectId, m.updateVersionId ?? undefined, mrKind(m.folder));
-      await refreshInstances().catch(() => undefined);
-      await loadMr();
+      // The Modrinth update check needs the network; without it the list is still shown.
+      const mr = await ipc.mrListInstalled(inst.id, true).catch(() => ipc.mrListInstalled(inst.id, false));
+      const cf = await ipc.cfListInstalledMods(inst.id);
+      setData({ status: "ready", cf, mr });
+      setBackups(await ipc.cfListModBackups(inst.id));
     } catch (e) {
-      setMrErr(toAppError(e).message);
-    } finally {
-      setMrBusy(null);
+      setData({ status: "error", message: toAppError(e).message });
     }
-  };
-
-  useEffect(() => {
-    let alive = true;
-    setState({ status: "loading" });
-    ipc.cfListInstalledMods(inst.id).then(
-      (list) => alive && setState({ status: "ready", list }),
-      (e) => alive && setState({ status: "error", message: toAppError(e).message }),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [inst.id, attempt]);
-
-  const loadBackups = () => ipc.cfListModBackups(inst.id).then(setBackups, () => undefined);
-  useEffect(() => {
-    void loadBackups();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inst.id]);
+  useEffect(() => { void load(); }, [load]);
+
+  const rows = data.status === "ready" ? modRows(data.cf, data.mr, cfUpdates) : [];
+  const outdated = rows.filter((r) => r.update !== null);
+
+  const changed = async () => {
+    await load();
+    void refreshInstances().catch(() => undefined);
+  };
 
   const check = async () => {
     setChecking(true);
-    setUpdErr(null);
-    setUpdNote(null);
+    setErr(null);
+    setNote(null);
+    const [cf, mr] = await Promise.allSettled([ipc.cfCheckModUpdates(inst.id), ipc.mrListInstalled(inst.id, true)]);
+    if (cf.status === "fulfilled") setCfUpdates(cf.value);
+    if (mr.status === "fulfilled") setData((d) => (d.status === "ready" ? { ...d, mr: mr.value } : d));
+    const failed = [cf, mr].find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) setErr(toAppError(failed.reason).message);
+    else if (cf.status === "fulfilled" && mr.status === "fulfilled" && cf.value.length === 0 && !mr.value.some((m) => m.updateVersionId)) {
+      setNote(t("Everything is up to date.", "Todo está al día."));
+    }
+    setChecking(false);
+  };
+
+  /** Updates the given rows as one queued download. */
+  const update = async (targets: ModRow[]) => {
+    setErr(null);
+    setNote(null);
+    const cfIds = targets.filter((r) => r.source === "curseforge").map((r) => Number(r.id));
+    const mr = targets.filter((r) => r.source === "modrinth");
+    const allMr = mr.length > 1 && mr.length === outdated.filter((r) => r.source === "modrinth").length;
     try {
-      const u = await ipc.cfCheckModUpdates(inst.id);
-      setUpdates(u);
-      if (u.length === 0) setUpdNote(t("Everything is up to date.", "Todo está al día."));
+      const out = await runInstall(title, false, inst.id, async () => {
+        const updated: string[] = [];
+        const failed: string[] = [];
+        if (cfIds.length > 0) {
+          const r = await ipc.cfUpdateMods(inst.id, cfIds);
+          for (const o of r.outcomes) (o.updated ? updated : failed).push(o.updated ? o.projectName : `${o.projectName}: ${o.reason ?? "?"}`);
+        }
+        if (allMr) {
+          const r = await ipc.mrUpdateAll(inst.id);
+          updated.push(...r.updated);
+          failed.push(...r.failed);
+        } else {
+          for (const m of mr) {
+            const r = await ipc.mrInstall(inst.id, m.id, m.update?.versionId, m.kind);
+            if (r.failed.length > 0) failed.push(...r.failed);
+            else updated.push(m.name);
+          }
+        }
+        return { updated, failed };
+      });
+      setNote(
+        t(`${out.updated.length} updated. A copy of the replaced files was saved.`, `${out.updated.length} actualizados. Se guardó una copia de lo reemplazado.`) +
+          (out.failed.length > 0 ? ` ${t("Failed:", "Fallaron:")} ${out.failed.join(" · ")}` : ""),
+      );
     } catch (e) {
-      setUpdErr(toAppError(e).message);
+      if (!isCancelled(e)) setErr(toAppError(e).message);
+    }
+    setCfUpdates(await ipc.cfCheckModUpdates(inst.id).catch(() => []));
+    await changed();
+  };
+
+  const removeOne = (source: ModRow["source"], id: string) =>
+    source === "curseforge" ? ipc.cfRemoveMod(inst.id, Number(id)) : ipc.mrRemove(inst.id, id);
+
+  const remove = async (row: ModRow) => {
+    setBusyKey(row.key);
+    setErr(null);
+    setNote(null);
+    try {
+      await removeOne(row.source, row.id);
+      setCfUpdates((u) => u.filter((x) => row.source !== "curseforge" || x.projectId !== Number(row.id)));
+      notify(t(`${row.name} removed. You can restore it below.`, `${row.name} se quitó. Podés restaurarlo abajo.`));
+      await changed();
+      // Only an offer: failing to work it out is not an error of the removal.
+      setOrphans(await ipc.modOrphans(inst.id).catch(() => []));
+    } catch (e) {
+      setErr(`${t(`Could not remove ${row.name}.`, `No se pudo quitar ${row.name}.`)} ${toAppError(e).message}`);
     } finally {
-      setChecking(false);
+      setBusyKey(null);
     }
   };
 
-  const runUpdate = async (ids?: number[]) => {
-    setUpdating(true);
-    setUpdErr(null);
-    setUpdNote(null);
-    resetInstall();
+  const removeOrphans = async () => {
+    setBusyKey("orphans");
+    setErr(null);
     try {
-      const r = await ipc.cfUpdateMods(inst.id, ids);
-      const ok = r.outcomes.filter((o) => o.updated).length;
-      const bad = r.outcomes.filter((o) => !o.updated);
-      setUpdNote(
-        t(`${ok} updated.`, `${ok} actualizados.`) +
-          (bad.length ? " " + bad.map((o) => `${o.projectName}: ${o.reason ?? "?"}`).join(" · ") : "") +
-          (r.backupId ? " " + t("A backup of the replaced files was saved.", "Se guardó una copia de lo reemplazado.") : ""),
-      );
-      const [list, u] = await Promise.all([ipc.cfListInstalledMods(inst.id), ipc.cfCheckModUpdates(inst.id)]);
-      setState({ status: "ready", list });
-      setUpdates(u);
-      void loadBackups();
-      void refreshInstances().catch(() => undefined);
+      for (const o of orphans) await removeOne(o.source, o.id);
+      notify(t("Unused dependencies removed", "Se quitaron las dependencias sin uso"));
+      setOrphans([]);
     } catch (e) {
-      setUpdErr(toAppError(e).message);
+      setErr(toAppError(e).message);
     } finally {
-      setUpdating(false);
+      await changed();
+      setBusyKey(null);
     }
   };
 
   const restore = async (b: ModBackup) => {
-    setUpdating(true);
-    setUpdErr(null);
+    setBusyKey(b.id);
+    setErr(null);
+    setNote(null);
     try {
       await ipc.cfRestoreModBackup(inst.id, b.id);
-      setState({ status: "ready", list: await ipc.cfListInstalledMods(inst.id) });
-      setUpdates(null);
-      void loadBackups();
-      notify(t("Previous versions restored", "Versiones anteriores restauradas"));
+      setCfUpdates([]);
+      setOrphans([]);
+      await changed();
+      notify(t("Previous files restored", "Archivos anteriores restaurados"));
     } catch (e) {
-      setUpdErr(toAppError(e).message);
+      setErr(toAppError(e).message);
     } finally {
-      setUpdating(false);
-    }
-  };
-
-  const remove = async (m: InstalledMod) => {
-    setRemoving(m.projectId);
-    setRowErr(null);
-    try {
-      await ipc.cfRemoveMod(inst.id, m.projectId);
-      setState((s) => (s.status === "ready" ? { status: "ready", list: s.list.filter((x) => x.projectId !== m.projectId) } : s));
-      setConfirm(null);
-      void refreshInstances().catch(() => undefined);
-      notify(t(`${m.projectName} removed`, `${m.projectName} se quitó`));
-    } catch (e) {
-      setRowErr(`${t(`Could not remove ${m.projectName}.`, `No se pudo quitar ${m.projectName}.`)} ${toAppError(e).message}`);
-    } finally {
-      setRemoving(null);
+      setBusyKey(null);
     }
   };
 
@@ -157,143 +177,56 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
       {running && (
         <div className="notice notice-warn" role="status">
           <AlertIcon width={16} height={16} />
-          <p>{t("The game is running. Stop it before removing mods.", "El juego está abierto. Cerralo antes de quitar mods.")}</p>
+          <p>{t("The game is running. Stop it before changing mods.", "El juego está abierto. Cerralo antes de cambiar mods.")}</p>
         </div>
       )}
       <section className="imod-updates" aria-label={t("Updates", "Actualizaciones")}>
         <div className="imod-actions">
-          <Button disabled={checking || updating || running} onClick={() => void check()}>
+          <Button disabled={checking || updating || running || data.status !== "ready"} onClick={() => void check()}>
             {checking ? t("Checking", "Buscando") : t("Check for updates", "Buscar actualizaciones")}
           </Button>
-          {updates && updates.length > 0 && (
-            <Button variant="primary" disabled={updating || running || !!job} onClick={() => void runUpdate()}>
-              {t(`Update all (${updates.length})`, `Actualizar todos (${updates.length})`)}
+          {outdated.length > 0 && (
+            <Button variant="primary" disabled={locked} onClick={() => void update(outdated)}>
+              {t(`Update all (${outdated.length})`, `Actualizar todos (${outdated.length})`)}
             </Button>
           )}
         </div>
-        {updating && install?.instanceId === inst.id && <InstallBar progress={install} idleLabel={t("Updating", "Actualizando")} />}
-        {updErr && <p className="form-err dialog-err" role="alert">{updErr}</p>}
-        {updNote && <p className="dialog-text" role="status">{updNote}</p>}
-        {updates && updates.length > 0 && (
-          <ul className="imod-list" aria-label={t("Available updates", "Actualizaciones disponibles")}>
-            {updates.map((u) => (
-              <li key={u.projectId} className="imod">
-                <span className="imod-text">
-                  <strong title={u.projectName}>{u.projectName}</strong>
-                  <small title={`${u.currentFileName} → ${u.newFileName}`}>
-                    {u.currentFileName} → {u.newFileName} · {u.newDate.slice(0, 10)}
-                    {u.newReleaseType !== "release" ? ` · ${u.newReleaseType}` : ""}
-                  </small>
-                </span>
-                <Button disabled={updating || running || !!job} onClick={() => void runUpdate([u.projectId])}>
-                  {t("Update", "Actualizar")}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {backups.length > 0 && (
-          <details className="imod-backups">
-            <summary>{t(`Go back to a previous version (${backups.length})`, `Volver a una versión anterior (${backups.length})`)}</summary>
-            <ul className="imod-list">
-              {backups.map((b) => (
-                <li key={b.id} className="imod">
-                  <span className="imod-text">
-                    <strong>{new Date(b.createdMs).toLocaleString(language === "es" ? "es-AR" : "en-US")}</strong>
-                    <small>{b.mods.map((m) => m.projectName).join(", ")}</small>
-                  </span>
-                  <Button disabled={updating || running || !!job} onClick={() => void restore(b)}>
-                    {t("Restore", "Restaurar")}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
+        {updating && <JobProgress title={title} />}
+        {note && <p className="dialog-text" role="status">{note}</p>}
+        {err && <p className="form-err dialog-err" role="alert">{err}</p>}
+        <ModBackups backups={backups} disabled={locked} onRestore={(b) => void restore(b)} />
       </section>
-      {state.status === "loading" && (
+      {orphans.length > 0 && (
+        <div className="notice notice-warn" role="status">
+          <div>
+            <p>{t("Nothing needs these dependencies any more:", "Ya nada usa estas dependencias:")} {orphans.map((o) => o.name).join(", ")}</p>
+            <div className="dl-controls">
+              <Button variant="primary" disabled={locked} onClick={() => void removeOrphans()}>
+                {busyKey === "orphans" ? t("Removing", "Quitando") : t("Remove them too", "Quitarlas también")}
+              </Button>
+              <Button onClick={() => setOrphans([])}>{t("Keep them", "Dejarlas")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {data.status === "loading" && (
         <div className="imod-list" aria-busy="true" aria-label={t("Loading installed mods", "Cargando mods instalados")}>
           {[0, 1, 2, 3].map((n) => <div key={n} className="imod skel-row" />)}
         </div>
       )}
-      {state.status === "error" && (
+      {data.status === "error" && (
         <div className="notice notice-err" role="alert">
           <AlertIcon width={16} height={16} />
           <p>
-            {state.message}{" "}
-            <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{t("Retry", "Reintentar")}</button>
+            {data.message}{" "}
+            <button type="button" className="link" onClick={() => { setData({ status: "loading" }); void load(); }}>{t("Retry", "Reintentar")}</button>
           </p>
         </div>
       )}
-      {mr.length > 0 && (
-        <>
-          <h3 className="imod-h">Modrinth</h3>
-          <ul className="imod-list" aria-label={t("Modrinth mods", "Mods de Modrinth")}>
-            {mr.map((m) => (
-              <li key={m.projectId} className="imod">
-                <span className="imod-text">
-                  <strong title={m.name}>{m.name}</strong>
-                  <small title={m.fileName}>{m.fileName}</small>
-                </span>
-                {m.autoDependency && <span className="tag-pill" data-kind="dep">{t("Dependency", "Dependencia")}</span>}
-                {m.updateVersionId && (
-                  <Button variant="primary" disabled={running || !!job || mrBusy === m.projectId} onClick={() => void mrAct(m, "update")}>
-                    {mrBusy === m.projectId ? t("Working", "Trabajando") : t(`Update to ${m.updateName ?? "latest"}`, `Actualizar a ${m.updateName ?? "la última"}`)}
-                  </Button>
-                )}
-                <button type="button" className="icon-btn" aria-label={t(`Remove ${m.name}`, `Quitar ${m.name}`)} disabled={running || !!job || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
-                  <TrashIcon width={16} height={16} />
-                </button>
-              </li>
-            ))}
-          </ul>
-          {mrErr && <p className="form-err" role="alert">{mrErr}</p>}
-        </>
-      )}
-      {state.status === "ready" && state.list.length === 0 && mr.length === 0 && (
+      {data.status === "ready" && rows.length === 0 && (
         <p className="imod-empty">{t("No mods installed yet. Browse the Mods tab to add some.", "Todavía no hay mods instalados. Agregalos desde la pestaña Mods.")}</p>
       )}
-      {state.status === "ready" && state.list.length > 0 && (
-        <ul className="imod-list" aria-label={t("Installed mods", "Mods instalados")}>
-          {state.list.map((m) => (
-            <li key={`${m.projectId}-${m.fileId}`} className="imod">
-              {confirm === m.projectId ? (
-                <>
-                  <span className="imod-text">
-                    <strong>{t(`Remove ${m.projectName}?`, `¿Quitar ${m.projectName}?`)}</strong>
-                    <small>{t("Mods that depend on it may stop loading.", "Los mods que dependan de este pueden dejar de cargar.")}</small>
-                  </span>
-                  <span className="imod-actions">
-                    <Button onClick={() => setConfirm(null)} disabled={removing === m.projectId}>{t("Cancel", "Cancelar")}</Button>
-                    <Button variant="danger" disabled={removing === m.projectId || running || !!job} onClick={() => void remove(m)}>
-                      {removing === m.projectId ? t("Removing", "Quitando") : t("Remove", "Quitar")}
-                    </Button>
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="imod-text">
-                    <strong title={m.projectName}>{m.projectName}</strong>
-                    <small title={m.fileName}>{m.fileName}</small>
-                  </span>
-                  {m.autoDependency && <span className="tag-pill" data-kind="dep">{t("Dependency", "Dependencia")}</span>}
-                  {m.folder !== "mods" && <span className="tag-pill" data-kind="dep">{m.folder}</span>}
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t(`Remove ${m.projectName}`, `Quitar ${m.projectName}`)}
-                    disabled={running}
-                    onClick={() => { setRowErr(null); setConfirm(m.projectId); }}
-                  >
-                    <TrashIcon width={16} height={16} />
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {rowErr && <p className="form-err dialog-err" role="alert">{rowErr}</p>}
+      <ModList rows={rows} locked={locked} removing={busyKey} onUpdate={(r) => void update([r])} onRemove={(r) => void remove(r)} />
     </Dialog>
   );
 }
