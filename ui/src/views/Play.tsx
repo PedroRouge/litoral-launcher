@@ -45,7 +45,7 @@ export function PlayView() {
             <h1 className="hero-title" title={selected.name}>{selected.name}</h1>
             <span className="pill">
               v{selected.mcVersion} &middot; {LOADER_LABEL[selected.loader]}
-              {formatMods(selected.loader, selected.modCount) && <> &middot; {formatMods(selected.loader, selected.modCount)}</>}
+              {formatMods(selected.loader, selected.modCount, language) && <> &middot; {formatMods(selected.loader, selected.modCount, language)}</>}
             </span>
             <p className="hero-meta">
               {tx(language, "Playtime:", "Tiempo jugado:")} <b>{formatPlaytime(selected.playtimeMin)}</b>

@@ -7,10 +7,10 @@ export const LOADER_LABEL: Record<Loader, string> = {
   neoforge: "NeoForge",
 };
 
-/** "No mods" / "1 mod" / "458 mods"; null for Vanilla, which has no mod list. */
-export function formatMods(loader: Loader, count: number): string | null {
+/** "No mods" ("Sin mods") / "1 mod" / "458 mods"; null for Vanilla, which has no mod list. */
+export function formatMods(loader: Loader, count: number, language: "en" | "es" = "en"): string | null {
   if (loader === "vanilla") return null;
-  if (count <= 0) return "No mods";
+  if (count <= 0) return language === "es" ? "Sin mods" : "No mods";
   return `${count} ${count === 1 ? "mod" : "mods"}`;
 }
 
