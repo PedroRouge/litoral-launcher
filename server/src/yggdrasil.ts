@@ -233,7 +233,15 @@ async function route(req: Request, env: Env, path: string): Promise<Response> {
     return j(await profile(env, origin, u, { properties: true, signed: url.searchParams.get("unsigned") === "false" }));
   }
 
-  if (m === "POST" && path === "/api/profiles/minecraft") {
+  // Minecraft 1.21+ (authlib 6+) looks players up on the "minecraftservices" host: whitelist and op need it.
+  const byName = /^\/minecraftservices\/minecraft\/profile\/lookup\/name\/([A-Za-z0-9_]{1,16})$/.exec(path);
+  if (m === "GET" && byName) {
+    const u = await env.DB.prepare("SELECT id, username, uuid FROM users WHERE username_lower = ?").bind(byName[1]!.toLowerCase()).first<UserRow>();
+    if (!u) throw new YggError(404, "Not Found", "Not Found");
+    return j(await profile(env, origin, u, { properties: false }));
+  }
+
+  if (m === "POST" && (path === "/api/profiles/minecraft" || path === "/minecraftservices/minecraft/profile/lookup/bulk/byname")) {
     const b = await body(req);
     const names = Array.isArray(b.list) ? b.list.filter((n: unknown): n is string => typeof n === "string").slice(0, 10) : [];
     if (!names.length) return j([]);

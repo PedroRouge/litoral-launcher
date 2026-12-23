@@ -221,6 +221,11 @@ describe("sessionserver", () => {
     expect((await ygg("GET", `/sessionserver/session/minecraft/profile/${"a".repeat(32)}`)).status).toBe(204);
     const batch = await ygg("POST", "/api/profiles/minecraft", { body: ["STEVE", "ghost"] });
     expect(batch.body).toEqual([{ id, name: "Steve" }]);
+    const bulk = await ygg("POST", "/minecraftservices/minecraft/profile/lookup/bulk/byname", { body: ["steve", "ghost"] });
+    expect(bulk.body).toEqual([{ id, name: "Steve" }]);
+    const one = await ygg("GET", "/minecraftservices/minecraft/profile/lookup/name/sTeVe");
+    expect(one.body).toEqual({ id, name: "Steve" });
+    expect((await ygg("GET", "/minecraftservices/minecraft/profile/lookup/name/ghost")).status).toBe(404);
   });
 
   it("gives profiles to accounts created before the uuid column existed", async () => {

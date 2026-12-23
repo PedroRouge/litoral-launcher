@@ -136,9 +136,9 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
       setState((s) => (s.status === "ready" ? { status: "ready", list: s.list.filter((x) => x.projectId !== m.projectId) } : s));
       setConfirm(null);
       void refreshInstances().catch(() => undefined);
-      notify(`${m.projectName} removed`);
+      notify(t(`${m.projectName} removed`, `${m.projectName} se quitó`));
     } catch (e) {
-      setRowErr(`Could not remove ${m.projectName}. ${toAppError(e).message}`);
+      setRowErr(`${t(`Could not remove ${m.projectName}.`, `No se pudo quitar ${m.projectName}.`)} ${toAppError(e).message}`);
     } finally {
       setRemoving(null);
     }
@@ -147,9 +147,9 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
   return (
     <Dialog
       wide
-      title="Installed mods"
+      title={t("Installed mods", "Mods instalados")}
       onClose={onClose}
-      footer={<Button onClick={onClose}>Close</Button>}
+      footer={<Button onClick={onClose}>{t("Close", "Cerrar")}</Button>}
     >
       <p className="dialog-text imod-sub">
         <b title={inst.name}>{inst.name}</b> &middot; {inst.mcVersion} &middot; {LOADER_LABEL[inst.loader]}
@@ -157,7 +157,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
       {running && (
         <div className="notice notice-warn" role="status">
           <AlertIcon width={16} height={16} />
-          <p>The game is running. Stop it before removing mods.</p>
+          <p>{t("The game is running. Stop it before removing mods.", "El juego está abierto. Cerralo antes de quitar mods.")}</p>
         </div>
       )}
       <section className="imod-updates" aria-label={t("Updates", "Actualizaciones")}>
@@ -212,7 +212,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
         )}
       </section>
       {state.status === "loading" && (
-        <div className="imod-list" aria-busy="true" aria-label="Loading installed mods">
+        <div className="imod-list" aria-busy="true" aria-label={t("Loading installed mods", "Cargando mods instalados")}>
           {[0, 1, 2, 3].map((n) => <div key={n} className="imod skel-row" />)}
         </div>
       )}
@@ -221,14 +221,14 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
           <AlertIcon width={16} height={16} />
           <p>
             {state.message}{" "}
-            <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+            <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{t("Retry", "Reintentar")}</button>
           </p>
         </div>
       )}
       {mr.length > 0 && (
         <>
           <h3 className="imod-h">Modrinth</h3>
-          <ul className="imod-list" aria-label="Modrinth mods">
+          <ul className="imod-list" aria-label={t("Modrinth mods", "Mods de Modrinth")}>
             {mr.map((m) => (
               <li key={m.projectId} className="imod">
                 <span className="imod-text">
@@ -241,7 +241,7 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                     {mrBusy === m.projectId ? t("Working", "Trabajando") : t(`Update to ${m.updateName ?? "latest"}`, `Actualizar a ${m.updateName ?? "la última"}`)}
                   </Button>
                 )}
-                <button type="button" className="icon-btn" aria-label={`Remove ${m.name}`} disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
+                <button type="button" className="icon-btn" aria-label={t(`Remove ${m.name}`, `Quitar ${m.name}`)} disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
                   <TrashIcon width={16} height={16} />
                 </button>
               </li>
@@ -251,22 +251,22 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
         </>
       )}
       {state.status === "ready" && state.list.length === 0 && mr.length === 0 && (
-        <p className="imod-empty">No mods installed through CurseForge yet. Browse the Mods tab to add some.</p>
+        <p className="imod-empty">{t("No mods installed yet. Browse the Mods tab to add some.", "Todavía no hay mods instalados. Agregalos desde la pestaña Mods.")}</p>
       )}
       {state.status === "ready" && state.list.length > 0 && (
-        <ul className="imod-list" aria-label="Installed mods">
+        <ul className="imod-list" aria-label={t("Installed mods", "Mods instalados")}>
           {state.list.map((m) => (
             <li key={`${m.projectId}-${m.fileId}`} className="imod">
               {confirm === m.projectId ? (
                 <>
                   <span className="imod-text">
-                    <strong>Remove {m.projectName}?</strong>
-                    <small>Mods that depend on it may stop loading.</small>
+                    <strong>{t(`Remove ${m.projectName}?`, `¿Quitar ${m.projectName}?`)}</strong>
+                    <small>{t("Mods that depend on it may stop loading.", "Los mods que dependan de este pueden dejar de cargar.")}</small>
                   </span>
                   <span className="imod-actions">
-                    <Button onClick={() => setConfirm(null)} disabled={removing === m.projectId}>Cancel</Button>
+                    <Button onClick={() => setConfirm(null)} disabled={removing === m.projectId}>{t("Cancel", "Cancelar")}</Button>
                     <Button variant="danger" disabled={removing === m.projectId || running} onClick={() => void remove(m)}>
-                      {removing === m.projectId ? "Removing" : "Remove"}
+                      {removing === m.projectId ? t("Removing", "Quitando") : t("Remove", "Quitar")}
                     </Button>
                   </span>
                 </>
@@ -276,12 +276,12 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
                     <strong title={m.projectName}>{m.projectName}</strong>
                     <small title={m.fileName}>{m.fileName}</small>
                   </span>
-                  {m.autoDependency && <span className="tag-pill" data-kind="dep">Dependency</span>}
+                  {m.autoDependency && <span className="tag-pill" data-kind="dep">{t("Dependency", "Dependencia")}</span>}
                   {m.folder !== "mods" && <span className="tag-pill" data-kind="dep">{m.folder}</span>}
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={`Remove ${m.projectName}`}
+                    aria-label={t(`Remove ${m.projectName}`, `Quitar ${m.projectName}`)}
                     disabled={running}
                     onClick={() => { setRowErr(null); setConfirm(m.projectId); }}
                   >

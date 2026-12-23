@@ -175,7 +175,7 @@ pub struct Access {
     pub whitelist: Vec<String>,
     #[serde(default)]
     pub ops: Vec<String>,
-    /// What the server already has, so only the difference is sent.
+    /// What was last sent to the server, to know which names to take away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     applied_whitelist: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -235,13 +235,15 @@ fn missing<'a>(from: &'a [String], to: &'a [String]) -> impl Iterator<Item = &'a
 /// Console commands that bring a running server in line with `a`.
 pub fn access_pending(a: &Access) -> Vec<String> {
     let mut c = Vec::new();
-    for n in missing(&a.whitelist, &a.applied_whitelist) {
+    // Additions are sent every time: the server can reject a name (unknown player, lookup down) without
+    // telling us, and adding one that is already there does nothing.
+    for n in &a.whitelist {
         c.push(format!("whitelist add {n}"));
     }
     for n in missing(&a.applied_whitelist, &a.whitelist) {
         c.push(format!("whitelist remove {n}"));
     }
-    for n in missing(&a.ops, &a.applied_ops) {
+    for n in &a.ops {
         c.push(format!("op {n}"));
     }
     for n in missing(&a.applied_ops, &a.ops) {
@@ -442,9 +444,9 @@ mod tests {
         assert_eq!(access_pending(&a), vec!["whitelist add Alex", "whitelist add Sam_1", "op Alex", "whitelist on"]);
         access_mark_applied(&paths, &s.id).await.unwrap();
 
-        // only the difference is sent afterwards
+        // afterwards: every wanted name again, plus the removals
         let a = access_set(&paths, &s.id, true, &["Alex".into(), "Kim".into()], &[]).await.unwrap();
-        assert_eq!(access_pending(&a), vec!["whitelist add Kim", "whitelist remove Sam_1", "deop Alex", "whitelist on"]);
+        assert_eq!(access_pending(&a), vec!["whitelist add Alex", "whitelist add Kim", "whitelist remove Sam_1", "deop Alex", "whitelist on"]);
 
         // starting writes the whitelist switch into server.properties
         write_properties(&dir, &s).await.unwrap();
