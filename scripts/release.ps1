@@ -121,6 +121,15 @@ if (-not $SkipInstall) {
   Invoke-Checked 'npm ci (root)' { npm ci --no-audit --no-fund }
   Invoke-Checked 'npm ci (ui)' { npm --prefix ui ci --no-audit --no-fund }
 }
+else {
+  # A skipped install must not break the build when a dependency was added since the last one.
+  $uiLock = Join-Path $root 'ui\package-lock.json'
+  $uiInstalled = Join-Path $root 'ui\node_modules\.package-lock.json'
+  if (-not (Test-Path $uiInstalled) -or (Get-Item $uiLock).LastWriteTime -gt (Get-Item $uiInstalled).LastWriteTime) {
+    Step 'UI dependencies changed: npm ci (ui)'
+    Invoke-Checked 'npm ci (ui)' { npm --prefix ui ci --no-audit --no-fund }
+  }
+}
 
 Step 'Building and signing (npm run tauri build)'
 # The key is passed by environment variable only for this process; it is never echoed.
@@ -178,3 +187,5 @@ Invoke-Checked 'gh release create' {
     --repo $Repo --title "Litoral Launcher $Version" --notes $Notes
 }
 Write-Host "Released ${tag}: https://github.com/$Repo/releases/tag/$tag" -ForegroundColor Green
+$dirty = (& git status --porcelain -- package.json ui/package.json src-tauri/tauri.conf.json Cargo.toml) | Out-String
+if ($dirty.Trim()) { Write-Host "Reminder: the version files changed. Commit them (or bump them in a PR before releasing) so main matches $tag." -ForegroundColor Yellow }

@@ -23,6 +23,8 @@ const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local
 
 export async function register(req: Request, env: Env): Promise<Response> {
   await rateLimit(env, `register:${clientIp(req)}`, 5, 3600);
+  // Whole-site ceiling against a spread-out flood; plenty for a group of friends.
+  await rateLimit(env, "register:all", 60, 86400);
   const body = await readJson(req);
   const username = parseUsername(body.username);
   const password = parsePassword(body.password);

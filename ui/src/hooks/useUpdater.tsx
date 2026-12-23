@@ -5,16 +5,18 @@ import { appVersion, checkForUpdate } from "../lib/updater";
 import type { UpdateHandle, UpdateInfo } from "../lib/updater";
 import { useLauncher } from "./useLauncher";
 
-/** First check shortly after start so it never competes with boot; then every 6 hours. */
-const FIRST_CHECK_DELAY_MS = 8_000;
+/** First check right after start (the window is already up); then every 6 hours and when you come back to it. */
+const FIRST_CHECK_DELAY_MS = 2_000;
+/** Coming back to the window re-checks when the last answer is older than this. */
+const STALE_AFTER_MS = 30 * 60 * 1000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
-  | { kind: "uptodate" }
+  | { kind: "uptodate"; at: number }
   /** No network, or no release published yet. Quiet on purpose: never an error toast. */
-  | { kind: "unreachable" }
+  | { kind: "unreachable"; at: number; message: string }
   | { kind: "available"; info: UpdateInfo }
   /** `progress` is 0..1, or null when the size is unknown. */
   | { kind: "downloading"; info: UpdateInfo; progress: number | null }
@@ -99,14 +101,14 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     try {
       const handle = await checkForUpdate();
       if (!handle) {
-        setState({ kind: "uptodate" });
+        setState({ kind: "uptodate", at: Date.now() });
         return;
       }
       handleRef.current = handle;
       if (autoRef.current) await runDownload();
       else setState({ kind: "available", info: handle.info });
-    } catch {
-      setState({ kind: "unreachable" });
+    } catch (e) {
+      setState({ kind: "unreachable", at: Date.now(), message: toAppError(e).message });
     } finally {
       busyRef.current = false;
     }
@@ -147,9 +149,16 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const first = window.setTimeout(() => void runCheck(), FIRST_CHECK_DELAY_MS);
     const every = window.setInterval(() => void runCheck(), CHECK_INTERVAL_MS);
+    const onVisible = () => {
+      const s = stateRef.current;
+      const last = s.kind === "uptodate" || s.kind === "unreachable" ? s.at : null;
+      if (document.visibilityState === "visible" && last !== null && Date.now() - last > STALE_AFTER_MS) void runCheck();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(every);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [runCheck]);
 

@@ -151,8 +151,8 @@ pub async fn cf_set_key(app: AppHandle, key: String) -> CmdResult<()> {
 
 /// `true` when a key is configured (stored or `CURSEFORGE_API_KEY`). Never the key.
 #[tauri::command]
-pub fn cf_key_status(app: AppHandle) -> bool {
-    bridge::cf_key_status(&app)
+pub async fn cf_key_status(app: AppHandle) -> bool {
+    bridge::cf_key_status(&app).await
 }
 
 #[tauri::command]
