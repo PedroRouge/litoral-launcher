@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { BlockedDialog } from "../components/cf/BlockedDialog";
+import { ModrinthDialog } from "../components/cf/ModrinthDialog";
 import { ProjectDialog } from "../components/cf/ProjectDialog";
+import { SourceTabs } from "../components/cf/SourceTabs";
 import { ProjectLogo } from "../components/cf/ProjectLogo";
 import { Button, Segmented } from "../components/glass/Glass";
 import { AlertIcon, DownloadIcon, KeyIcon, ModsIcon, SearchIcon } from "../components/glass/Icons";
@@ -9,7 +11,11 @@ import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatCount } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
-import type { CfKind, CfProject, CfSort, Loader } from "../lib/types";
+import type { CatalogSource, CfKind, CfProject, CfSort, Loader, MrProject } from "../lib/types";
+
+type AnyProject = CfProject | MrProject;
+const isMr = (p: AnyProject): p is MrProject => typeof p.id === "string";
+const downloadsOf = (p: AnyProject) => (isMr(p) ? p.downloads : p.downloadCount);
 
 const KIND_OPTIONS = [
   { value: "mods" as CfKind, label: "Mods" },
@@ -30,7 +36,7 @@ type Search =
   | { status: "loading" }
   | { status: "nokey"; invalid: boolean }
   | { status: "error"; message: string }
-  | { status: "ready"; projects: CfProject[]; total: number; page: number; more: "idle" | "loading" | "error" };
+  | { status: "ready"; projects: AnyProject[]; total: number; page: number; more: "idle" | "loading" | "error" };
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -41,7 +47,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-function ProjectCard({ p, i, onOpen }: { p: CfProject; i: number; onOpen: () => void }) {
+function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () => void }) {
   return (
     <button
       type="button"
@@ -56,7 +62,7 @@ function ProjectCard({ p, i, onOpen }: { p: CfProject; i: number; onOpen: () => 
         <span className="pcard-by" title={p.author}>by {p.author}</span>
         <span className="pcard-sum clamp2">{p.summary}</span>
         <span className="pcard-meta">
-          <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(p.downloadCount)}</span>
+          <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(downloadsOf(p))}</span>
           {p.categories.slice(0, 2).map((c) => <span key={c} className="pcard-cat">{c}</span>)}
         </span>
       </span>
@@ -97,7 +103,8 @@ export function ModsView() {
   const [packVersion, setPackVersion] = useState("");
   const [search, setSearch] = useState<Search>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const [open, setOpen] = useState<CfProject | null>(null);
+  const [source, setSource] = useState<CatalogSource>("curseforge");
+  const [open, setOpen] = useState<AnyProject | null>(null);
   const [blockedFor, setBlockedFor] = useState<string | null>(null);
   const req = useRef(0);
 
@@ -119,18 +126,18 @@ export function ModsView() {
   };
 
   useEffect(() => {
-    if (cfConnected === null) {
+    if (source === "curseforge" && cfConnected === null) {
       setSearch({ status: "loading" });
       return;
     }
-    if (cfConnected === false) {
+    if (source === "curseforge" && cfConnected === false) {
       setSearch({ status: "nokey", invalid: false });
       return;
     }
     const id = ++req.current;
     setSearch({ status: "loading" });
-    ipc
-      .cfSearch({ kind, query: dq, mcVersion: version || undefined, loader: loader || undefined, sort, page: 0 })
+    const find = source === "modrinth" ? ipc.mrSearch : ipc.cfSearch;
+    find({ kind, query: dq, mcVersion: version || undefined, loader: loader || undefined, sort, page: 0 })
       .then(
         (r) => id === req.current && setSearch({ status: "ready", projects: r.projects, total: r.total, page: 0, more: "idle" }),
         (e) => {
@@ -141,15 +148,14 @@ export function ModsView() {
           else setSearch({ status: "error", message: err.message });
         },
       );
-  }, [cfConnected, kind, dq, version, loader, sort, attempt, setCfConnected]);
+  }, [source, cfConnected, kind, dq, version, loader, sort, attempt, setCfConnected]);
 
   const loadMore = () => {
     if (search.status !== "ready" || search.more === "loading") return;
     const next = search.page + 1;
     const id = ++req.current;
     setSearch({ ...search, more: "loading" });
-    ipc
-      .cfSearch({ kind, query: dq, mcVersion: version || undefined, loader: loader || undefined, sort, page: next })
+    (source === "modrinth" ? ipc.mrSearch : ipc.cfSearch)({ kind, query: dq, mcVersion: version || undefined, loader: loader || undefined, sort, page: next })
       .then(
         (r) =>
           id === req.current &&
@@ -167,14 +173,16 @@ export function ModsView() {
       <header className="page-head enter" style={{ "--i": 0 } as CSSProperties}>
         <div>
           <h1 className="page-title">Mods</h1>
-          <p className="page-sub">{t("CurseForge catalog", "Catálogo de CurseForge")}</p>
+          <p className="page-sub">{source === "modrinth" ? t("Modrinth catalog", "Catálogo de Modrinth") : t("CurseForge catalog", "Catálogo de CurseForge")}</p>
         </div>
         <div className="page-actions">
           <Segmented label="Catalog type" value={kind} options={KIND_OPTIONS} onChange={setKind} />
         </div>
       </header>
 
-      {cfConnected !== false && (
+      <SourceTabs value={source} onChange={(v) => { setSource(v); setOpen(null); }} />
+
+      {(source === "modrinth" || cfConnected !== false) && (
         <div className="cf-tools enter" style={{ "--i": 1 } as CSSProperties}>
           <div className="cf-bar">
             <label className="cf-search">
@@ -300,7 +308,16 @@ export function ModsView() {
         </>
       )}
 
-      {open && (
+      {open && isMr(open) && (
+        <ModrinthDialog
+          key={open.id}
+          project={open}
+          kind={kind}
+          mcVersion={packVersion}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open && !isMr(open) && (
         <ProjectDialog
           key={open.id}
           project={open}

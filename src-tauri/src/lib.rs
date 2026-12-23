@@ -56,6 +56,8 @@ pub fn run() {
             // Sign the catalog in early so Mods works as soon as the player opens it.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { bridge::sync_catalog(&handle).await });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move { bridge::java_prefetch(&handle).await });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -64,6 +66,26 @@ pub fn run() {
             commands::delete_instance,
             commands::update_instance,
             commands::system_ram_mb,
+            commands::perf_recommend,
+            commands::mr_search,
+            commands::mr_list_versions,
+            commands::mr_install,
+            commands::mr_install_modpack,
+            commands::chat_send,
+            commands::chat_conversation,
+            commands::chat_unread,
+            commands::share_preview,
+            commands::share_send,
+            commands::share_install,
+            commands::skin_get,
+            commands::skin_set,
+            commands::skin_remove,
+            commands::perf_apply,
+            commands::backup_worlds,
+            commands::backup_list,
+            commands::backup_create,
+            commands::backup_restore,
+            commands::backup_delete,
             commands::play,
             commands::kill_game,
             commands::set_low_power,
@@ -103,6 +125,8 @@ pub fn run() {
             commands::server_stop,
             commands::server_kill,
             commands::server_command,
+            commands::server_access_get,
+            commands::server_access_set,
             commands::server_logs,
             commands::server_share,
             commands::server_unshare,

@@ -205,6 +205,8 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
             push_log(&a1, &id1, l.line, level);
             if done {
                 set_status(&a1, &id1, "running", None);
+                // Whitelist and operators are typed into the console once the server accepts commands.
+                apply_access(&a1, &id1).await;
             }
         }
     });
@@ -231,6 +233,32 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
         set_status(&a2, &id2, "stopped", code);
     });
     Ok(())
+}
+
+/// Sends the whitelist / operator changes the server does not have yet.
+async fn apply_access(app: &AppHandle, id: &str) {
+    let c = core(app);
+    let Ok(a) = launcher_core::hosting::access_get(c.paths(), id).await else { return };
+    let Ok(h) = handle_of(app, id) else { return };
+    for line in launcher_core::hosting::access_pending(&a) {
+        if h.command(&line).is_ok() {
+            push_log(app, id, format!("> {line}"), "info");
+        }
+    }
+    let _ = launcher_core::hosting::access_mark_applied(c.paths(), id).await;
+}
+
+pub async fn access_get(app: &AppHandle, id: &str) -> Result<launcher_core::hosting::Access, String> {
+    launcher_core::hosting::access_get(core(app).paths(), id).await.map_err(err)
+}
+
+/// Saves the lists; a running server gets the changes right away, a stopped one at its next start.
+pub async fn access_set(app: &AppHandle, id: &str, enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> Result<launcher_core::hosting::Access, String> {
+    let a = launcher_core::hosting::access_set(core(app).paths(), id, enabled, &whitelist, &ops).await.map_err(err)?;
+    if handle_of(app, id).is_ok() {
+        apply_access(app, id).await;
+    }
+    Ok(a)
 }
 
 fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, String> {

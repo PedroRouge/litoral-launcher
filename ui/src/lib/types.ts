@@ -15,7 +15,32 @@ export interface Instance {
   /** Epoch ms or null when never played. */
   lastPlayedAt: number | null;
   ramMb: number;
+  /** Performance profile applied to this instance; absent = memory set by hand. */
+  perfProfile?: PerfProfile | null;
   scene: SceneId;
+}
+
+export type PerfProfile = "light" | "balanced" | "max";
+
+export interface PerfRec {
+  profile: PerfProfile;
+  ramMb: number;
+  preset: "aikar" | "zgc";
+}
+
+export interface WorldBackup {
+  id: string;
+  world: string;
+  reason: "manual" | "auto" | "before-restore";
+  /** Unix seconds */
+  created: number;
+  size: number;
+}
+
+export interface JavaPrefetch {
+  state: "installing" | "done" | "error";
+  major: number;
+  message: string;
 }
 
 export interface NewInstance {
@@ -74,6 +99,8 @@ export interface AppSettings {
   lowPower: boolean;
   /** Download new versions in the background as soon as they are found. */
   autoUpdate: boolean;
+  /** Back up worlds that changed when the game closes. */
+  autoBackup: boolean;
 }
 
 export interface Accounts {
@@ -297,4 +324,97 @@ export interface NewServerParams {
   ramMb: number;
   litoralOnly: boolean;
   acceptEula: boolean;
+}
+
+// ----- Modrinth -----
+
+export type CatalogSource = "curseforge" | "modrinth";
+
+export interface MrProject {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string;
+  author: string;
+  downloads: number;
+  logoUrl: string | null;
+  categories: string[];
+  url: string;
+}
+
+export interface MrSearchResult {
+  projects: MrProject[];
+  total: number;
+}
+
+export interface MrVersion {
+  id: string;
+  name: string;
+  versionNumber: string;
+  releaseType: "release" | "beta" | "alpha";
+  date: string;
+  gameVersions: string[];
+  loaders: string[];
+  fileName: string;
+  size: number;
+}
+
+export interface MrInstallOut {
+  installed: string[];
+  failed: string[];
+}
+
+// ----- chat, sharing, skin -----
+
+export interface SharedMod {
+  source: "curseforge" | "modrinth";
+  kind: "mods" | "resourcepacks" | "shaders";
+  id: string;
+  file: string;
+  name: string;
+}
+
+export interface SharedInstance {
+  name: string;
+  mcVersion: string;
+  loader: string;
+  loaderVersion?: string | null;
+  mods: SharedMod[];
+}
+
+export interface ChatMessage {
+  id: number;
+  mine: boolean;
+  kind: "text" | "instance";
+  createdAt: number;
+  text?: string | null;
+  instance?: SharedInstance | null;
+}
+
+export interface Unread {
+  username: string;
+  count: number;
+  lastId: number;
+}
+
+export interface RecipeBuild {
+  recipe: SharedInstance;
+  untracked: number;
+}
+
+export interface RecipeInstall {
+  instanceId: string;
+  installed: number;
+  failed: string[];
+}
+
+export interface SkinInfo {
+  model: "classic" | "slim";
+  dataUrl: string;
+}
+
+export interface ServerAccess {
+  whitelistEnabled: boolean;
+  whitelist: string[];
+  ops: string[];
 }

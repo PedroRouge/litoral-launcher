@@ -31,9 +31,9 @@ export function json(body: unknown, status = 200, headers: HeadersInit = {}): Re
   });
 }
 
-export async function readJson(req: Request): Promise<Record<string, unknown>> {
+export async function readJson(req: Request, maxBytes = 4096): Promise<Record<string, unknown>> {
   const text = await req.text();
-  if (text.length > 4096) throw new ApiError(413, "too_large", "Request body is too large.");
+  if (text.length > maxBytes) throw new ApiError(413, "too_large", "Request body is too large.");
   try {
     const v = JSON.parse(text || "{}");
     if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;

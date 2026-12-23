@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Button, Dialog, Field } from "../components/glass/Glass";
+import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
@@ -8,7 +8,7 @@ import { formatClock, formatGb } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
-import type { ServerInfo, ServerLog, ServerStatus } from "../lib/types";
+import type { ServerAccess, ServerInfo, ServerLog, ServerStatus } from "../lib/types";
 
 const MAX_LINES = 1500;
 
@@ -133,8 +133,8 @@ const STATUS_LABEL: Record<ServerStatus, [string, string]> = {
   stopping: ["Stopping", "Deteniendo"],
 };
 
-function ServerCard({ s, active, onSelect, onRemoved, onError }: {
-  s: ServerInfo; active: boolean; onSelect: () => void; onRemoved: () => void; onError: (m: string) => void;
+function ServerCard({ s, active, onSelect, onAccess, onRemoved, onError }: {
+  s: ServerInfo; active: boolean; onSelect: () => void; onAccess: () => void; onRemoved: () => void; onError: (m: string) => void;
 }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
@@ -174,6 +174,7 @@ function ServerCard({ s, active, onSelect, onRemoved, onError }: {
           </Button>
         )}
         <Button onClick={onSelect}>{t("Console", "Consola")}</Button>
+        <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
@@ -309,6 +310,84 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
   );
 }
 
+function NameList({ label, hint, names, onChange }: { label: string; hint: string; names: string[]; onChange: (n: string[]) => void }) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [draft, setDraft] = useState("");
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    const n = draft.trim();
+    if (!n || names.some((x) => x.toLowerCase() === n.toLowerCase())) return setDraft("");
+    onChange([...names, n]);
+    setDraft("");
+  };
+  return (
+    <Field label={label} hint={hint}>
+      <form className="friends-add" onSubmit={add}>
+        <input className="input" value={draft} maxLength={16} onChange={(e) => setDraft(e.target.value)} placeholder={t("Player name", "Nombre del jugador")} aria-label={label} autoComplete="off" spellCheck={false} />
+        <Button type="submit" disabled={!draft.trim()}>{t("Add", "Agregar")}</Button>
+      </form>
+      <ul className="plain-list">
+        {names.map((n) => (
+          <li key={n}>
+            <b>{n}</b>{" "}
+            <button type="button" className="link" onClick={() => onChange(names.filter((x) => x !== n))} aria-label={t(`Remove ${n}`, `Quitar a ${n}`)}>{t("Remove", "Quitar")}</button>
+          </li>
+        ))}
+      </ul>
+    </Field>
+  );
+}
+
+function AccessDialog({ s, onClose }: { s: ServerInfo; onClose: () => void }) {
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [a, setA] = useState<ServerAccess | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    ipc.serverAccessGet(s.id).then(setA, (e) => setErr(toAppError(e).message));
+  }, [s.id]);
+  const patch = (p: Partial<ServerAccess>) => { setSaved(false); setA((cur) => (cur ? { ...cur, ...p } : cur)); };
+  const save = async () => {
+    if (!a) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      setA(await ipc.serverAccessSet(s.id, a.whitelistEnabled, a.whitelist, a.ops));
+      setSaved(true);
+    } catch (e) {
+      setErr(toAppError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const live = s.status === "running";
+  return (
+    <Dialog
+      wide
+      title={t(`Players of ${s.name}`, `Jugadores de ${s.name}`)}
+      onClose={onClose}
+      footer={<><Button onClick={onClose}>{t("Close", "Cerrar")}</Button><Button variant="primary" disabled={!a || busy} onClick={() => void save()}>{busy ? t("Saving", "Guardando") : t("Save", "Guardar")}</Button></>}
+    >
+      {a && (
+        <div className="form">
+          <div className="row">
+            <Toggle checked={a.whitelistEnabled} onChange={(v) => patch({ whitelistEnabled: v })} label={t("Only whitelisted players can join", "Solo pueden entrar los de la lista blanca")} />
+            <span>{t("Whitelist", "Lista blanca")}</span>
+          </div>
+          <NameList label={t("Whitelisted players", "Jugadores en la lista blanca")} hint={t("Names are checked by the server, so use each player's exact name.", "El servidor comprueba los nombres, usá el nombre exacto de cada jugador.")} names={a.whitelist} onChange={(whitelist) => patch({ whitelist })} />
+          <NameList label={t("Operators", "Operadores")} hint={t("Operators can use admin commands in game.", "Los operadores pueden usar comandos de administrador en el juego.")} names={a.ops} onChange={(ops) => patch({ ops })} />
+          <p className="friend-sub">{live ? t("The server is running: changes apply as soon as you save.", "El servidor está encendido: los cambios se aplican al guardar.") : t("The server is stopped: changes apply the next time it starts.", "El servidor está apagado: los cambios se aplican en el próximo inicio.")}</p>
+          {saved && <p className="friend-sub" role="status">{t("Saved.", "Guardado.")}</p>}
+        </div>
+      )}
+      {err && <p className="form-err" role="alert">{err}</p>}
+    </Dialog>
+  );
+}
+
 export function ServersView() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
@@ -316,6 +395,7 @@ export function ServersView() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [accessFor, setAccessFor] = useState<ServerInfo | null>(null);
 
   const reload = useCallback(() => {
     ipc.serverList().then(
@@ -363,6 +443,7 @@ export function ServersView() {
               s={s}
               active={s.id === selected}
               onSelect={() => setSelected(s.id)}
+              onAccess={() => setAccessFor(s)}
               onRemoved={() => { if (selected === s.id) setSelected(null); reload(); }}
               onError={setError}
             />
@@ -370,6 +451,7 @@ export function ServersView() {
         </ul>
       )}
       {current && <ConsolePanel s={current} onAddress={(a) => setAddress(current.id, a)} onError={setError} />}
+      {accessFor && <AccessDialog s={accessFor} onClose={() => setAccessFor(null)} />}
       {creating && (
         <CreateServerDialog
           onClose={() => setCreating(false)}

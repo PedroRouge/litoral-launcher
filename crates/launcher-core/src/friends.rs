@@ -135,6 +135,110 @@ pub async fn dismiss_game_invite(http: &Client, account: &Account, id: i64) -> R
     call(http, account, Method::DELETE, &format!("/v1/game-invites/{id}"), None).await.map(|_| ())
 }
 
+// ----- chat -----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: i64,
+    pub mine: bool,
+    /// `text` or `instance`.
+    pub kind: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub instance: Option<crate::share::SharedInstance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unread {
+    pub username: String,
+    pub count: i64,
+    pub last_id: i64,
+}
+
+fn name_ok(name: &str) -> Result<&str> {
+    let n = name.trim();
+    if n.is_empty() || n.len() > 16 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(Error::Invalid("that is not a valid username".into()));
+    }
+    Ok(n)
+}
+
+pub async fn send_text(http: &Client, account: &Account, to: &str, text: &str) -> Result<()> {
+    call(http, account, Method::POST, "/v1/messages", Some(json!({ "username": name_ok(to)?, "text": text }))).await.map(|_| ())
+}
+
+pub async fn send_instance(http: &Client, account: &Account, to: &str, recipe: &crate::share::SharedInstance) -> Result<()> {
+    call(http, account, Method::POST, "/v1/messages", Some(json!({ "username": name_ok(to)?, "instance": recipe }))).await.map(|_| ())
+}
+
+/// Messages with a friend newer than `after` (0 = from the start), oldest first. Reading marks them read.
+pub async fn conversation(http: &Client, account: &Account, with: &str, after: i64) -> Result<Vec<ChatMessage>> {
+    let v = call(http, account, Method::GET, &format!("/v1/messages?with={}&after={}", name_ok(with)?, after.max(0)), None).await?;
+    serde_json::from_value(v["messages"].clone()).map_err(|_| Error::auth("auth_server", "the server sent invalid messages"))
+}
+
+pub async fn unread(http: &Client, account: &Account) -> Result<Vec<Unread>> {
+    let v = call(http, account, Method::GET, "/v1/messages/unread", None).await?;
+    serde_json::from_value(v["unread"].clone()).map_err(|_| Error::auth("auth_server", "the server sent an invalid unread list"))
+}
+
+// ----- skin -----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinInfo {
+    /// `classic` or `slim`.
+    pub model: String,
+    /// The PNG as a `data:` URL, so the launcher never loads remote images.
+    pub data_url: String,
+}
+
+const SKIN_MAX: usize = 16 * 1024;
+
+pub async fn skin_get(http: &Client, account: &Account) -> Result<Option<SkinInfo>> {
+    use base64::Engine;
+    let v = call(http, account, Method::GET, "/v1/skin", None).await?;
+    let Some(skin) = v.get("skin").filter(|s| !s.is_null()) else { return Ok(None) };
+    let (Some(path), Some(model)) = (skin["url"].as_str(), skin["model"].as_str()) else { return Ok(None) };
+    if !path.starts_with("/textures/") {
+        return Err(Error::auth("auth_server", "the server sent an unexpected skin address"));
+    }
+    let bytes = http.get(format!("{}{}", site(account)?, path)).send().await.and_then(|r| r.error_for_status()).map_err(|e| Error::auth("auth_server", format!("could not load the skin: {e}")))?.bytes().await.map_err(|e| Error::auth("auth_server", e.to_string()))?;
+    if bytes.len() > SKIN_MAX * 2 {
+        return Err(Error::auth("auth_server", "the skin file is too large"));
+    }
+    Ok(Some(SkinInfo { model: model.to_string(), data_url: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) }))
+}
+
+/// Uploads a 64x64 (or 64x32) PNG of up to 16 KB. The server checks the image again.
+pub async fn skin_put(http: &Client, account: &Account, png: &[u8], model: &str) -> Result<()> {
+    if !matches!(model, "classic" | "slim") {
+        return Err(Error::Invalid("model must be classic or slim".into()));
+    }
+    if png.len() > SKIN_MAX || !png.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Err(Error::Invalid("the skin must be a PNG of up to 16 KB".into()));
+    }
+    let resp = http.put(format!("{}/v1/skin?model={model}", site(account)?)).bearer_auth(&account.access_token).header("content-type", "image/png").body(png.to_vec()).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    let msg = v["error"]["message"].as_str().unwrap_or("the server rejected the skin");
+    Err(match status {
+        StatusCode::UNAUTHORIZED => Error::auth("auth_session_expired", "your session expired, sign in again"),
+        _ => Error::auth(v["error"]["code"].as_str().unwrap_or("skin_rejected"), msg),
+    })
+}
+
+pub async fn skin_remove(http: &Client, account: &Account) -> Result<()> {
+    call(http, account, Method::DELETE, "/v1/skin", None).await.map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,7 +251,10 @@ mod tests {
     #[tokio::test]
     async fn talks_to_the_friends_api_with_the_game_token() {
         let srv = start(|r: &Req| {
-            assert_eq!(r.header("authorization"), Some("Bearer TOKEN"));
+            // textures are public; everything else carries the game token
+            if !r.path.starts_with("/textures/") {
+                assert_eq!(r.header("authorization"), Some("Bearer TOKEN"));
+            }
             match (r.method.as_str(), r.path.as_str()) {
                 ("GET", "/v1/friends") => Resp::json(json!({
                     "friends": [{"username": "alex", "online": true, "status": "online", "activity": "Playing ATM10", "lastSeen": null}],
@@ -164,6 +271,25 @@ mod tests {
                     Resp::json(json!({"ok": true}))
                 }
                 ("DELETE", "/v1/friends/alex") => Resp::json(json!({"ok": true})),
+                ("POST", "/v1/messages") => {
+                    let b = r.json();
+                    assert_eq!(b["username"], "alex");
+                    if b.get("instance").is_some() { assert_eq!(b["instance"]["mcVersion"], "1.21.1"); } else { assert_eq!(b["text"], "hola"); }
+                    Resp { status: 201, body: br#"{"ok":true,"id":1}"#.to_vec(), headers: vec![] }
+                }
+                ("GET", "/v1/messages?with=alex&after=0") => Resp::json(json!({"messages": [
+                    {"id": 1, "mine": false, "kind": "text", "createdAt": 5, "text": "hola"},
+                    {"id": 2, "mine": true, "kind": "instance", "createdAt": 6, "instance": {"name": "P", "mcVersion": "1.21.1", "loader": "fabric", "loaderVersion": null, "mods": [{"source": "modrinth", "kind": "mods", "id": "A", "file": "B", "name": "Sodium"}]}}
+                ]})),
+                ("GET", "/v1/messages/unread") => Resp::json(json!({"unread": [{"username": "alex", "count": 2, "lastId": 9}]})),
+                ("GET", "/v1/skin") => Resp::json(json!({"skin": {"hash": "h", "model": "slim", "url": "/textures/h"}})),
+                ("GET", "/textures/h") => Resp::bytes(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
+                ("PUT", "/v1/skin?model=slim") => {
+                    assert_eq!(r.header("content-type"), Some("image/png"));
+                    assert!(r.body.starts_with(&[0x89, b'P']));
+                    Resp::json(json!({"ok": true, "model": "slim"}))
+                }
+                ("DELETE", "/v1/skin") => Resp::json(json!({"ok": true})),
                 ("POST", "/v1/relay/ticket") => Resp::json(json!({"ticket": "v1.1.2.ab", "relay": "relay.example:7835", "expiresAt": 2})),
                 ("GET", "/v1/game-invites") => Resp::json(json!({"invites": [{"id": 3, "from": "alex", "address": "edu-mold.tun.ply.gg", "world": "Mi mundo", "version": "1.21.1", "createdAt": 1, "expiresAt": 2}]})),
                 ("POST", "/v1/game-invites") => {
@@ -193,6 +319,23 @@ mod tests {
         send_game_invite(&http, &a, " alex ", "edu-mold.tun.ply.gg", Some("Mi mundo"), Some("1.21.1")).await.unwrap();
         dismiss_game_invite(&http, &a, 3).await.unwrap();
         assert_eq!(relay_ticket(&http, &a).await.unwrap(), ("v1.1.2.ab".to_string(), "relay.example:7835".to_string()));
+
+        // chat and skin
+        send_text(&http, &a, "alex", "hola").await.unwrap();
+        let recipe = crate::share::SharedInstance { name: "P".into(), mc_version: "1.21.1".into(), loader: "fabric".into(), loader_version: None, mods: vec![] };
+        send_instance(&http, &a, "alex", &recipe).await.unwrap();
+        let msgs = conversation(&http, &a, "alex", 0).await.unwrap();
+        assert_eq!((msgs[0].text.as_deref(), msgs[0].mine), (Some("hola"), false));
+        assert_eq!(msgs[1].instance.as_ref().unwrap().mods[0].name, "Sodium");
+        assert_eq!(unread(&http, &a).await.unwrap()[0].count, 2);
+        assert!(send_text(&http, &a, "../x", "no").await.is_err());
+        let skin = skin_get(&http, &a).await.unwrap().unwrap();
+        assert_eq!(skin.model, "slim");
+        assert!(skin.data_url.starts_with("data:image/png;base64,"));
+        skin_put(&http, &a, &[0x89, b'P', b'N', b'G', 9], "slim").await.unwrap();
+        assert!(skin_put(&http, &a, b"GIF89a", "slim").await.is_err());
+        assert!(skin_put(&http, &a, &[0x89, b'P', b'N', b'G'], "huge").await.is_err());
+        skin_remove(&http, &a).await.unwrap();
         assert!(remove(&http, &a, "../x").await.is_err());
     }
 

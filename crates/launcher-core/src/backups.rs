@@ -1,0 +1,310 @@
+//! World backups: each world is zipped into `instances/<id>/world_backups/<ms>.zip` (+ a small `<ms>.json`).
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::paths::Paths;
+
+const KEEP_AUTO: usize = 5;
+const KEEP_MANUAL: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldBackup {
+    /// Milliseconds since the epoch, digits only: doubles as the file name.
+    pub id: String,
+    pub world: String,
+    /// `manual`, `auto` or `before-restore`.
+    pub reason: String,
+    pub created: u64,
+    pub size: u64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn dir(paths: &Paths, instance: &str) -> Result<PathBuf> {
+    Ok(paths.instance_dir(instance)?.join("world_backups"))
+}
+
+fn saves(paths: &Paths, instance: &str) -> Result<PathBuf> {
+    Ok(paths.game_dir(instance)?.join("saves"))
+}
+
+/// A world is a folder in `saves/` that has a `level.dat`.
+fn world_dir(paths: &Paths, instance: &str, world: &str) -> Result<PathBuf> {
+    if world.is_empty() || world.contains(['/', '\\', ':']) || world == "." || world == ".." {
+        return Err(Error::Invalid(format!("bad world name: {world}")));
+    }
+    let d = saves(paths, instance)?.join(world);
+    if !d.join("level.dat").is_file() {
+        return Err(Error::Invalid(format!("world not found: {world}")));
+    }
+    Ok(d)
+}
+
+pub fn list_worlds(paths: &Paths, instance: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(saves(paths, instance)?) {
+        for e in rd.flatten() {
+            if e.path().join("level.dat").is_file() {
+                if let Some(n) = e.file_name().to_str() {
+                    out.push(n.to_string());
+                }
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn zip_world(src: &Path, world: &str, dest: &Path) -> Result<()> {
+    let part = dest.with_extension("part");
+    let f = fs::File::create(&part)?;
+    let mut z = zip::ZipWriter::new(f);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut stack = vec![(src.to_path_buf(), world.to_string())];
+    let mut buf = Vec::new();
+    while let Some((d, rel)) = stack.pop() {
+        for e in fs::read_dir(&d)?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let p = e.path();
+            let meta = fs::symlink_metadata(&p)?;
+            if meta.file_type().is_symlink() || name == "session.lock" {
+                continue;
+            }
+            let r = format!("{rel}/{name}");
+            if meta.is_dir() {
+                stack.push((p, r));
+            } else {
+                z.start_file(&r, opts).map_err(|e| Error::Invalid(e.to_string()))?;
+                buf.clear();
+                // A world open in the game can change while we read; a failed read just skips that file.
+                if fs::File::open(&p).and_then(|mut f| f.read_to_end(&mut buf)).is_ok() {
+                    z.write_all(&buf)?;
+                }
+            }
+        }
+    }
+    z.finish().map_err(|e| Error::Invalid(e.to_string()))?;
+    fs::rename(&part, dest)?;
+    Ok(())
+}
+
+pub fn backup_world(paths: &Paths, instance: &str, world: &str, reason: &str) -> Result<WorldBackup> {
+    let src = world_dir(paths, instance, world)?;
+    let d = dir(paths, instance)?;
+    fs::create_dir_all(&d)?;
+    let mut id = now_ms();
+    while d.join(format!("{id}.json")).exists() {
+        id += 1;
+    }
+    let zip_path = d.join(format!("{id}.zip"));
+    if let Err(e) = zip_world(&src, world, &zip_path) {
+        let _ = fs::remove_file(zip_path.with_extension("part"));
+        return Err(e);
+    }
+    let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len() };
+    fs::write(d.join(format!("{id}.json")), serde_json::to_vec(&b).unwrap_or_default())?;
+    prune(&d, world);
+    Ok(b)
+}
+
+pub fn list_backups(paths: &Paths, instance: &str) -> Result<Vec<WorldBackup>> {
+    let mut out: Vec<WorldBackup> = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir(paths, instance)?) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "json") {
+                if let Some(b) = fs::read(&p).ok().and_then(|v| serde_json::from_slice::<WorldBackup>(&v).ok()) {
+                    if p.with_extension("zip").is_file() {
+                        out.push(b);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
+    Ok(out)
+}
+
+fn prune(d: &Path, world: &str) {
+    let mut mine: Vec<WorldBackup> = fs::read_dir(d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| fs::read(e.path()).ok().and_then(|v| serde_json::from_slice::<WorldBackup>(&v).ok()))
+        .filter(|b| b.world == world)
+        .collect();
+    mine.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
+    for (kind, keep) in [("auto", KEEP_AUTO), ("manual", KEEP_MANUAL), ("before-restore", KEEP_AUTO)] {
+        for b in mine.iter().filter(|b| b.reason == kind).skip(keep) {
+            let _ = fs::remove_file(d.join(format!("{}.zip", b.id)));
+            let _ = fs::remove_file(d.join(format!("{}.json", b.id)));
+        }
+    }
+}
+
+fn valid_id(id: &str) -> Result<()> {
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Invalid("bad backup id".into()));
+    }
+    Ok(())
+}
+
+pub fn delete_backup(paths: &Paths, instance: &str, id: &str) -> Result<()> {
+    valid_id(id)?;
+    let d = dir(paths, instance)?;
+    let _ = fs::remove_file(d.join(format!("{id}.zip")));
+    let _ = fs::remove_file(d.join(format!("{id}.json")));
+    Ok(())
+}
+
+/// Puts a backup back. The current world is zipped first (`before-restore`) so a restore can be undone.
+pub fn restore_backup(paths: &Paths, instance: &str, id: &str) -> Result<WorldBackup> {
+    valid_id(id)?;
+    let d = dir(paths, instance)?;
+    let meta: WorldBackup = serde_json::from_slice(&fs::read(d.join(format!("{id}.json")))?).map_err(|e| Error::Invalid(e.to_string()))?;
+    let zip_path = d.join(format!("{id}.zip"));
+    let target = saves(paths, instance)?.join(&meta.world);
+    if world_dir(paths, instance, &meta.world).is_ok() {
+        backup_world(paths, instance, &meta.world, "before-restore")?;
+    }
+    // Extract next to the target, then swap, so a failure leaves the current world untouched.
+    let tmp = saves(paths, instance)?.join(format!(".restore-{id}"));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp)?;
+    let res = (|| -> Result<()> {
+        let mut z = zip::ZipArchive::new(fs::File::open(&zip_path)?).map_err(|e| Error::Invalid(e.to_string()))?;
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).map_err(|e| Error::Invalid(e.to_string()))?;
+            if f.is_dir() {
+                continue;
+            }
+            let name = f.name().to_string();
+            let rel = name.strip_prefix(&format!("{}/", meta.world)).ok_or_else(|| Error::Invalid(format!("unexpected entry: {name}")))?;
+            if rel.contains(':') {
+                return Err(Error::Invalid(format!("unsafe path: {name}")));
+            }
+            let out = Paths::join_safe(&tmp, rel)?;
+            if let Some(p) = out.parent() {
+                fs::create_dir_all(p)?;
+            }
+            let mut o = fs::File::create(&out)?;
+            std::io::copy(&mut f, &mut o)?;
+        }
+        if !tmp.join("level.dat").is_file() {
+            return Err(Error::Invalid("backup has no level.dat".into()));
+        }
+        Ok(())
+    })();
+    if let Err(e) = res {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    let old = saves(paths, instance)?.join(format!(".old-{id}"));
+    let _ = fs::remove_dir_all(&old);
+    if target.exists() {
+        fs::rename(&target, &old)?;
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::rename(&old, &target);
+        return Err(e.into());
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(meta)
+}
+
+/// Backs up the worlds changed since their last backup (for after the game closes).
+pub fn backup_changed_worlds(paths: &Paths, instance: &str) -> Result<Vec<WorldBackup>> {
+    let existing = list_backups(paths, instance)?;
+    let mut made = Vec::new();
+    for w in list_worlds(paths, instance)? {
+        let modified = fs::metadata(saves(paths, instance)?.join(&w).join("level.dat")).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let last = existing.iter().filter(|b| b.world == w).map(|b| b.created).max().unwrap_or(0);
+        if modified > last {
+            made.push(backup_world(paths, instance, &w, "auto")?);
+        }
+    }
+    Ok(made)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (PathBuf, Paths) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!("ll-bk-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _ = fs::remove_dir_all(&root);
+        let paths = Paths::new(root.clone());
+        let w = paths.game_dir("inst1").unwrap().join("saves").join("Mi mundo");
+        fs::create_dir_all(w.join("region")).unwrap();
+        fs::write(w.join("level.dat"), b"LEVEL1").unwrap();
+        fs::write(w.join("region/r.0.0.mca"), vec![7u8; 5000]).unwrap();
+        fs::write(w.join("session.lock"), b"x").unwrap();
+        (root, paths)
+    }
+
+    #[test]
+    fn backs_up_restores_and_can_undo_a_restore() {
+        let (root, paths) = setup();
+        assert_eq!(list_worlds(&paths, "inst1").unwrap(), vec!["Mi mundo".to_string()]);
+        let b = backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        assert!(b.size > 0 && b.size < 5000, "compressed: {}", b.size);
+        let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
+        // the world changes, then we go back
+        fs::write(w.join("level.dat"), b"LEVEL2").unwrap();
+        fs::write(w.join("extra.txt"), b"new").unwrap();
+        restore_backup(&paths, "inst1", &b.id).unwrap();
+        assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
+        assert!(!w.join("extra.txt").exists());
+        assert!(!w.join("session.lock").exists(), "lock files are not saved");
+        // the state before the restore was kept
+        let list = list_backups(&paths, "inst1").unwrap();
+        let pre = list.iter().find(|x| x.reason == "before-restore").expect("pre-restore copy");
+        restore_backup(&paths, "inst1", &pre.id).unwrap();
+        assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL2");
+        assert!(w.join("extra.txt").exists());
+        delete_backup(&paths, "inst1", &b.id).unwrap();
+        assert!(list_backups(&paths, "inst1").unwrap().iter().all(|x| x.id != b.id));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_bad_names_and_prunes_old_auto_backups() {
+        let (root, paths) = setup();
+        for bad in ["../x", "a/b", "", "..", "C:"] {
+            assert!(backup_world(&paths, "inst1", bad, "manual").is_err(), "{bad}");
+        }
+        assert!(restore_backup(&paths, "inst1", "../1").is_err());
+        assert!(backup_world(&paths, "inst1", "NoExiste", "manual").is_err());
+        for _ in 0..8 {
+            backup_world(&paths, "inst1", "Mi mundo", "auto").unwrap();
+        }
+        assert_eq!(list_backups(&paths, "inst1").unwrap().iter().filter(|b| b.reason == "auto").count(), KEEP_AUTO);
+        // unchanged world: nothing new to back up
+        let before = list_backups(&paths, "inst1").unwrap().len();
+        assert!(backup_changed_worlds(&paths, "inst1").unwrap().is_empty());
+        assert_eq!(list_backups(&paths, "inst1").unwrap().len(), before);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_corrupt_backup_leaves_the_current_world_alone() {
+        let (root, paths) = setup();
+        let b = backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        let zp = dir(&paths, "inst1").unwrap().join(format!("{}.zip", b.id));
+        fs::write(&zp, b"not a zip").unwrap();
+        assert!(restore_backup(&paths, "inst1", &b.id).is_err());
+        let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
+        assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
+        assert!(!paths.game_dir("inst1").unwrap().join("saves").join(format!(".restore-{}", b.id)).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+}

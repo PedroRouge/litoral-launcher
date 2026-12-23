@@ -31,8 +31,10 @@ use crate::util::write_atomic;
 use crate::LauncherCore;
 
 mod portable;
+mod modrinth;
 mod updates;
 pub use portable::{ExportOptions, ExportSummary, ImportSummary};
+pub use modrinth::{MrInstallResult, MrInstalled, MrProject, MrSearchResult, MrVersion, MODRINTH_API};
 pub use updates::{ModBackupInfo, ModUpdate, ModUpdateOutcome, ModUpdateResult};
 
 /// The Litoral server's catalog proxy, used by everyone unless they bring their own CurseForge key.
