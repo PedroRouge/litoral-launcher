@@ -292,3 +292,44 @@ pub struct LitoralAccount {
     /// Host of the account server, for display.
     pub server: String,
 }
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdate {
+    pub project_id: u32,
+    pub project_name: String,
+    pub folder: String,
+    pub current_file_id: u32,
+    pub current_file_name: String,
+    pub new_file_id: u32,
+    pub new_file_name: String,
+    pub new_display_name: String,
+    /// `release` | `beta` | `alpha`
+    pub new_release_type: String,
+    pub new_date: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateOutcome {
+    pub project_id: u32,
+    pub project_name: String,
+    pub updated: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateResult {
+    pub outcomes: Vec<ModUpdateOutcome>,
+    pub backup_id: Option<String>,
+    pub blocked_files: Vec<BlockedFile>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModBackup {
+    pub id: String,
+    pub created_ms: u64,
+    pub mods: Vec<InstalledMod>,
+}

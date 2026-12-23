@@ -735,3 +735,7 @@ button.pcard:active { transform: scale(0.985); }
 .friend-dot[data-s="online"] { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .friend-dot[data-s="away"] { background: #f5b83d; }
 .friend-actions { display: flex; gap: 8px; flex: none; }
+
+.imod-updates { display: grid; gap: 10px; margin-bottom: 12px; }
+.imod-updates .imod-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.imod-backups summary { cursor: pointer; padding: 4px 0; opacity: 0.85; }

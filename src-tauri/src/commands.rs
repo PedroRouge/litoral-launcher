@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, State};
 
-use crate::model::{
+use crate::model::{ModBackup, ModUpdate, ModUpdateResult, 
     CfFile, CfKind, CfSearchResult, CfSort, GameLog, GameSettings, Instance, InstancePatch,
     InstalledMod, Loader, LoaderVersion, ManualImportResult, ModInstallResult, ModpackInstallResult, NewInstance,
 };
@@ -206,6 +206,47 @@ pub async fn cf_remove_mod(
         return Err("Stop the game before changing its mods".into());
     }
     bridge::cf_remove_mod(&app, &instance_id, project_id).await
+}
+
+fn ensure_stopped(state: &State<'_, AppState>, instance_id: &str) -> CmdResult<()> {
+    if lock(&state.running).as_deref() == Some(instance_id) {
+        return Err("Stop the game before changing its mods".into());
+    }
+    Ok(())
+}
+
+/// Newer compatible files for the tracked mods / resource packs / shaders of an instance.
+#[tauri::command]
+pub async fn cf_check_mod_updates(app: AppHandle, instance_id: String) -> CmdResult<Vec<ModUpdate>> {
+    bridge::cf_check_mod_updates(&app, &instance_id).await
+}
+
+/// Updates the given projects (all outdated ones when `projectIds` is null), keeping a backup of what is replaced.
+#[tauri::command]
+pub async fn cf_update_mods(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    project_ids: Option<Vec<u32>>,
+) -> CmdResult<ModUpdateResult> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::cf_update_mods(&app, &instance_id, project_ids).await
+}
+
+#[tauri::command]
+pub async fn cf_list_mod_backups(app: AppHandle, instance_id: String) -> CmdResult<Vec<ModBackup>> {
+    bridge::cf_list_mod_backups(&app, &instance_id).await
+}
+
+#[tauri::command]
+pub async fn cf_restore_mod_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    backup_id: String,
+) -> CmdResult<Vec<InstalledMod>> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::cf_restore_mod_backup(&app, &instance_id, &backup_id).await
 }
 
 #[tauri::command]

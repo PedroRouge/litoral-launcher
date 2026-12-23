@@ -15,6 +15,9 @@ import type {
   GameLog,
   InstallProgress,
   InstalledMod,
+  ModBackup,
+  ModUpdate,
+  ModUpdateResult,
   Instance,
   InstancePatch,
   JvmPreset,
@@ -491,6 +494,10 @@ const mockBackend = {
   cfInstallMod: mockCf.installMod,
   cfRemoveMod: mockCf.removeMod,
   cfListInstalledMods: mockCf.listInstalled,
+  cfCheckModUpdates: async (_instanceId: string): Promise<ModUpdate[]> => [],
+  cfUpdateMods: async (_instanceId: string, _projectIds?: number[]): Promise<ModUpdateResult> => ({ outcomes: [], backupId: null, blockedFiles: [] }),
+  cfListModBackups: async (_instanceId: string): Promise<ModBackup[]> => [],
+  cfRestoreModBackup: async (_instanceId: string, _backupId: string): Promise<InstalledMod[]> => [],
   cfInstallModpack: mockCf.installModpack,
   cfImportManualFiles: mockCf.importManual,
   importMrpack: mockCf.importMrpack,
@@ -562,6 +569,12 @@ const real = {
     tauriInvoke<ModInstallResult>("cf_install_mod", { instanceId, projectId, fileId }),
   cfRemoveMod: (instanceId: string, projectId: number) => tauriInvoke<void>("cf_remove_mod", { instanceId, projectId }),
   cfListInstalledMods: (instanceId: string) => tauriInvoke<InstalledMod[]>("cf_list_installed_mods", { instanceId }),
+  cfCheckModUpdates: (instanceId: string) => tauriInvoke<ModUpdate[]>("cf_check_mod_updates", { instanceId }),
+  cfUpdateMods: (instanceId: string, projectIds?: number[]) =>
+    tauriInvoke<ModUpdateResult>("cf_update_mods", { instanceId, projectIds: projectIds ?? null }),
+  cfListModBackups: (instanceId: string) => tauriInvoke<ModBackup[]>("cf_list_mod_backups", { instanceId }),
+  cfRestoreModBackup: (instanceId: string, backupId: string) =>
+    tauriInvoke<InstalledMod[]>("cf_restore_mod_backup", { instanceId, backupId }),
   cfInstallModpack: (projectId: number, fileId?: number, name?: string) =>
     tauriInvoke<ModpackInstallResult>("cf_install_modpack", { projectId, fileId, name }),
   cfImportManualFiles: (instanceId: string, dir: string) =>
@@ -657,6 +670,10 @@ export const ipc = {
     backend().cfInstallMod(instanceId, projectId, fileId)),
   cfRemoveMod: wrap((instanceId: string, projectId: number) => backend().cfRemoveMod(instanceId, projectId)),
   cfListInstalledMods: wrap((instanceId: string) => backend().cfListInstalledMods(instanceId)),
+  cfCheckModUpdates: wrap((instanceId: string) => backend().cfCheckModUpdates(instanceId)),
+  cfUpdateMods: wrap((instanceId: string, projectIds?: number[]) => backend().cfUpdateMods(instanceId, projectIds)),
+  cfListModBackups: wrap((instanceId: string) => backend().cfListModBackups(instanceId)),
+  cfRestoreModBackup: wrap((instanceId: string, backupId: string) => backend().cfRestoreModBackup(instanceId, backupId)),
   cfInstallModpack: wrap((projectId: number, fileId?: number, name?: string) =>
     backend().cfInstallModpack(projectId, fileId, name)),
   cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),

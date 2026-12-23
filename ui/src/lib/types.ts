@@ -193,6 +193,38 @@ export interface FailedFile {
   reason: string;
 }
 
+export interface ModUpdate {
+  projectId: number;
+  projectName: string;
+  folder: string;
+  currentFileId: number;
+  currentFileName: string;
+  newFileId: number;
+  newFileName: string;
+  newDisplayName: string;
+  newReleaseType: "release" | "beta" | "alpha";
+  newDate: string;
+}
+
+export interface ModUpdateOutcome {
+  projectId: number;
+  projectName: string;
+  updated: boolean;
+  reason: string | null;
+}
+
+export interface ModUpdateResult {
+  outcomes: ModUpdateOutcome[];
+  backupId: string | null;
+  blockedFiles: BlockedFile[];
+}
+
+export interface ModBackup {
+  id: string;
+  createdMs: number;
+  mods: InstalledMod[];
+}
+
 export interface ModInstallResult {
   installed: InstalledMod[];
   blockedFiles: BlockedFile[];
@@ -215,7 +247,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;

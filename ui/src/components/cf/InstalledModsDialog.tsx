@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
-import type { Instance, InstalledMod } from "../../lib/types";
+import { tx, useLanguage } from "../../lib/language";
+import type { Instance, InstalledMod, ModBackup, ModUpdate } from "../../lib/types";
+import { InstallBar } from "./InstallBar";
 import { Button, Dialog } from "../glass/Glass";
 import { AlertIcon, TrashIcon } from "../glass/Icons";
 
@@ -12,7 +14,15 @@ type State =
   | { status: "ready"; list: InstalledMod[] };
 
 export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose: () => void }) {
-  const { gameBusy, refreshInstances, notify } = useLauncher();
+  const { gameBusy, refreshInstances, notify, install, resetInstall } = useLauncher();
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const [updates, setUpdates] = useState<ModUpdate[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updErr, setUpdErr] = useState<string | null>(null);
+  const [updNote, setUpdNote] = useState<string | null>(null);
+  const [backups, setBackups] = useState<ModBackup[]>([]);
   const [state, setState] = useState<State>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [confirm, setConfirm] = useState<number | null>(null);
@@ -31,6 +41,69 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
       alive = false;
     };
   }, [inst.id, attempt]);
+
+  const loadBackups = () => ipc.cfListModBackups(inst.id).then(setBackups, () => undefined);
+  useEffect(() => {
+    void loadBackups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inst.id]);
+
+  const check = async () => {
+    setChecking(true);
+    setUpdErr(null);
+    setUpdNote(null);
+    try {
+      const u = await ipc.cfCheckModUpdates(inst.id);
+      setUpdates(u);
+      if (u.length === 0) setUpdNote(t("Everything is up to date.", "Todo está al día."));
+    } catch (e) {
+      setUpdErr(toAppError(e).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const runUpdate = async (ids?: number[]) => {
+    setUpdating(true);
+    setUpdErr(null);
+    setUpdNote(null);
+    resetInstall();
+    try {
+      const r = await ipc.cfUpdateMods(inst.id, ids);
+      const ok = r.outcomes.filter((o) => o.updated).length;
+      const bad = r.outcomes.filter((o) => !o.updated);
+      setUpdNote(
+        t(`${ok} updated.`, `${ok} actualizados.`) +
+          (bad.length ? " " + bad.map((o) => `${o.projectName}: ${o.reason ?? "?"}`).join(" · ") : "") +
+          (r.backupId ? " " + t("A backup of the replaced files was saved.", "Se guardó una copia de lo reemplazado.") : ""),
+      );
+      const [list, u] = await Promise.all([ipc.cfListInstalledMods(inst.id), ipc.cfCheckModUpdates(inst.id)]);
+      setState({ status: "ready", list });
+      setUpdates(u);
+      void loadBackups();
+      void refreshInstances().catch(() => undefined);
+    } catch (e) {
+      setUpdErr(toAppError(e).message);
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const restore = async (b: ModBackup) => {
+    setUpdating(true);
+    setUpdErr(null);
+    try {
+      await ipc.cfRestoreModBackup(inst.id, b.id);
+      setState({ status: "ready", list: await ipc.cfListInstalledMods(inst.id) });
+      setUpdates(null);
+      void loadBackups();
+      notify(t("Previous versions restored", "Versiones anteriores restauradas"));
+    } catch (e) {
+      setUpdErr(toAppError(e).message);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   const remove = async (m: InstalledMod) => {
     setRemoving(m.projectId);
@@ -64,6 +137,57 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
           <p>The game is running. Stop it before removing mods.</p>
         </div>
       )}
+      <section className="imod-updates" aria-label={t("Updates", "Actualizaciones")}>
+        <div className="imod-actions">
+          <Button disabled={checking || updating || running} onClick={() => void check()}>
+            {checking ? t("Checking", "Buscando") : t("Check for updates", "Buscar actualizaciones")}
+          </Button>
+          {updates && updates.length > 0 && (
+            <Button variant="primary" disabled={updating || running} onClick={() => void runUpdate()}>
+              {t(`Update all (${updates.length})`, `Actualizar todos (${updates.length})`)}
+            </Button>
+          )}
+        </div>
+        {updating && install?.instanceId === inst.id && <InstallBar progress={install} idleLabel={t("Updating", "Actualizando")} />}
+        {updErr && <p className="form-err dialog-err" role="alert">{updErr}</p>}
+        {updNote && <p className="dialog-text" role="status">{updNote}</p>}
+        {updates && updates.length > 0 && (
+          <ul className="imod-list" aria-label={t("Available updates", "Actualizaciones disponibles")}>
+            {updates.map((u) => (
+              <li key={u.projectId} className="imod">
+                <span className="imod-text">
+                  <strong title={u.projectName}>{u.projectName}</strong>
+                  <small title={`${u.currentFileName} → ${u.newFileName}`}>
+                    {u.currentFileName} → {u.newFileName} · {u.newDate.slice(0, 10)}
+                    {u.newReleaseType !== "release" ? ` · ${u.newReleaseType}` : ""}
+                  </small>
+                </span>
+                <Button disabled={updating || running} onClick={() => void runUpdate([u.projectId])}>
+                  {t("Update", "Actualizar")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {backups.length > 0 && (
+          <details className="imod-backups">
+            <summary>{t(`Go back to a previous version (${backups.length})`, `Volver a una versión anterior (${backups.length})`)}</summary>
+            <ul className="imod-list">
+              {backups.map((b) => (
+                <li key={b.id} className="imod">
+                  <span className="imod-text">
+                    <strong>{new Date(b.createdMs).toLocaleString(language === "es" ? "es-AR" : "en-US")}</strong>
+                    <small>{b.mods.map((m) => m.projectName).join(", ")}</small>
+                  </span>
+                  <Button disabled={updating || running} onClick={() => void restore(b)}>
+                    {t("Restore", "Restaurar")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
       {state.status === "loading" && (
         <div className="imod-list" aria-busy="true" aria-label="Loading installed mods">
           {[0, 1, 2, 3].map((n) => <div key={n} className="imod skel-row" />)}

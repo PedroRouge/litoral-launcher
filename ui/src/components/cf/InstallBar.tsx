@@ -5,6 +5,7 @@ const STAGE_LABEL: Record<InstallStage, string> = {
   instance: "Creating instance",
   mods: "Installing mods",
   overrides: "Applying overrides",
+  update: "Updating",
   done: "Finishing up",
 };
 
@@ -14,7 +15,7 @@ const STEPS: Array<{ id: "pack" | "mods" | "overrides"; label: string }> = [
   { id: "overrides", label: "Applying overrides" },
 ];
 
-const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, done: 3 };
+const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, update: 1, done: 3 };
 
 /** Global progress for a pack/mod install. The value is monotonic: the provider never lets it go back. */
 export function InstallBar({ progress, steps = false, idleLabel = "Starting" }: { progress: InstallProgress | null; steps?: boolean; idleLabel?: string }) {

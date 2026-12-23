@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 pub use auth::{offline_uuid, AuthProvider, AuthlibLaunch, OfflineAuth, Session};
 pub use curseforge::{
     BlockedFile, CfClient, CfFile, CfKind, CfProject, CfSearchResult, CfSort, FailedFile, InstalledMod,
-    ManualImportResult, ModInstallResult, ModpackInstallResult,
+    ManualImportResult, ModBackupInfo, ModInstallResult, ModUpdate, ModUpdateOutcome, ModUpdateResult,
+    ModpackInstallResult,
 };
 pub use download::{Progress, ProgressTx};
 pub use error::{Error, Result};
