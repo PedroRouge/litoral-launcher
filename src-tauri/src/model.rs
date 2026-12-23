@@ -145,6 +145,8 @@ pub struct GameSettings {
 pub enum CfKind {
     Mods,
     Modpacks,
+    ResourcePacks,
+    Shaders,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]

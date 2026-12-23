@@ -598,6 +598,8 @@ pub async fn cf_search(
     let kind = match kind {
         CfKind::Mods => launcher_core::CfKind::Mods,
         CfKind::Modpacks => launcher_core::CfKind::Modpacks,
+        CfKind::ResourcePacks => launcher_core::CfKind::ResourcePacks,
+        CfKind::Shaders => launcher_core::CfKind::Shaders,
     };
     let sort = match sort {
         CfSort::Featured => launcher_core::CfSort::Featured,

@@ -35,10 +35,12 @@ export function ProjectDialog({
 }) {
   const { instances, selected, select, setView, gameBusy, install, resetInstall, addPending, refreshInstances } = useLauncher();
   const { language } = useLanguage();
-  const isMod = kind === "mods";
+  // Mods, resource packs and shaders install into an instance; only mods need a loader.
+  const isMod = kind !== "modpacks";
+  const usesLoader = kind === "mods";
   const [targetId, setTargetId] = useState<string>(selected?.id ?? instances[0]?.id ?? "");
   const target: Instance | undefined = instances.find((i) => i.id === targetId);
-  const vanilla = isMod && target?.loader === "vanilla";
+  const vanilla = usesLoader && target?.loader === "vanilla";
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [attempt, setAttempt] = useState(0);
   const [fileId, setFileId] = useState<number | null>(null);
@@ -54,7 +56,7 @@ export function ProjectDialog({
   const [packResult, setPackResult] = useState<ModpackInstallResult | null>(null);
 
   const filterVersion = isMod ? target?.mcVersion : mcVersion || undefined;
-  const filterLoader = isMod && target && target.loader !== "vanilla" ? target.loader : undefined;
+  const filterLoader = usesLoader && target && target.loader !== "vanilla" ? target.loader : undefined;
 
   useEffect(() => {
     if (isMod && (!target || vanilla)) {

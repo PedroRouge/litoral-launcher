@@ -14,6 +14,8 @@ import type { CfKind, CfProject, CfSort, Loader } from "../lib/types";
 const KIND_OPTIONS = [
   { value: "mods" as CfKind, label: "Mods" },
   { value: "modpacks" as CfKind, label: "Modpacks" },
+  { value: "resourcepacks" as CfKind, label: "Resource packs" },
+  { value: "shaders" as CfKind, label: "Shaders" },
 ];
 
 const SORTS: Array<{ value: CfSort; label: string; es: string }> = [
@@ -99,11 +101,14 @@ export function ModsView() {
   const [blockedFor, setBlockedFor] = useState<string | null>(null);
   const req = useRef(0);
 
-  const isMods = kind === "mods";
+  // Mods, resource packs and shaders go into an instance; only mods depend on a loader.
+  const isMods = kind !== "modpacks";
+  const usesLoader = kind === "mods";
   const version = isMods ? modVersion : packVersion;
-  const loader = isMods ? modLoader : "";
+  const loader = usesLoader ? modLoader : "";
+  const noun = { mods: t("mods", "mods"), modpacks: t("modpacks", "modpacks"), resourcepacks: t("resource packs", "paquetes de recursos"), shaders: t("shaders", "shaders") }[kind];
   const versions = [...new Set([...(version ? [version] : []), ...FALLBACK_VERSIONS])];
-  const vanillaTarget = isMods && selected?.loader === "vanilla";
+  const vanillaTarget = usesLoader && selected?.loader === "vanilla";
 
   const onTarget = (id: string) => {
     select(id);
@@ -179,8 +184,8 @@ export function ModsView() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={isMods ? t("Search mods", "Buscar mods") : t("Search modpacks", "Buscar modpacks")}
-                aria-label={isMods ? t("Search mods", "Buscar mods") : t("Search modpacks", "Buscar modpacks")}
+                placeholder={t(`Search ${noun}`, `Buscar ${noun}`)}
+                aria-label={t(`Search ${noun}`, `Buscar ${noun}`)}
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -220,7 +225,7 @@ export function ModsView() {
                 {versions.map((v) => <option key={v} value={v}>{v}</option>)}
               </select>
             </label>
-            {isMods && (
+            {usesLoader && (
               <label className="cf-filter">
                 <span>{t("Loader", "Loader")}</span>
                 <select className="input" value={modLoader} aria-label="Loader" onChange={(e) => setModLoader(e.target.value as typeof modLoader)}>
@@ -248,7 +253,7 @@ export function ModsView() {
         <section className="mods-empty enter" style={{ "--i": 2 } as CSSProperties}>
           <div className="mods-empty-ico"><KeyIcon width={30} height={30} strokeWidth={1.3} /></div>
           <h2>{t("The catalog is not available right now", "El catálogo no está disponible ahora")}</h2>
-          <p>{t("Mods and modpacks come from the Litoral service. Check your connection and try again in a moment.", "Los mods y modpacks vienen del servicio de Litoral. Revisá tu conexión y probá de nuevo en un momento.")}</p>
+          <p>{t("The catalog comes from the Litoral service. Check your connection and try again in a moment.", "El catálogo viene del servicio de Litoral. Revisá tu conexión y probá de nuevo en un momento.")}</p>
           <Button variant="primary" onClick={() => { setCfConnected(true); setAttempt((n) => n + 1); }}>{t("Try again", "Reintentar")}</Button>
         </section>
       )}
@@ -267,7 +272,7 @@ export function ModsView() {
       {search.status === "ready" && search.projects.length === 0 && (
         <section className="mods-empty enter">
           <div className="mods-empty-ico"><ModsIcon width={30} height={30} strokeWidth={1.3} /></div>
-          <h2>{dq ? `Nothing found for "${dq}"` : `No ${isMods ? "mods" : "modpacks"} found`}</h2>
+          <h2>{dq ? `Nothing found for "${dq}"` : `No ${noun} found`}</h2>
           <p>Try a shorter search{version ? ", or set the Minecraft version to Any" : ""}.</p>
         </section>
       )}
@@ -275,7 +280,7 @@ export function ModsView() {
       {search.status === "ready" && search.projects.length > 0 && (
         <>
           <p className="cf-count" role="status">
-            Showing {search.projects.length} of {search.total.toLocaleString("en-US")} {isMods ? "mods" : "modpacks"}
+            Showing {search.projects.length} of {search.total.toLocaleString("en-US")} {noun}
           </p>
           <div className="pgrid">
             {search.projects.map((p, n) => (
