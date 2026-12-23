@@ -565,3 +565,14 @@ pub async fn server_access_get(app: AppHandle, id: String) -> CmdResult<launcher
 pub async fn server_access_set(app: AppHandle, id: String, whitelist_enabled: bool, whitelist: Vec<String>, ops: Vec<String>) -> CmdResult<launcher_core::hosting::Access> {
     crate::servers::access_set(&app, &id, whitelist_enabled, whitelist, ops).await
 }
+
+#[tauri::command]
+pub async fn mr_list_installed(app: AppHandle, instance_id: String, check_updates: bool) -> CmdResult<Vec<crate::model::MrInstalledOut>> {
+    bridge::mr_list_installed(&app, &instance_id, check_updates).await
+}
+
+#[tauri::command]
+pub async fn mr_remove(app: AppHandle, state: State<'_, AppState>, instance_id: String, project: String) -> CmdResult<()> {
+    ensure_stopped(&state, &instance_id)?;
+    bridge::mr_remove(&app, &instance_id, &project).await
+}

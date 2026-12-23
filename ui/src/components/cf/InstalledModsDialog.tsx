@@ -3,7 +3,7 @@ import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import type { Instance, InstalledMod, ModBackup, ModUpdate } from "../../lib/types";
+import type { CfKind, Instance, InstalledMod, ModBackup, ModUpdate, MrInstalledMod } from "../../lib/types";
 import { InstallBar } from "./InstallBar";
 import { Button, Dialog } from "../glass/Glass";
 import { AlertIcon, TrashIcon } from "../glass/Icons";
@@ -29,6 +29,29 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
   const [removing, setRemoving] = useState<number | null>(null);
   const [rowErr, setRowErr] = useState<string | null>(null);
   const running = gameBusy(inst.id);
+  const [mr, setMr] = useState<MrInstalledMod[]>([]);
+  const [mrBusy, setMrBusy] = useState<string | null>(null);
+  const [mrErr, setMrErr] = useState<string | null>(null);
+  const loadMr = () => ipc.mrListInstalled(inst.id, true).then(setMr, () => undefined);
+  useEffect(() => {
+    void loadMr();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inst.id]);
+  const mrKind = (folder: string): CfKind => (folder === "resourcepacks" ? "resourcepacks" : folder === "shaderpacks" ? "shaders" : "mods");
+  const mrAct = async (m: MrInstalledMod, what: "update" | "remove") => {
+    setMrBusy(m.projectId);
+    setMrErr(null);
+    try {
+      if (what === "remove") await ipc.mrRemove(inst.id, m.projectId);
+      else await ipc.mrInstall(inst.id, m.projectId, m.updateVersionId ?? undefined, mrKind(m.folder));
+      await refreshInstances().catch(() => undefined);
+      await loadMr();
+    } catch (e) {
+      setMrErr(toAppError(e).message);
+    } finally {
+      setMrBusy(null);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -202,7 +225,32 @@ export function InstalledModsDialog({ inst, onClose }: { inst: Instance; onClose
           </p>
         </div>
       )}
-      {state.status === "ready" && state.list.length === 0 && (
+      {mr.length > 0 && (
+        <>
+          <h3 className="imod-h">Modrinth</h3>
+          <ul className="imod-list" aria-label="Modrinth mods">
+            {mr.map((m) => (
+              <li key={m.projectId} className="imod">
+                <span className="imod-text">
+                  <strong title={m.name}>{m.name}</strong>
+                  <small title={m.fileName}>{m.fileName}</small>
+                </span>
+                {m.autoDependency && <span className="tag-pill" data-kind="dep">{t("Dependency", "Dependencia")}</span>}
+                {m.updateVersionId && (
+                  <Button variant="primary" disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "update")}>
+                    {mrBusy === m.projectId ? t("Working", "Trabajando") : t(`Update to ${m.updateName ?? "latest"}`, `Actualizar a ${m.updateName ?? "la última"}`)}
+                  </Button>
+                )}
+                <button type="button" className="icon-btn" aria-label={`Remove ${m.name}`} disabled={running || mrBusy === m.projectId} onClick={() => void mrAct(m, "remove")}>
+                  <TrashIcon width={16} height={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {mrErr && <p className="form-err" role="alert">{mrErr}</p>}
+        </>
+      )}
+      {state.status === "ready" && state.list.length === 0 && mr.length === 0 && (
         <p className="imod-empty">No mods installed through CurseForge yet. Browse the Mods tab to add some.</p>
       )}
       {state.status === "ready" && state.list.length > 0 && (

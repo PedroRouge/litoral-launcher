@@ -418,3 +418,14 @@ export interface ServerAccess {
   whitelist: string[];
   ops: string[];
 }
+
+export interface MrInstalledMod {
+  projectId: string;
+  versionId: string;
+  name: string;
+  fileName: string;
+  folder: string;
+  autoDependency: boolean;
+  updateVersionId: string | null;
+  updateName: string | null;
+}

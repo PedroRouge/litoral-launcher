@@ -250,7 +250,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, accounts, launch, litoral, litoralSkin, friends, useLitoral } = useLauncher();
+  const { view, setView, accounts, launch, litoral, litoralSkin, friends, chatUnread, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
@@ -279,7 +279,7 @@ export function Sidebar() {
           >
             <Icon width={19} height={19} />
             <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "servers" ? tx(language, label, "Servidores") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
-            {id === "friends" && !!litoral && (friends?.incoming.length ?? 0) > 0 && <b className="nav-badge" aria-label={tx(language, "Friend requests", "Solicitudes de amistad")}>{friends?.incoming.length}</b>}
+            {id === "friends" && !!litoral && (friends?.incoming.length ?? 0) + chatUnread > 0 && <b className="nav-badge" aria-label={tx(language, "Friend requests and unread messages", "Solicitudes de amistad y mensajes sin leer")}>{(friends?.incoming.length ?? 0) + chatUnread}</b>}
             {id === "console" && running && <i className="nav-dot" aria-label={tx(language, "Game running", "Juego en ejecución")} />}
           </button>
         ))}
