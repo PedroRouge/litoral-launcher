@@ -15,6 +15,7 @@ interface Row {
   last_seen: number;
   presence: string;
   activity: string | null;
+  skin_hash: string | null;
 }
 
 const pairKey = (a: number, b: number) => `${Math.min(a, b)}:${Math.max(a, b)}`;
@@ -23,9 +24,10 @@ const pairKey = (a: number, b: number) => `${Math.min(a, b)}:${Math.max(a, b)}`;
 export async function list(env: Env, user: AuthUser): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT f.id, f.requester_id, f.addressee_id, f.status, f.created_at,
-            u.username, u.last_seen, u.status AS presence, u.activity
+            u.username, u.last_seen, u.status AS presence, u.activity, s.hash AS skin_hash
        FROM friendships f
        JOIN users u ON u.id = CASE WHEN f.requester_id = ?1 THEN f.addressee_id ELSE f.requester_id END
+       LEFT JOIN skins s ON s.user_id = u.id
       WHERE f.requester_id = ?1 OR f.addressee_id = ?1
       ORDER BY u.username_lower`,
   )
@@ -36,14 +38,15 @@ export async function list(env: Env, user: AuthUser): Promise<Response> {
   const incoming: unknown[] = [];
   const outgoing: unknown[] = [];
   for (const r of results) {
+    const skinUrl = r.skin_hash ? `/textures/${r.skin_hash}` : null;
     if (r.status === "accepted") {
       // "invisible" friends look offline; their activity is never shown.
       const online = t - r.last_seen <= ONLINE_WINDOW && r.presence !== "invisible";
-      friends.push({ username: r.username, online, status: online ? r.presence : "offline", activity: online ? r.activity : null, lastSeen: online ? null : r.last_seen || null });
+      friends.push({ username: r.username, online, status: online ? r.presence : "offline", activity: online ? r.activity : null, lastSeen: online ? null : r.last_seen || null, skinUrl });
     } else if (r.addressee_id === user.id) {
-      incoming.push({ id: r.id, username: r.username, createdAt: r.created_at });
+      incoming.push({ id: r.id, username: r.username, createdAt: r.created_at, skinUrl });
     } else {
-      outgoing.push({ id: r.id, username: r.username, createdAt: r.created_at });
+      outgoing.push({ id: r.id, username: r.username, createdAt: r.created_at, skinUrl });
     }
   }
   return json({ friends, incoming, outgoing });

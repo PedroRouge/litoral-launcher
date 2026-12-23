@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
+import { findSkin } from "../../lib/friendSkin";
 import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { ChatMessage, RecipeInstall, SharedInstance } from "../../lib/types";
 import { Button, Dialog } from "../glass/Glass";
+import { SkinHead } from "../glass/Sidebar";
 
 function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean }) {
   const { language } = useLanguage();
@@ -48,6 +50,7 @@ function InstanceCard({ recipe, mine }: { recipe: SharedInstance; mine: boolean 
 export function ChatDialog({ friend, onClose }: { friend: string; onClose: () => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
+  const { friends } = useLauncher();
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -96,6 +99,10 @@ export function ChatDialog({ friend, onClose }: { friend: string; onClose: () =>
 
   return (
     <Dialog wide title={t(`Chat with ${friend}`, `Chat con ${friend}`)} onClose={onClose} footer={<Button onClick={onClose}>{t("Close", "Cerrar")}</Button>}>
+      <div className="chat-peer">
+        <SkinHead name={friend} size={32} skin={findSkin(friends, friend)} />
+        <strong>{friend}</strong>
+      </div>
       <div className="chat-box" ref={box} role="log" aria-live="polite">
         {msgs.length === 0 && <p className="friend-sub">{t("No messages yet. Say hi!", "Todavía no hay mensajes. ¡Saludá!")}</p>}
         {msgs.map((m) => (

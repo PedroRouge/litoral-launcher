@@ -378,6 +378,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const offInstall = ipc.onInstallProgress((p) =>
 {
       // While an install runs in the background, events from anything else must not move its bar or its instance.
+      // A server being started reports on its own card, not on the download bar.
+      if (p.instanceId?.startsWith("server:")) return;
       const bg = jobRef.current;
       if (bg && (p.stage === "export" || (bg.instanceId && p.instanceId && p.instanceId !== bg.instanceId))) return;
       setInstall((cur) => (cur ? { ...p, progress: Math.max(cur.progress, p.progress) } : p));

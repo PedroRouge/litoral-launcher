@@ -205,14 +205,34 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
             .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
         *lock(&shared.daemon) = Some(d);
     }
-    let t = tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60))
-        .await
-        .map_err(|e| ApiResponse::error(502, "tunnel_failed", &e.to_string()))?;
+    let t = match tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60)).await {
+        Ok(t) => t,
+        Err(e) => {
+            forget_if_rejected(&core, shared, Some(&e), mark).await?;
+            return Err(ApiResponse::error(502, "tunnel_failed", &e.to_string()));
+        }
+    };
     if !running && !tunnel::wait_until_loaded(core.paths(), mark, TUNNEL_LOAD_WAIT).await {
+        forget_if_rejected(&core, shared, None, mark).await?;
         events::emit_log(app, "[tunnel] The tunnel is taking longer than usual: the first connection may need a retry.", LogLevel::Info);
     }
     events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
     Ok(t.address)
+}
+
+/// When playit rejects the saved key, drops it and the daemon using it, so sharing again links afresh.
+async fn forget_if_rejected(core: &LauncherCore, shared: &Shared, error: Option<&launcher_core::Error>, mark: u64) -> Result<(), ApiResponse> {
+    let discarded = tunnel::discard_rejected_key(core.paths(), error, mark)
+        .await
+        .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
+    if !discarded {
+        return Ok(());
+    }
+    if let Some(d) = lock(&shared.daemon).take() {
+        d.stop();
+    }
+    *lock(&shared.claim) = None;
+    Err(ApiResponse::error(401, "tunnel_invalid_key", "playit.gg no longer accepts the saved link. Share again to link it anew."))
 }
 
 /// Points the fixed share port at the world on `port` and returns the fixed port.

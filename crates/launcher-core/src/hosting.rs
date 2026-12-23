@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
 
-use crate::download::Downloader;
+use crate::download::{DownloadTask, Downloader, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::instance::Loader;
 use crate::serverfiles;
@@ -79,7 +79,34 @@ fn jar_path(dir: &Path) -> PathBuf {
     dir.join("server.jar")
 }
 
+/// Folders still being set up: they already have a `server.json` but cannot be started or listed yet.
+static INSTALLING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Keeps a server out of [`list`] until dropped.
+pub(crate) struct Installing(PathBuf);
+
+impl Installing {
+    pub(crate) fn hide(dir: PathBuf) -> Self {
+        INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).push(dir.clone());
+        Self(dir)
+    }
+}
+
+impl Drop for Installing {
+    fn drop(&mut self) {
+        INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d != &self.0);
+    }
+}
+
+/// Servers that are ready to use.
 pub async fn list(paths: &Paths) -> Result<Vec<HostedServer>> {
+    let mut out = list_all(paths).await?;
+    let installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+    out.retain(|s| !installing.contains(&servers_dir(paths).join(&s.id)));
+    Ok(out)
+}
+
+async fn list_all(paths: &Paths) -> Result<Vec<HostedServer>> {
     let mut out = Vec::new();
     let mut rd = match tokio::fs::read_dir(servers_dir(paths)).await {
         Ok(r) => r,
@@ -116,7 +143,7 @@ fn slug(name: &str) -> String {
 }
 
 /// Creates the folder, downloads `server.jar` (SHA-1 checked) and writes the EULA and properties.
-pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRef) -> Result<HostedServer> {
+pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRef, progress: Option<ProgressTx>) -> Result<HostedServer> {
     let name = req.name.trim().to_string();
     if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
         return Err(Error::Invalid(format!("the server name must have 1 to {MAX_NAME} characters")));
@@ -127,7 +154,7 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
     if jar.url.is_empty() {
         return Err(Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)));
     }
-    let existing = list(paths).await?;
+    let existing = list_all(paths).await?;
     let port = (DEFAULT_PORT..DEFAULT_PORT + 200)
         .find(|p| !existing.iter().any(|s| s.port == *p))
         .ok_or_else(|| Error::Invalid("too many servers".into()))?;
@@ -136,7 +163,13 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
     tokio::fs::create_dir_all(&dir).await?;
 
     let made = async {
-        dl.download_file(&jar.url, &jar_path(&dir), (!jar.sha1.is_empty()).then_some(jar.sha1.as_str()), (jar.size > 0).then_some(jar.size)).await?;
+        let task = DownloadTask {
+            url: jar.url.clone(),
+            path: jar_path(&dir),
+            sha1: (!jar.sha1.is_empty()).then(|| jar.sha1.clone()),
+            size: (jar.size > 0).then_some(jar.size),
+        };
+        dl.download_all(vec![task], Tracker::new("server", progress)).await?;
         let server = HostedServer {
             id: id.clone(),
             name: name.clone(),
@@ -474,7 +507,7 @@ mod tests {
         let bytes = b"jar";
         let srv = mock_start(move |_r: &Req| Resp::bytes(bytes.to_vec())).await;
         let dl = Downloader::new(reqwest::Client::new());
-        let s = create(&dl, &paths, new_req("Amigos", false, true), &file_ref(format!("{}/server.jar", srv.base), bytes)).await.unwrap();
+        let s = create(&dl, &paths, new_req("Amigos", false, true), &file_ref(format!("{}/server.jar", srv.base), bytes), None).await.unwrap();
         let dir = server_dir(&paths, &s.id).unwrap();
         // default: open server, nothing to apply but "whitelist off"
         let a0 = access_get(&paths, &s.id).await.unwrap();
@@ -540,11 +573,11 @@ mod tests {
         let fref = file_ref(format!("{}/server.jar", srv.base), &jar);
 
         // the EULA has to be accepted first, and nothing is left behind when it is not
-        assert!(create(&dl, &paths, new_req("Mi server", true, false), &fref).await.is_err());
+        assert!(create(&dl, &paths, new_req("Mi server", true, false), &fref, None).await.is_err());
         assert!(list(&paths).await.unwrap().is_empty());
 
-        let a = create(&dl, &paths, new_req("Mi server!", true, true), &fref).await.unwrap();
-        let b = create(&dl, &paths, new_req("Otro", false, true), &fref).await.unwrap();
+        let a = create(&dl, &paths, new_req("Mi server!", true, true), &fref, None).await.unwrap();
+        let b = create(&dl, &paths, new_req("Otro", false, true), &fref, None).await.unwrap();
         assert_eq!((a.port, b.port), (25565, 25566));
         assert!(a.id.starts_with("mi-server-"));
         let dir = server_dir(&paths, &a.id).unwrap();
@@ -557,7 +590,7 @@ mod tests {
 
         // a corrupt download is rejected and cleaned up
         let bad = FileRef { sha1: "0".repeat(40), ..fref.clone() };
-        assert!(create(&dl, &paths, new_req("Roto", false, true), &bad).await.is_err());
+        assert!(create(&dl, &paths, new_req("Roto", false, true), &bad, None).await.is_err());
         assert_eq!(list(&paths).await.unwrap().len(), 2);
         assert_eq!(std::fs::read_dir(servers_dir(&paths)).unwrap().count(), 2);
 
@@ -577,7 +610,7 @@ mod tests {
         let jar = b"x".to_vec();
         let j2 = jar.clone();
         let srv = mock_start(move |_: &Req| Resp::bytes(j2.clone())).await;
-        let s = create(&dl, &paths, new_req("Run", false, true), &file_ref(format!("{}/server.jar", srv.base), &jar)).await.unwrap();
+        let s = create(&dl, &paths, new_req("Run", false, true), &file_ref(format!("{}/server.jar", srv.base), &jar), None).await.unwrap();
         let fake = paths.root().join("fakejava.sh");
         std::fs::write(&fake, "#!/bin/sh\necho Done booting\nwhile read l; do echo \"got $l\"; [ \"$l\" = stop ] && exit 3; done\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();

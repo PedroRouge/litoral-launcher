@@ -10,6 +10,7 @@ pub mod curseforge;
 pub mod download;
 pub mod error;
 pub mod forward;
+mod friend_skins;
 pub mod friends;
 pub mod hosting;
 pub mod tunnel;
@@ -377,7 +378,7 @@ impl LauncherCore {
 
     /// Sets a server up: the vanilla server jar and, when made from a modded instance, the
     /// matching server loader and mods.
-    pub async fn server_create(&self, mut req: hosting::NewServer) -> Result<hosting::HostedServer> {
+    pub async fn server_create(&self, mut req: hosting::NewServer, progress: Option<ProgressTx>) -> Result<hosting::HostedServer> {
         let source = match req.instance_id.as_deref() {
             Some(id) => Some(instance::get(&self.paths, id).await?),
             None => None,
@@ -391,10 +392,11 @@ impl LauncherCore {
             .server
             .clone()
             .ok_or_else(|| Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)))?;
-        let server = hosting::create(&self.downloader, &self.paths, req, &jar).await?;
+        let server = hosting::create(&self.downloader, &self.paths, req, &jar, progress.clone()).await?;
         let Some(inst) = source.filter(|i| i.loader != Loader::Vanilla) else { return Ok(server) };
         let id = server.id.clone();
-        let made = self.make_modded_server(server, &inst, &version).await;
+        let _hidden = hosting::Installing::hide(hosting::server_dir(&self.paths, &id)?);
+        let made = self.make_modded_server(server, &inst, &version, progress).await;
         if made.is_err() {
             let dir = hosting::server_dir(&self.paths, &id)?;
             hosting::stop_leftovers(&dir, &id).await;
@@ -413,17 +415,23 @@ impl LauncherCore {
     }
 
     /// Starts the server process. `api_root` is the Litoral account server, needed for Litoral-only servers.
-    pub async fn server_start(&self, id: &str, api_root: Option<&str>, log_tx: LogTx) -> Result<hosting::RunningServer> {
+    pub async fn server_start(
+        &self,
+        id: &str,
+        api_root: Option<&str>,
+        log_tx: LogTx,
+        progress: Option<ProgressTx>,
+    ) -> Result<hosting::RunningServer> {
         let server = hosting::get(&self.paths, id).await?;
         let version = manifest::load_version(&self.downloader, &self.paths, &server.mc_version).await?;
-        let java = java::ensure_java(&self.downloader, &self.paths, version.required_java_major(), version.java_component(), None).await?;
+        let java = java::ensure_java(&self.downloader, &self.paths, version.required_java_major(), version.java_component(), progress.clone()).await?;
         let injector = if server.litoral_only && api_root.is_some() {
             Some(yggdrasil::ensure_injector(&self.paths, self.downloader.client(), yggdrasil::INJECTOR_SOURCES).await?)
         } else {
             None
         };
         // A loader whose files are missing (interrupted install, deleted by hand) is installed again.
-        self.ensure_server_loader(&server, &java.path).await?;
+        self.ensure_server_loader(&server, &java.path, progress).await?;
         let authlib = injector.as_deref().zip(api_root);
         hosting::start(&self.paths, &server, &java.path, java.major, authlib, log_tx).await
     }

@@ -728,7 +728,7 @@ button.pcard:active { transform: scale(0.985); }
 .friends-add .input { width: min(320px, 100%); }
 .friends-note { font-size: 13px; color: var(--ink-2); min-height: 18px; }
 .friends-note[data-tone="err"] { color: #ff9b9b; }
-.friends-cols { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 22px; padding-right: 4px; }
+.friends-cols { flex: none; display: flex; flex-direction: column; gap: 22px; padding-right: 4px; }
 .friends-group h2 { font-size: 13px; font-weight: 700; color: var(--ink-2); margin-bottom: 8px; }
 .friend-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09); }
 .friend-row + .friend-row { margin-top: 8px; }
@@ -737,6 +737,7 @@ button.pcard:active { transform: scale(0.985); }
 .friend-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .friend-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .friend-sub { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-help { overflow: visible; white-space: normal; line-height: 1.45; }
 .friend-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #6b7280; }
 .friend-dot[data-s="online"] { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .friend-dot[data-s="away"] { background: #f5b83d; }
@@ -821,3 +822,7 @@ button.pcard:active { transform: scale(0.985); }
 .gcard-loading { cursor: default; padding: 16px; gap: 14px; justify-content: center; }
 .gcard-loading strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gcard-title .dl { margin-top: 4px; }
+.chat-peer, .friend-pick { display: flex; align-items: center; gap: 10px; }
+.chat-peer { margin-bottom: 10px; }
+.friend-pick select { flex: 1; min-width: 0; }
+.srv-progress { padding: 0 16px 8px; }

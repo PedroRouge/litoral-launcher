@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { ChatDialog } from "../components/cf/ChatDialog";
 import { Button } from "../components/glass/Glass";
+import { TunnelRelink } from "../components/cf/TunnelRelink";
 import { SkinHead } from "../components/glass/Sidebar";
 import { useLauncher } from "../hooks/useLauncher";
+import { findSkin } from "../lib/friendSkin";
 import { ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import type { Friend, GameInvite } from "../lib/types";
@@ -48,7 +50,7 @@ function FriendRow({ f, onRemove, onInvite, onChat, unread }: { f: Friend; onRem
     : lastSeen(language, f.lastSeen);
   return (
     <li className="friend-row" data-off={!f.online}>
-      <SkinHead name={f.username} size={38} />
+      <SkinHead name={f.username} size={38} skin={f.skin} />
       <span className="friend-main">
         <span className="friend-name">{f.username}</span>
         <span className="friend-sub">{sub}</span>
@@ -79,6 +81,7 @@ export function FriendsView() {
   const [port, setPort] = useState("");
   const [address, setAddress] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [relink, setRelink] = useState(false);
   const [invites, setInvites] = useState<GameInvite[]>([]);
   const [chatWith, setChatWith] = useState<string | null>(null);
   const [unread, setUnread] = useState<Record<string, number>>({});
@@ -103,11 +106,12 @@ export function FriendsView() {
     return () => { alive = false; window.clearInterval(timer); };
   }, [litoral]);
 
-  const share = async (e: FormEvent) => {
-    e.preventDefault();
+  const share = async (e?: FormEvent) => {
+    e?.preventDefault();
     const n = Number(port);
     if (sharing) return;
     setSharing(true);
+    setRelink(false);
     setNote({ tone: "ok", text: t("Opening the tunnel… the first time, approve it in the browser that opens.", "Abriendo el túnel… la primera vez, aprobalo en el navegador que se abre.") });
     try {
       const addr = await ipc.worldShare(n);
@@ -119,7 +123,8 @@ export function FriendsView() {
     } catch (err) {
       const a = toAppError(err);
       setAddress(null);
-      setNote({ tone: "err", text: friendly(language, a.code, a.message) });
+      setRelink(a.code === "tunnel_invalid_key");
+      setNote(a.code === "tunnel_invalid_key" ? null : { tone: "err", text: friendly(language, a.code, a.message) });
     } finally {
       setSharing(false);
     }
@@ -241,11 +246,12 @@ export function FriendsView() {
 
       <section className="friends-group enter" style={{ "--i": 2 } as CSSProperties}>
         <h2>{t("Share my world", "Compartir mi mundo")}</h2>
-        <p className="friend-sub">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos.")}</p>
+        <p className="friend-sub friend-help">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos.")}</p>
         <form className="friends-add" onSubmit={share}>
           <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} autoComplete="off" />
           <Button type="submit" variant="primary" disabled={sharing || port.length < 4}>{sharing ? t("Opening…", "Abriendo…") : t("Open tunnel", "Abrir túnel")}</Button>
         </form>
+        {relink && <TunnelRelink busy={sharing} onRelink={() => void share()} />}
         {address && (
           <div className="friends-add" role="group" aria-label={t("Your world's IP", "IP de tu mundo")}>
             <input className="input" readOnly value={address} onFocus={(e) => e.currentTarget.select()} aria-label={t("IP for your friends", "IP para tus amigos")} />
@@ -260,7 +266,7 @@ export function FriendsView() {
           <ul>
             {invites.map((i) => (
               <li className="friend-row" key={i.id}>
-                <SkinHead name={i.from} size={38} />
+                <SkinHead name={i.from} size={38} skin={findSkin(friends, i.from)} />
                 <span className="friend-main">
                   <span className="friend-name">{i.from}</span>
                   <span className="friend-sub">{t("invited you to", "te invitó a")} {i.world ?? t("their world", "su mundo")} · {i.address}</span>
@@ -282,7 +288,7 @@ export function FriendsView() {
             <ul>
               {incoming.map((r) => (
                 <li className="friend-row" key={r.id}>
-                  <SkinHead name={r.username} size={38} />
+                  <SkinHead name={r.username} size={38} skin={r.skin} />
                   <span className="friend-main"><span className="friend-name">{r.username}</span><span className="friend-sub">{t("wants to be your friend", "quiere ser tu amigo")}</span></span>
                   <span className="friend-actions">
                     <Button variant="primary" disabled={busy} onClick={() => run(() => ipc.friendsRespond(r.id, true), t(`You and ${r.username} are now friends.`, `Ahora vos y ${r.username} son amigos.`))}>{t("Accept", "Aceptar")}</Button>
@@ -314,7 +320,7 @@ export function FriendsView() {
             <ul>
               {outgoing.map((r) => (
                 <li className="friend-row" key={r.id} data-off="true">
-                  <SkinHead name={r.username} size={38} />
+                  <SkinHead name={r.username} size={38} skin={r.skin} />
                   <span className="friend-main"><span className="friend-name">{r.username}</span><span className="friend-sub">{t("request sent", "solicitud enviada")}</span></span>
                   <Button variant="ghost" disabled={busy} onClick={() => run(() => ipc.friendsRemove(r.username), "")}>{t("Cancel", "Cancelar")}</Button>
                 </li>

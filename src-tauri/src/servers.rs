@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
 use crate::events::now_ms;
+use crate::server_progress::{self, Plan};
 use crate::state::{lock, AppState};
 
 const MAX_LOG_LINES: usize = 1500;
@@ -145,7 +146,12 @@ pub async fn list(app: &AppHandle) -> Result<Vec<ServerInfo>, String> {
 }
 
 pub async fn create(app: &AppHandle, req: NewServer) -> Result<ServerInfo, String> {
-    let s = core(app).server_create(req).await.map_err(err)?;
+    let modded = req.instance_id.is_some();
+    let (tx, forwarder) = server_progress::channel(app, None, if modded { Plan::Modded } else { Plan::Vanilla });
+    // Same pause and cancel buttons as an instance install.
+    let made = crate::bridge::controlled_core(app).server_create(req, Some(tx)).await;
+    server_progress::finish(forwarder).await;
+    let s = made.map_err(err)?;
     Ok(info(app, s))
 }
 
@@ -204,7 +210,10 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     set_status(app, id, "preparing", None);
     push_log(app, id, "[launcher] Preparing the server (Java and files)".into(), "info");
     let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
-    let handle = match c.server_start(id, api_root.as_deref(), tx).await {
+    let (ptx, forwarder) = server_progress::channel(app, Some(format!("server:{id}")), Plan::Start);
+    let started = c.server_start(id, api_root.as_deref(), tx, Some(ptx)).await;
+    server_progress::finish(forwarder).await;
+    let handle = match started {
         Ok(h) => h,
         Err(e) => {
             push_log(app, id, format!("[launcher] Could not start: {e}"), "error");

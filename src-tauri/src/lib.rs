@@ -6,6 +6,7 @@ mod commands;
 mod events;
 mod ingame;
 mod model;
+mod server_progress;
 mod servers;
 mod state;
 mod tray;
