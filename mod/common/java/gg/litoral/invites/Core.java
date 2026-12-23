@@ -65,10 +65,7 @@ public final class Core {
 
     public static void join(State.Invite invite) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != null) {
-            mc.level.disconnect();
-            mc.disconnect();
-        }
+        Compat.leaveWorld(mc);
         Compat.connect(mc, "Litoral · " + invite.from(), invite.address());
         JsonObject body = new JsonObject();
         body.addProperty("id", invite.id());

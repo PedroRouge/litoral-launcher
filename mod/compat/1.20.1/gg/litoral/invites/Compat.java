@@ -16,6 +16,13 @@ public final class Compat {
         SystemToast.add(mc.getToasts(), SystemToast.SystemToastIds.PERIODIC_NOTIFICATION, title, body);
     }
 
+    public static void leaveWorld(Minecraft mc) {
+        if (mc.level != null) {
+            mc.level.disconnect();
+            mc.disconnect(new TitleScreen());
+        }
+    }
+
     public static void connect(Minecraft mc, String label, String address) {
         ServerData data = new ServerData(label, address, false);
         ConnectScreen.startConnecting(new TitleScreen(), mc, ServerAddress.parseString(address), data, false);
