@@ -176,6 +176,11 @@ pub async fn sync_mods(app: &AppHandle, id: &str, instance_id: Option<String>) -
     core(app).server_sync_mods(id, instance_id.as_deref()).await.map_err(err)
 }
 
+/// Started and accepting players.
+pub fn is_running(app: &AppHandle, id: &str) -> bool {
+    lock(&servers(app).inner).get(id).is_some_and(|e| e.status == "running")
+}
+
 fn is_active(app: &AppHandle, id: &str) -> bool {
     let sv = servers(app);
     let m = lock(&sv.inner);
@@ -403,7 +408,8 @@ pub fn logs(app: &AppHandle, id: &str) -> Vec<ServerLog> {
 /// Opens (or re-points) the tunnel to this server's port and remembers the public address.
 pub async fn share(app: &AppHandle, id: &str) -> Result<String, String> {
     let s = launcher_core::hosting::get(core(app).paths(), id).await.map_err(err)?;
-    let address = crate::bridge::world_share(app, s.port).await?;
+    let address = crate::bridge::open_tunnel_to(app, s.port).await?;
+    crate::hosting_offer::set(app, &address, s.port, Some(id));
     let sv = servers(app);
     lock(&sv.inner).entry(id.to_string()).or_default().address = Some(address.clone());
     Ok(address)

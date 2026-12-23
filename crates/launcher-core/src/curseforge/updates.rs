@@ -131,7 +131,7 @@ impl LauncherCore {
                 outcomes.push(outcome(false, Some("not tracked".into())));
                 continue;
             }
-            match self.cf_install_mod_into(instance_id, u.project_id, Some(u.new_file_id), tx.clone(), &mut set).await {
+            match self.cf_install_mod_into(instance_id, u.project_id, Some(u.new_file_id), true, tx.clone(), &mut set).await {
                 Ok(r) => {
                     let ok = r.installed.iter().any(|m| m.project_id == u.project_id && m.file_id == u.new_file_id);
                     let reason = if ok {

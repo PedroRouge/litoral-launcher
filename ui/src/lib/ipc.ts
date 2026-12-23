@@ -40,6 +40,9 @@ import type {
   LaunchProgress,
   FriendsState,
   GameInvite,
+  JoinCheck,
+  JoinManifest,
+  JoinPrepared,
   LitoralAccount,
   Loader,
   LoaderVersion,
@@ -349,7 +352,7 @@ const mockServerInstall = (steps: typeof VANILLA_STEPS, instanceId: string | nul
 
 let mockFriends: FriendsState = {
   friends: [
-    { username: "Alex_Lit", online: true, status: "online", activity: "Jugando ATM10", lastSeen: null, skin: mockSkin() },
+    { username: "Alex_Lit", online: true, status: "online", activity: "Jugando ATM10", joinable: true, lastSeen: null, skin: mockSkin() },
     { username: "Sami", online: true, status: "away", activity: null, lastSeen: null },
     { username: "Nico_77", online: false, status: "offline", activity: null, lastSeen: Math.floor(Date.now() / 1000) - 7200 },
   ],
@@ -415,12 +418,13 @@ const mockBackend = {
     return structuredClone(updated);
   },
   systemRamMb: async (): Promise<number> => 16 * 1024,
-  play: async (instanceId: string, username: string, _online?: boolean): Promise<void> => {
+  play: async (instanceId: string, username: string, _online?: boolean, server?: string): Promise<void> => {
     if (mockRunning) throw new Error("A game is already running");
     devFail("play");
     const inst = mockInstances.find((i) => i.id === instanceId);
     if (!inst) throw new Error(`Instance ${instanceId} not found`);
     mockRunning = instanceId;
+    if (server) pushLog(`[launcher] Joining ${server}`, "info");
     const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
     const prog = (phase: LaunchProgress["phase"], progress: number, message: string) =>
       mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message });
@@ -603,6 +607,39 @@ const mockBackend = {
     };
   },
   friendsPresence: async (): Promise<void> => undefined,
+  // Set `sessionStorage.mockJoin` to gone, offline, incompatible, new or manual to preview each state.
+  friendJoinCheck: async (username: string): Promise<JoinCheck> => {
+    await mockDelay(600);
+    const mode = window.sessionStorage.getItem("mockJoin");
+    if (mode === "gone") throw new Error("not_hosting: That friend is not hosting anything right now.");
+    if (mode === "offline") throw new Error("auth_server: could not reach the server");
+    const inst = mockInstances.find((i) => i.loader !== "vanilla") ?? mockInstances[0];
+    const names = ["Create", "Sophisticated Backpacks", "Waystones"];
+    return {
+      address: "edu-mold.tun.ply.gg",
+      manifest: {
+        name: `Mundo de ${username}`, mcVersion: inst?.mcVersion ?? "1.21.1", loader: inst?.loader ?? "fabric", loaderVersion: null, modpack: null,
+        mods: names.map((name, i) => ({ source: "modrinth", kind: "mods", id: `m${i}`, file: `f${i}`, name, fileName: `${i}.jar`, sha1: null, modId: null })),
+      },
+      supported: mode !== "incompatible",
+      candidate: mode === "new" || !inst ? null : { instanceId: inst.id, name: inst.name, add: names.slice(0, 2), different: ["Just Enough Items"], unavailable: [], extra: 2 },
+    };
+  },
+  friendJoinAddress: async (): Promise<string> => {
+    await mockDelay(200);
+    return "edu-mold.tun.ply.gg";
+  },
+  friendJoinPrepare: async (_manifest: JoinManifest, instanceId: string | null): Promise<JoinPrepared> => {
+    await mockDelay(900);
+    const manual = window.sessionStorage.getItem("mockJoin") === "manual";
+    return {
+      instanceId: instanceId ?? mockInstances[0]?.id ?? "",
+      installed: 2,
+      blockedFiles: manual ? [{ projectId: 1, fileId: 2, name: "Waystones", fileName: "waystones.jar", websiteUrl: "https://www.curseforge.com/minecraft/mc-mods/waystones", folder: "mods" }] : [],
+      failedFiles: [],
+      unavailable: [],
+    };
+  },
   worldShare: async (port: number): Promise<string> => {
     await new Promise((r) => setTimeout(r, 600));
     mockRejectedKey();
@@ -783,8 +820,8 @@ const real = {
   updateInstance: (id: string, patch: InstancePatch) =>
     tauriInvoke<Instance>("update_instance", { id, patch }),
   systemRamMb: () => tauriInvoke<number>("system_ram_mb"),
-  play: (instanceId: string, username: string, online?: boolean) =>
-    tauriInvoke<void>("play", { instanceId, username, online: online ?? false }),
+  play: (instanceId: string, username: string, online?: boolean, server?: string) =>
+    tauriInvoke<void>("play", { instanceId, username, online: online ?? false, server: server ?? null }),
   killGame: () => tauriInvoke<void>("kill_game"),
   setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
   listVersions: () => tauriInvoke<string[]>("list_versions"),
@@ -837,6 +874,9 @@ const real = {
   friendsRespond: (id: number, accept: boolean) => tauriInvoke<void>("friends_respond", { id, accept }),
   friendsRemove: (username: string) => tauriInvoke<void>("friends_remove", { username }),
   friendsPresence: (status: string, activity: string | null) => tauriInvoke<void>("friends_presence", { status, activity }),
+  friendJoinCheck: (username: string) => tauriInvoke<JoinCheck>("friend_join_check", { username }),
+  friendJoinAddress: (username: string) => tauriInvoke<string>("friend_join_address", { username }),
+  friendJoinPrepare: (manifest: JoinManifest, instanceId: string | null) => tauriInvoke<JoinPrepared>("friend_join_prepare", { manifest, instanceId }),
   worldShare: (port: number) => tauriInvoke<string>("world_share", { port }),
   worldUnshare: () => tauriInvoke<void>("world_unshare"),
   gameInvites: () => tauriInvoke<GameInvite[]>("game_invites"),
@@ -934,7 +974,7 @@ export const ipc = {
   deleteInstance: wrap((id: string) => backend().deleteInstance(id)),
   updateInstance: wrap((id: string, patch: InstancePatch) => backend().updateInstance(id, patch)),
   systemRamMb: wrap(() => backend().systemRamMb()),
-  play: wrap((instanceId: string, username: string, online?: boolean) => backend().play(instanceId, username, online)),
+  play: wrap((instanceId: string, username: string, online?: boolean, server?: string) => backend().play(instanceId, username, online, server)),
   killGame: wrap(() => backend().killGame()),
   setLowPower: wrap((enabled: boolean) => backend().setLowPower(enabled)),
   /** Release ids, newest first; falls back to a static list if the manifest is unreachable. */
@@ -992,6 +1032,10 @@ export const ipc = {
   friendsRemove: wrap((username: string) => backend().friendsRemove(username)),
   friendsPresence: wrap((status: string, activity: string | null) => backend().friendsPresence(status, activity)),
   /** Opens a tunnel to the world you opened to LAN (the port the game shows) and returns the address friends use. */
+  /** What a hosting friend runs, compared with this PC's instances. */
+  friendJoinCheck: wrap((username: string) => backend().friendJoinCheck(username)),
+  friendJoinAddress: wrap((username: string) => backend().friendJoinAddress(username)),
+  friendJoinPrepare: wrap((manifest: JoinManifest, instanceId: string | null) => backend().friendJoinPrepare(manifest, instanceId)),
   worldShare: wrap((port: number) => backend().worldShare(port)),
   worldUnshare: wrap(() => backend().worldUnshare()),
   /** Friends' invitations to their open worlds. */

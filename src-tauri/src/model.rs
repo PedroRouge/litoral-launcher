@@ -253,6 +253,28 @@ pub struct FailedFile {
     pub reason: String,
 }
 
+/// A friend's hosting and what this PC has for it.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinCheck {
+    pub address: String,
+    pub manifest: launcher_core::join::JoinManifest,
+    /// Whether this launcher can set up that version and loader at all.
+    pub supported: bool,
+    pub candidate: Option<launcher_core::join::JoinCandidate>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinPrepared {
+    pub instance_id: String,
+    pub installed: u32,
+    pub blocked_files: Vec<BlockedFile>,
+    pub failed_files: Vec<FailedFile>,
+    /// Files of the host that no catalog has.
+    pub unavailable: Vec<String>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ModInstallResult {

@@ -65,7 +65,8 @@ interface LauncherCtx {
   deleteInstance: (id: string) => Promise<void>;
   launch: LaunchState;
   launchError: LaunchError | null;
-  play: (id: string) => Promise<void>;
+  /** `server` opens the game straight into it (joining a friend), signed in with the Litoral account. */
+  play: (id: string, server?: string) => Promise<void>;
   kill: () => Promise<void>;
   logs: GameLog[];
   clearLogs: () => void;
@@ -476,12 +477,13 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     flash("Instance deleted");
   }, [flash, setPending, setFailures, isInstalling, dropQueued]);
 
-  const play = useCallback(async (id: string) => {
+  const play = useCallback(async (id: string, server?: string) => {
     if (isInstalling(id)) {
       flash(tx(languageRef.current, "This instance is still downloading.", "Esta instancia todavía se está descargando."), "err");
       return;
     }
-    if (!useLitoralRef.current && !accountsRef.current.active) {
+    const online = server !== undefined || useLitoralRef.current;
+    if (!online && !accountsRef.current.active) {
       const text = "Sign in or add a username first (bottom left).";
       setView("play");
       setLaunchError({ instanceId: id, message: text });
@@ -494,7 +496,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     setLaunchError(null);
     setLaunch({ phase: "verifying", instanceId: id, progress: 0, message: "Verifying files" });
     try {
-      await ipc.play(id, accountsRef.current.active, useLitoralRef.current);
+      await ipc.play(id, accountsRef.current.active, online, server);
     } catch (e) {
       setLaunch({ phase: "idle" });
       const full = msg(e);

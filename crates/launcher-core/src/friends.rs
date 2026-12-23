@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 use crate::friend_skins;
+use crate::join::JoinInfo;
 use crate::yggdrasil::Account;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,6 +18,9 @@ pub struct Friend {
     /// `online`, `away` or `offline`.
     pub status: String,
     pub activity: Option<String>,
+    /// They are hosting something you can join. Older servers do not say.
+    #[serde(default)]
+    pub joinable: bool,
     pub last_seen: Option<i64>,
     /// The server sends a `/textures/<hash>` path; [`list`] turns it into a `data:` URL for the UI.
     #[serde(default, rename(serialize = "skin", deserialize = "skinUrl"))]
@@ -114,8 +118,31 @@ pub async fn remove(http: &Client, account: &Account, username: &str) -> Result<
 }
 
 /// `status` is `online`, `away` or `invisible`; `activity` is short text such as "Playing ATM10".
-pub async fn set_presence(http: &Client, account: &Account, status: &str, activity: Option<&str>) -> Result<()> {
-    call(http, account, Method::PUT, "/v1/presence", Some(json!({ "status": status, "activity": activity }))).await.map(|_| ())
+/// `join` is sent while hosting; leaving it out withdraws the offer.
+pub async fn set_presence(http: &Client, account: &Account, status: &str, activity: Option<&str>, join: Option<&JoinInfo>) -> Result<()> {
+    let mut body = json!({ "status": status, "activity": activity });
+    if let Some(j) = join {
+        body["join"] = serde_json::to_value(j)?;
+    }
+    let sent = call(http, account, Method::PUT, "/v1/presence", Some(body)).await;
+    match sent {
+        // A server that refuses the offer (or predates it) must still learn that the player is here.
+        Err(e) if join.is_some() && (e.is_auth("bad_join") || e.is_auth("too_large")) => {
+            tracing::warn!("the server did not take the join offer: {e}");
+            call(http, account, Method::PUT, "/v1/presence", Some(json!({ "status": status, "activity": activity }))).await.map(|_| ())
+        }
+        other => other.map(|_| ()),
+    }
+}
+
+/// How to join a friend who is hosting. Fails with `not_hosting` once they stop.
+pub async fn join_info(http: &Client, account: &Account, username: &str) -> Result<JoinInfo> {
+    let v = call(http, account, Method::GET, &format!("/v1/friends/{}/join", name_ok(username)?), None).await?;
+    let info: JoinInfo = serde_json::from_value(v).map_err(|_| Error::auth("join_incompatible", "the host sent something this launcher cannot read"))?;
+    if !crate::join::address_ok(&info.address) {
+        return Err(Error::auth("join_incompatible", "the host sent an address that is not valid"));
+    }
+    Ok(info)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -328,7 +355,7 @@ mod tests {
         assert!(serde_json::to_value(&s).unwrap()["friends"][0]["skin"].is_string());
         assert_eq!(request(&http, &a, " zoe ").await.unwrap(), "pending");
         respond(&http, &a, 7, true).await.unwrap();
-        set_presence(&http, &a, "online", Some("Playing ATM10")).await.unwrap();
+        set_presence(&http, &a, "online", Some("Playing ATM10"), None).await.unwrap();
         remove(&http, &a, "alex").await.unwrap();
 
         // invitations travel the same way
@@ -356,6 +383,24 @@ mod tests {
         assert!(skin_put(&http, &a, &[0x89, b'P', b'N', b'G'], "huge").await.is_err());
         skin_remove(&http, &a).await.unwrap();
         assert!(remove(&http, &a, "../x").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_rejected_offer_still_reports_presence_and_reading_one_checks_the_address() {
+        let srv = start(|r: &Req| match (r.method.as_str(), r.path.as_str()) {
+            ("PUT", "/v1/presence") if r.json().get("join").is_some() => Resp { status: 400, body: br#"{"error":{"code":"bad_join","message":"no"}}"#.to_vec(), headers: vec![] },
+            ("PUT", "/v1/presence") => Resp::json(json!({"ok": true})),
+            ("GET", "/v1/friends/alex/join") => Resp::json(json!({"address": "edu-mold.tun.ply.gg", "manifest": {"name": "P", "mcVersion": "1.21.1", "loader": "fabric", "mods": []}, "updatedAt": 1})),
+            ("GET", "/v1/friends/evil/join") => Resp::json(json!({"address": "--demo", "manifest": {"name": "P", "mcVersion": "1.21.1", "loader": "fabric"}})),
+            _ => Resp { status: 404, body: br#"{"error":{"code":"not_hosting","message":"no"}}"#.to_vec(), headers: vec![] },
+        })
+        .await;
+        let http = crate::yggdrasil::http_client().unwrap();
+        let a = acct(&srv.base);
+        let info = join_info(&http, &a, "alex").await.unwrap();
+        set_presence(&http, &a, "online", None, Some(&info)).await.unwrap();
+        assert!(join_info(&http, &a, "evil").await.unwrap_err().is_auth("join_incompatible"));
+        assert!(join_info(&http, &a, "bo_").await.unwrap_err().is_auth("not_hosting"));
     }
 
     #[tokio::test]

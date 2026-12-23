@@ -238,7 +238,7 @@ pub enum Who {
     Litoral,
 }
 
-pub async fn play(app: AppHandle, instance_id: String, who: Who) -> Result<(), String> {
+pub async fn play(app: AppHandle, instance_id: String, who: Who, server: Option<String>) -> Result<(), String> {
     let core = core(&app);
     let inst = core.get_instance(&instance_id).await.map_err(err)?;
     if let Who::Offline(name) = &who {
@@ -250,14 +250,14 @@ pub async fn play(app: AppHandle, instance_id: String, who: Who) -> Result<(), S
     state.killed.store(false, Ordering::SeqCst);
     let a = app.clone();
     let mut task = lock(&state.task);
-    *task = Some(tauri::async_runtime::spawn(async move { run(a, core, inst, who).await }));
+    *task = Some(tauri::async_runtime::spawn(async move { run(a, core, inst, who, server).await }));
     Ok(())
 }
 
-async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who) {
+async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who, server: Option<String>) {
     let id = inst.id.clone();
     tracing::info!(instance = %id, "launch requested");
-    let code = match run_inner(&app, &core, inst, who).await {
+    let code = match run_inner(&app, &core, inst, who, server).await {
         Ok(code) => code,
         Err(e) => {
             tracing::error!(instance = %id, "launch failed: {e}");
@@ -390,6 +390,7 @@ async fn run_inner(
     core: &LauncherCore,
     inst: CoreInstance,
     who: Who,
+    server: Option<String>,
 ) -> Result<Option<i32>, String> {
     let id = inst.id.clone();
     let session = resolve_session(app, core, &id, who).await?;
@@ -433,7 +434,7 @@ async fn run_inner(
         None
     };
     let extra_jvm = local_api.as_ref().map(|a| a.jvm_args()).unwrap_or_default();
-    let game = core.launch_with(&id, session, extra_jvm, ltx).await.map_err(err)?;
+    let game = core.launch_joining(&id, session, extra_jvm, server.as_deref(), ltx).await.map_err(err)?;
     tracing::info!(pid = game.pid(), "game spawned");
     *lock(&app.state::<AppState>().game) = Some(game.clone());
     if app.state::<AppState>().killed.load(Ordering::SeqCst) {
@@ -598,18 +599,21 @@ async fn playing(app: &AppHandle) -> Option<String> {
 /// Tells friends we are here. It runs in the app itself because the window is closed (low power)
 /// or throttled by Windows while the game runs, and friends would see the player as offline.
 pub async fn presence_heartbeat(app: AppHandle) {
+    // What was last told: the game being played and the address being offered.
     let mut tick = tokio::time::interval(Duration::from_secs(20));
-    let mut last: Option<(Option<String>, tokio::time::Instant)> = None;
+    type Told = (Option<String>, Option<String>);
+    let mut last: Option<(Told, tokio::time::Instant)> = None;
     loop {
         tick.tick().await;
-        let now_playing = playing(&app).await;
-        // Sent at once when a game starts or ends, then every minute while it runs.
+        let now = (playing(&app).await, crate::hosting_offer::current(&app).await.map(|j| j.address));
+        let active = now.0.is_some() || now.1.is_some();
+        // Sent at once when a game or a hosting starts or ends, then every minute while it lasts.
         let due = match &last {
-            None => now_playing.is_some(),
-            Some((sent, at)) => *sent != now_playing || (now_playing.is_some() && at.elapsed() >= Duration::from_secs(60)),
+            None => active,
+            Some((sent, at)) => *sent != now || (active && at.elapsed() >= Duration::from_secs(60)),
         };
         if due && friends_presence(&app, "online".into(), None).await.is_ok() {
-            last = Some((now_playing, tokio::time::Instant::now()));
+            last = Some((now, tokio::time::Instant::now()));
         }
     }
 }
@@ -618,8 +622,50 @@ pub async fn presence_heartbeat(app: AppHandle) {
 pub async fn friends_presence(app: &AppHandle, status: String, activity: Option<String>) -> Result<(), String> {
     let Some(a) = friends_account(app).await? else { return Ok(()) };
     let activity = playing(app).await.or(activity);
+    let join = crate::hosting_offer::current(app).await;
     let http = yggdrasil::http_client().map_err(err)?;
-    launcher_core::friends::set_presence(&http, &a, &status, activity.as_deref()).await.map_err(err)
+    launcher_core::friends::set_presence(&http, &a, &status, activity.as_deref(), join.as_ref()).await.map_err(err)
+}
+
+/// A friend's hosting next to what this PC has for it.
+pub async fn friend_join_check(app: &AppHandle, username: String) -> Result<crate::model::JoinCheck, String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    let info = launcher_core::friends::join_info(&http, &a, &username).await.map_err(err)?;
+    let core = core(app);
+    // An unreachable version list is no reason to refuse: installing will say what is wrong.
+    let known = core.list_versions().await.map_or(true, |v| v.iter().any(|v| v.id == info.manifest.mc_version));
+    let supported = known && info.manifest.loader.parse::<launcher_core::Loader>().is_ok();
+    let candidate = if supported { core.join_candidate(&info.manifest).await.map_err(err)? } else { None };
+    Ok(crate::model::JoinCheck { address: info.address, manifest: info.manifest, supported, candidate })
+}
+
+/// The address a friend is offering right now.
+pub async fn friend_join_address(app: &AppHandle, username: String) -> Result<String, String> {
+    let a = friends_account(app).await?.ok_or_else(need_account)?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    launcher_core::friends::join_info(&http, &a, &username).await.map(|i| i.address).map_err(err)
+}
+
+/// Gets an instance ready for a friend's game: adds what an existing one lacks, or makes a new one.
+pub async fn friend_join_prepare(app: &AppHandle, manifest: launcher_core::join::JoinManifest, instance_id: Option<String>) -> Result<crate::model::JoinPrepared, String> {
+    ensure_catalog(app).await;
+    let target = instance_id.clone();
+    let r = with_install_progress(app, instance_id, false, |c, tx| async move {
+        match target {
+            Some(id) => c.join_apply(&id, &manifest, Some(tx)).await,
+            None => c.join_install(&manifest, Some(tx)).await,
+        }
+    })
+    .await?;
+    emit_done(app, Some(r.instance_id.clone()), "Instance ready");
+    Ok(crate::model::JoinPrepared {
+        instance_id: r.instance_id,
+        installed: r.installed,
+        blocked_files: r.blocked_files.into_iter().map(cf_blocked).collect(),
+        failed_files: r.failed_files.into_iter().map(cf_failed).collect(),
+        unavailable: r.unavailable,
+    })
 }
 
 pub async fn litoral_login(app: &AppHandle, server: String, username: String, password: String) -> Result<LitoralAccount, String> {
@@ -906,7 +952,7 @@ async fn forward_install(
         let (lo, hi, label) = match (p.stage.as_str(), pack) {
             ("pack", _) => (0.0, 0.05, "modpack"),
             ("mods", true) => (0.05, 0.95, "mods"),
-            ("mods", false) => (0.0, 1.0, "mods"),
+            ("mods" | "join", false) => (0.0, 1.0, "mods"),
             ("overrides", _) => (0.95, 1.0, "pack files"),
             _ => (0.0, 1.0, "files"),
         };
@@ -1231,6 +1277,13 @@ pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &st
 /// "Share my world" from the launcher, for any version or loader: the player opens the world to LAN in the game
 /// and gives the port the game shows; this opens the tunnel and returns the address friends use.
 pub async fn world_share(app: &AppHandle, port: u16) -> Result<String, String> {
+    let address = open_tunnel_to(app, port).await?;
+    crate::hosting_offer::set(app, &address, port, None);
+    Ok(address)
+}
+
+/// Opens (or re-points) the tunnel to a local port and returns the public address.
+pub async fn open_tunnel_to(app: &AppHandle, port: u16) -> Result<String, String> {
     let shared = app.state::<AppState>().ingame.clone();
     crate::ingame::open_world(app, &shared, port, true).await.map_err(|r| {
         let code = r.body["error"].as_str().unwrap_or("failed").to_string();

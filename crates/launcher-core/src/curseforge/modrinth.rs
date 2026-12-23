@@ -231,18 +231,28 @@ impl LauncherCore {
         tx: Option<ProgressTx>,
     ) -> Result<MrInstallResult> {
         let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
-        let out = self.mr_install_into(instance_id, project, version_id, kind, tx, &mut set).await;
+        let out = self.mr_install_into(instance_id, project, version_id, kind, true, tx, &mut set).await;
+        self.commit_backup(instance_id, set).await;
+        out
+    }
+
+    /// Exactly this version and nothing else (see `cf_install_exact`).
+    pub(crate) async fn mr_install_exact(&self, instance_id: &str, project: &str, version_id: &str, kind: CfKind) -> Result<MrInstallResult> {
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
+        let out = self.mr_install_into(instance_id, project, Some(version_id), kind, false, None, &mut set).await;
         self.commit_backup(instance_id, set).await;
         out
     }
 
     /// Like `mr_install`, saving what it replaces into `set`.
+    #[allow(clippy::too_many_arguments)] // one private worker behind two public calls
     async fn mr_install_into(
         &self,
         instance_id: &str,
         project: &str,
         version_id: Option<&str>,
         kind: CfKind,
+        dependencies: bool,
         tx: Option<ProgressTx>,
         set: &mut modbackup::BackupSet,
     ) -> Result<MrInstallResult> {
@@ -309,7 +319,7 @@ impl LauncherCore {
                 MrInstalled { project_id: pid.clone(), version_id: mv.id.clone(), name, file_name: mv.file_name.clone(), folder: folder.into(), auto_dependency: auto },
                 DownloadTask { url, path: target, sha1: file["hashes"]["sha1"].as_str().map(str::to_string), size: file["size"].as_u64().filter(|s| *s > 0) },
             ));
-            if needs_loader {
+            if needs_loader && dependencies {
                 for d in ver["dependencies"].as_array().into_iter().flatten() {
                     if d["dependency_type"].as_str() == Some("required") {
                         if let Some(dp) = d["project_id"].as_str().filter(|p| ident_ok(p)) {
@@ -434,7 +444,7 @@ impl LauncherCore {
                 "shaderpacks" => CfKind::Shaders,
                 _ => CfKind::Mods,
             };
-            match self.mr_install_into(instance_id, &m.project_id, Some(&v.id), kind, tx.clone(), &mut set).await {
+            match self.mr_install_into(instance_id, &m.project_id, Some(&v.id), kind, true, tx.clone(), &mut set).await {
                 Ok(r) if r.installed.iter().any(|x| x.project_id == m.project_id) => out.updated.push(m.name.clone()),
                 Ok(r) => out.failed.push(format!("{}: {}", m.name, r.failed_files.first().map_or("not installed", |f| f.reason.as_str()))),
                 Err(Error::Cancelled) => break,

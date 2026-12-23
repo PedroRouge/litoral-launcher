@@ -1417,7 +1417,15 @@ impl LauncherCore {
         tx: Option<ProgressTx>,
     ) -> Result<ModInstallResult> {
         let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
-        let out = self.cf_install_mod_into(instance_id, project_id, file_id, tx, &mut set).await;
+        let out = self.cf_install_mod_into(instance_id, project_id, file_id, true, tx, &mut set).await;
+        self.commit_backup(instance_id, set).await;
+        out
+    }
+
+    /// Exactly this file and nothing else: the caller already has the whole list, dependencies included.
+    pub(crate) async fn cf_install_exact(&self, instance_id: &str, project_id: u32, file_id: u32) -> Result<ModInstallResult> {
+        let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
+        let out = self.cf_install_mod_into(instance_id, project_id, Some(file_id), false, None, &mut set).await;
         self.commit_backup(instance_id, set).await;
         out
     }
@@ -1428,6 +1436,7 @@ impl LauncherCore {
         instance_id: &str,
         project_id: u32,
         file_id: Option<u32>,
+        dependencies: bool,
         tx: Option<ProgressTx>,
         set: &mut modbackup::BackupSet,
     ) -> Result<ModInstallResult> {
@@ -1455,7 +1464,7 @@ impl LauncherCore {
         };
         let mut skip = installed_ids.clone();
         skip.remove(&project_id);
-        let plan = plan_install(&self.cf, root, &inst.mc_version, loader, &skip, MAX_DEP_DEPTH).await?;
+        let plan = plan_install(&self.cf, root, &inst.mc_version, loader, &skip, if dependencies { MAX_DEP_DEPTH } else { 0 }).await?;
 
         let ids: Vec<u32> = plan.items.iter().map(|i| i.file.project_id).collect();
         let projects = self.cf.get_projects(&ids).await?;

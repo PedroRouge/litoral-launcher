@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { ChatDialog } from "../components/cf/ChatDialog";
+import { JoinDialog } from "../components/cf/JoinDialog";
 import { Button } from "../components/glass/Glass";
 import { TunnelRelink } from "../components/cf/TunnelRelink";
 import { SkinHead } from "../components/glass/Sidebar";
@@ -42,11 +43,11 @@ function lastSeen(language: ReturnType<typeof useLanguage>["language"], seconds:
   return tx(language, `Last seen ${Math.round(hours / 24)} days ago`, `Visto hace ${Math.round(hours / 24)} días`);
 }
 
-function FriendRow({ f, onRemove, onInvite, onChat, unread }: { f: Friend; onRemove: () => void; onInvite?: () => void; onChat?: () => void; unread?: number }) {
+function FriendRow({ f, onRemove, onInvite, onJoin, onChat, unread }: { f: Friend; onRemove: () => void; onInvite?: () => void; onJoin?: () => void; onChat?: () => void; unread?: number }) {
   const { language } = useLanguage();
   const status = !f.online ? "offline" : f.status === "away" ? "away" : "online";
   const sub = f.online
-    ? f.activity ?? (status === "away" ? tx(language, "Away", "Ausente") : tx(language, "Online", "En línea"))
+    ? f.activity ?? (f.joinable ? tx(language, "Hosting a game", "Alojando una partida") : status === "away" ? tx(language, "Away", "Ausente") : tx(language, "Online", "En línea"))
     : lastSeen(language, f.lastSeen);
   return (
     <li className="friend-row" data-off={!f.online}>
@@ -61,7 +62,8 @@ function FriendRow({ f, onRemove, onInvite, onChat, unread }: { f: Friend; onRem
           Chat{unread ? <span className="chat-badge" aria-label={tx(language, `${unread} unread`, `${unread} sin leer`)}>{unread}</span> : null}
         </Button>
       )}
-      {onInvite && f.online && <Button variant="primary" onClick={onInvite}>{tx(language, "Invite", "Invitar")}</Button>}
+      {onJoin && f.online && f.joinable && <Button variant="primary" onClick={onJoin} aria-label={tx(language, `Join ${f.username}`, `Unirme a ${f.username}`)}>{tx(language, "Join", "Unirme")}</Button>}
+      {onInvite && f.online && <Button variant={f.joinable ? undefined : "primary"} onClick={onInvite}>{tx(language, "Invite", "Invitar")}</Button>}
       <Button variant="ghost" onClick={onRemove} aria-label={tx(language, `Remove ${f.username}`, `Quitar a ${f.username}`)}>
         {tx(language, "Remove", "Quitar")}
       </Button>
@@ -84,6 +86,7 @@ export function FriendsView() {
   const [relink, setRelink] = useState(false);
   const [invites, setInvites] = useState<GameInvite[]>([]);
   const [chatWith, setChatWith] = useState<string | null>(null);
+  const [joining, setJoining] = useState<string | null>(null);
   const [unread, setUnread] = useState<Record<string, number>>({});
 
   // Unread messages are checked while this tab is open (and again when a chat closes).
@@ -246,7 +249,7 @@ export function FriendsView() {
 
       <section className="friends-group enter" style={{ "--i": 2 } as CSSProperties}>
         <h2>{t("Share my world", "Compartir mi mundo")}</h2>
-        <p className="friend-sub friend-help">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos.")}</p>
+        <p className="friend-sub friend-help">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends. While you host (a world or a server), friends can join from their list and see your Minecraft version and mods.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos. Mientras alojás (un mundo o un servidor), tus amigos pueden unirse desde su lista y ven tu versión de Minecraft y tus mods.")}</p>
         <form className="friends-add" onSubmit={share}>
           <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} autoComplete="off" />
           <Button type="submit" variant="primary" disabled={sharing || port.length < 4}>{sharing ? t("Opening…", "Abriendo…") : t("Open tunnel", "Abrir túnel")}</Button>
@@ -303,7 +306,7 @@ export function FriendsView() {
         {online.length > 0 && (
           <section className="friends-group">
             <h2>{t("Online", "En línea")}</h2>
-            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
+            <ul>{online.map((f) => <FriendRow key={f.username} f={f} onJoin={() => setJoining(f.username)} onChat={() => setChatWith(f.username)} unread={unread[f.username]} onRemove={() => run(() => ipc.friendsRemove(f.username), "")} onInvite={address ? () => run(() => ipc.gameInviteSend(f.username, address, null).then(() => t(`Invitation sent to ${f.username}.`, `Invitación enviada a ${f.username}.`))) : undefined} />)}</ul>
           </section>
         )}
 
@@ -337,6 +340,7 @@ export function FriendsView() {
         )}
       </div>
     {chatWith && <ChatDialog friend={chatWith} onClose={() => setChatWith(null)} />}
+    {joining && <JoinDialog friend={joining} onClose={() => setJoining(null)} />}
     </div>
   );
 }
