@@ -624,7 +624,7 @@ export const prefs = {
       /* storage unavailable: settings stay in memory */
     }
   },
-  loadAccounts: (): Accounts => readJson<Accounts>(ACCOUNTS_KEY, { active: "Pedvisuals__", list: ["Pedvisuals__"] }),
+  loadAccounts: (): Accounts => readJson<Accounts>(ACCOUNTS_KEY, { active: "", list: [] }),
   loadUseLitoral: (): boolean => window.localStorage.getItem(USE_LITORAL_KEY) === "1",
   saveUseLitoral: (on: boolean): void => {
     try {

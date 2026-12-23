@@ -344,6 +344,13 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   }, [flash, setPending]);
 
   const play = useCallback(async (id: string) => {
+    if (!useLitoralRef.current && !accountsRef.current.active) {
+      const text = "Sign in or add a username first (bottom left).";
+      setView("play");
+      setLaunchError({ instanceId: id, message: text });
+      flash(text, "err");
+      return;
+    }
     // Every launch entry point lands on Play so preparation progress and status stay visible.
     setView("play");
     setSelectedId(id);

@@ -30,6 +30,10 @@ use crate::paths::Paths;
 use crate::util::write_atomic;
 use crate::LauncherCore;
 
+/// The Litoral server's catalog proxy, used by everyone unless they bring their own CurseForge key.
+pub const DEFAULT_PROXY: &str = "https://litoral-launcher-api.pedrorouge2022.workers.dev/cf/v1";
+/// Sent when nobody is signed in; the server treats unknown tokens as anonymous.
+const ANONYMOUS_TOKEN: &str = "anonymous";
 const DEFAULT_BASE: &str = "https://api.curseforge.com/v1";
 const GAME_ID: u32 = 432;
 const CLASS_MODS: u32 = 6;
@@ -453,6 +457,8 @@ struct CfInner {
     key: StdMutex<Option<String>>,
     /// Litoral server proxy (`base`, access token) used when there is no usable key of the player's own.
     proxy: StdMutex<Option<(String, String)>>,
+    /// What `proxy` goes back to when an account signs out: the built-in Litoral catalog (None in tests).
+    default_proxy: Option<(String, String)>,
     key_path: PathBuf,
     use_env: bool,
     retry_base: Duration,
@@ -509,14 +515,17 @@ impl CfClient {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()?;
-        Ok(Self::build(http, DEFAULT_BASE.into(), data_root, true, false, Duration::from_millis(600)))
+        // Everyone gets the catalog through the Litoral server with no account and no key; a signed-in
+        // account upgrades the token, and a key of the player's own is still tried first.
+        let proxy = (DEFAULT_PROXY.to_string(), ANONYMOUS_TOKEN.to_string());
+        Ok(Self::build(http, DEFAULT_BASE.into(), data_root, true, false, Duration::from_millis(600), Some(proxy)))
     }
 
     /// Client against another base URL (mock servers). Ignores the env var, relaxes the
     /// CDN host allow-list and uses short retry delays.
     pub fn with_base(base: &str, data_root: &Path, key: Option<&str>) -> Result<Self> {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
-        let c = Self::build(http, base.trim_end_matches('/').into(), data_root, false, true, Duration::from_millis(5));
+        let c = Self::build(http, base.trim_end_matches('/').into(), data_root, false, true, Duration::from_millis(5), None);
         if let Some(k) = key {
             *c.inner.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(k.to_string());
         }
@@ -530,6 +539,7 @@ impl CfClient {
         use_env: bool,
         allow_any_host: bool,
         retry_base: Duration,
+        default_proxy: Option<(String, String)>,
     ) -> Self {
         let key_path = root.join("curseforge.json");
         let stored = std::fs::read(&key_path)
@@ -542,7 +552,8 @@ impl CfClient {
                 http,
                 base,
                 key: StdMutex::new(stored),
-                proxy: StdMutex::new(None),
+                proxy: StdMutex::new(default_proxy.clone()),
+                default_proxy,
                 key_path,
                 use_env,
                 retry_base,
@@ -582,7 +593,8 @@ impl CfClient {
                 return Err(Error::Invalid("the catalog proxy needs an https address and a token".into()));
             }
         }
-        *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = proxy.map(|(b, t)| (b.trim_end_matches('/').to_string(), t));
+        let next = proxy.map(|(b, t)| (b.trim_end_matches('/').to_string(), t)).or_else(|| self.inner.default_proxy.clone());
+        *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(())
     }

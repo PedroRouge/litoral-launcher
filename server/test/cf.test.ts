@@ -54,12 +54,15 @@ describe("CurseForge proxy", () => {
     expect(JSON.parse(got)).toEqual({ modIds: [1, 2] });
   });
 
-  it("rejects callers without a valid Litoral token and never calls CurseForge", async () => {
-    const spy = vi.fn();
-    vi.stubGlobal("fetch", spy);
-    expect((await viaProxy("GET", "/mods/search", null)).status).toBe(401);
-    expect((await viaProxy("GET", "/mods/search", "not-a-token")).status).toBe(401);
-    expect(spy).not.toHaveBeenCalled();
+  it("serves people with no account or an unknown token, limited per address", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{\"data\":[]}", { status: 200 }));
+    expect((await viaProxy("GET", "/mods/search", null)).status).toBe(200);
+    expect((await viaProxy("GET", "/mods/search", "anonymous")).status).toBe(200);
+    const ip = "198.51.100.7";
+    await env.DB.prepare("INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 300)").bind(`cf:ip:${ip}`, Math.floor(Date.now() / 1000)).run();
+    const req = new Request("https://api.test/cf/v1/mods/search", { headers: { "cf-connecting-ip": ip } });
+    const res = await worker.fetch(req, { ...env, CURSEFORGE_API_KEY: "server-secret-key" });
+    expect(res.status).toBe(429);
   });
 
   it("only forwards the calls the launcher makes", async () => {
@@ -102,5 +105,30 @@ describe("signup ceiling", () => {
     });
     const res = await worker.fetch(req, { ...env, OPEN_REGISTRATION: "true" });
     expect(res.status).toBe(429);
+  });
+});
+
+describe("download", () => {
+  const dl = (fetchImpl: (u: string, i?: RequestInit) => Promise<Response>) => {
+    vi.stubGlobal("fetch", fetchImpl);
+    return worker.fetch(new Request("https://api.test/download", { redirect: "manual" }), env);
+  };
+  const SETUP = "https://github.com/PedroRouge/litoral-launcher/releases/latest/download/Litoral-Launcher-Setup.exe";
+
+  it("redirects to the stable-named setup when the release has one", async () => {
+    const res = await dl(async () => new Response(null, { status: 200 }));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(SETUP);
+  });
+
+  it("falls back to the installer named in latest.json for older releases", async () => {
+    const exe = "https://github.com/PedroRouge/litoral-launcher/releases/download/v0.1.4/Litoral-Launcher_0.1.4_x64-setup.exe";
+    const res = await dl(async (u, i) => (i?.method === "HEAD" ? new Response(null, { status: 404 }) : new Response(JSON.stringify({ platforms: { "windows-x86_64": { url: exe } } }))));
+    expect(res.headers.get("location")).toBe(exe);
+  });
+
+  it("never redirects to a foreign host and ends on the release page if nothing works", async () => {
+    const res = await dl(async (u, i) => (i?.method === "HEAD" ? new Response(null, { status: 404 }) : new Response(JSON.stringify({ platforms: { "windows-x86_64": { url: "https://evil.example/x.exe" } } }))));
+    expect(res.headers.get("location")).toBe("https://github.com/PedroRouge/litoral-launcher/releases/latest");
   });
 });

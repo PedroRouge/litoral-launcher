@@ -159,12 +159,13 @@ function buildFiles(p: CfProject): CfFile[] {
 }
 
 export function createMockCf(deps: MockDeps) {
+  // The real launcher always has the catalog ready (the Litoral service); "none" only simulates an outage.
   let keyState: "none" | "saved" | "env" = (() => {
     try {
       const v = window.sessionStorage.getItem("mockCfKey");
-      return v === "saved" || v === "env" ? v : "none";
+      return v === "none" || v === "env" ? v : "saved";
     } catch {
-      return "none";
+      return "saved";
     }
   })();
   const installed: Record<string, InstalledMod[]> = {

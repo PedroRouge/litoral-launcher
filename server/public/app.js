@@ -1,7 +1,7 @@
 // No framework, no innerHTML with user data: everything user-controlled goes through textContent.
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
-const LAUNCHER_URL = "https://github.com/PedroRouge/litoral-launcher/releases/latest";
+const LAUNCHER_URL = "/download";
 
 let token = localStorage.getItem("token");
 let me = null;
