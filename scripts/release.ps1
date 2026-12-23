@@ -131,6 +131,24 @@ else {
   }
 }
 
+# --- in-game invites mod ---------------------------------------------------
+# The launcher embeds the Fabric mod (mod/). It needs a full JDK 21 to compile; one is downloaded once into
+# %LOCALAPPDATA%\LitoralLauncher-build and reused, so nothing is installed system-wide.
+Step 'Building the in-game invites mod'
+$jdk = Join-Path $env:LOCALAPPDATA 'LitoralLauncher-build\jdk21'
+if (-not (Test-Path (Join-Path $jdk 'bin\javac.exe'))) {
+  $work = Join-Path $env:LOCALAPPDATA 'LitoralLauncher-build'
+  New-Item -ItemType Directory -Force $work | Out-Null
+  $zip = Join-Path $work 'jdk21.zip'
+  Invoke-WebRequest -UseBasicParsing 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip' -OutFile $zip
+  Expand-Archive -Path $zip -DestinationPath $work -Force
+  Move-Item (Join-Path $work 'jdk-21.0.5+11') $jdk -Force
+  Remove-Item $zip
+}
+$env:JAVA_HOME = $jdk
+Push-Location (Join-Path $root 'mod')
+try { Invoke-Checked 'mod build' { .\gradlew.bat build --no-daemon --console=plain } } finally { Pop-Location }
+
 Step 'Building and signing (npm run tauri build)'
 # The key is passed by environment variable only for this process; it is never echoed.
 $env:TAURI_SIGNING_PRIVATE_KEY = [System.IO.File]::ReadAllText($KeyPath)
