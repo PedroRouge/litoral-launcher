@@ -283,7 +283,7 @@ export function InstancesView() {
             <button
               type="button"
               className="gcard-art"
-              aria-label={`Open ${i.name} on Play`}
+              aria-label={tx(language, `Open ${i.name} on Play`, `Abrir ${i.name} en Jugar`)}
               onClick={() => { select(i.id); setView("play"); }}
             >
               <Scene scene={i.scene} />
@@ -292,43 +292,41 @@ export function InstancesView() {
               <div className="gcard-title">
                 <strong title={i.name}>{i.name}</strong>
                 <span>v{i.mcVersion} &middot; {LOADER_LABEL[i.loader]}</span>
-                <span>{formatMods(i.loader, i.modCount) ? `${formatMods(i.loader, i.modCount)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>
+                <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb)}</span>
               </div>
               <div className="gcard-actions">
-                <button type="button" className="icon-btn" aria-label={`Edit ${i.name}`} onClick={() => setDialog({ kind: "edit", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Edit ${i.name}`, `Editar ${i.name}`)} title={tx(language, "Edit", "Editar")} onClick={() => setDialog({ kind: "edit", inst: i })}>
                   <PencilIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Tools for ${i.name}`} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Tools for ${i.name}`, `Herramientas de ${i.name}`)} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
                   <GaugeIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Share ${i.name}`} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Share ${i.name}`, `Compartir ${i.name}`)} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
                   <ShareIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Export ${i.name}`} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Export ${i.name}`, `Exportar ${i.name}`)} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
                   <ImportIcon width={16} height={16} style={{ transform: "scaleY(-1)" }} />
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Delete ${i.name}`} disabled={launch.phase !== "idle" && launch.instanceId === i.id} onClick={() => setDialog({ kind: "delete", inst: i })}>
+                <button type="button" className="icon-btn" aria-label={tx(language, `Delete ${i.name}`, `Eliminar ${i.name}`)} title={tx(language, "Delete", "Eliminar")} disabled={launch.phase !== "idle" && launch.instanceId === i.id} onClick={() => setDialog({ kind: "delete", inst: i })}>
                   <TrashIcon width={16} height={16} />
-                </button>
-                <button type="button" className="icon-btn icon-play" aria-label={`Play ${i.name}`} disabled={locked} onClick={() => void play(i.id)}>
-                  <PlayIcon width={14} height={14} />
                 </button>
               </div>
             </div>
-            {(i.loader !== "vanilla" || (pending[i.id]?.length ?? 0) > 0) && (
-              <div className="gcard-foot">
+            <div className="gcard-foot">
                 {i.loader !== "vanilla" && (
                   <button type="button" className="mini-btn" aria-label={tx(language, `Installed mods in ${i.name}`, `Mods instalados en ${i.name}`)} onClick={() => setDialog({ kind: "mods", inst: i })}>
                     <ModsIcon width={14} height={14} /> {tx(language, "Installed mods", "Mods instalados")}
                   </button>
                 )}
                 {(pending[i.id]?.length ?? 0) > 0 && (
-                  <button type="button" className="mini-btn mini-warn" aria-label={`${pending[i.id]?.length} files pending for ${i.name}`} onClick={() => setDialog({ kind: "blocked", instanceId: i.id })}>
-                    <AlertIcon width={14} height={14} /> {pending[i.id]?.length} {pending[i.id]?.length === 1 ? "file" : "files"} pending
+                  <button type="button" className="mini-btn mini-warn" aria-label={tx(language, `${pending[i.id]?.length} files pending for ${i.name}`, `Archivos pendientes de ${i.name}: ${pending[i.id]?.length}`)} onClick={() => setDialog({ kind: "blocked", instanceId: i.id })}>
+                    <AlertIcon width={14} height={14} /> {tx(language, `Pending files: ${pending[i.id]?.length}`, `Pendientes: ${pending[i.id]?.length}`)}
                   </button>
                 )}
-              </div>
-            )}
+              <button type="button" className="icon-btn icon-play" aria-label={tx(language, `Play ${i.name}`, `Jugar ${i.name}`)} disabled={locked} onClick={() => void play(i.id)}>
+                <PlayIcon width={14} height={14} />
+              </button>
+            </div>
           </article>
         ))}
         <button type="button" className="gcard gcard-new enter" style={{ "--i": instances.length + 1 } as CSSProperties} onClick={() => setDialog({ kind: "create" })}>

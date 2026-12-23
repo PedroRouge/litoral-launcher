@@ -687,12 +687,13 @@ button.pcard:active { transform: scale(0.985); }
 .chip[data-on="true"] { color: #d4ff00; border-color: rgba(212, 255, 0, 0.55); }
 .cf-status[data-on="true"], .tag-pill[data-kind="release"], .ibar-steps li[data-state="now"] { color: #d4ff00; }
 /* Instance cards: calm by default, tools appear on hover or keyboard focus */
-.gcard-actions .icon-btn:not(.icon-play) { opacity: 0; transform: translateX(4px); transition: opacity 0.18s, transform 0.2s var(--ease), background 0.15s, color 0.15s; }
-.gcard:hover .gcard-actions .icon-btn, .gcard:focus-within .gcard-actions .icon-btn { opacity: 1; transform: none; }
-@media (hover: none) { .gcard-actions .icon-btn { opacity: 1; transform: none; } }
+.gcard-actions .icon-btn { opacity: 0.82; transition: opacity 0.18s, transform 0.18s var(--ease), background 0.15s, color 0.15s; }
+.gcard:hover .gcard-actions .icon-btn:not(:disabled), .gcard:focus-within .gcard-actions .icon-btn:not(:disabled) { opacity: 1; }
 .gcard { transition: border-color 0.2s, transform 0.25s var(--ease); }
 .gcard:hover { border-color: rgba(255, 255, 255, 0.24); }
-.gcard-foot { padding-top: 0; }
+.gcard-foot { padding-top: 0; margin-top: auto; align-items: center; min-height: 46px; }
+.gcard-foot .icon-play { margin-left: auto; flex: none; }
+.gcard-foot .mini-btn:not(.mini-warn) { padding: 0; border-color: transparent; }
 .mini-btn { background: transparent; padding-left: 0; }
 .mini-btn:hover { background: transparent; color: #d4ff00; }
 
@@ -795,5 +796,5 @@ button.pcard:active { transform: scale(0.985); }
 /* Six action buttons no longer fit beside the name: the name gets its own row, the buttons sit under it. */
 .gcard-body { flex-direction: column; align-items: stretch; gap: 6px; }
 .gcard-title { width: 100%; }
-.gcard-actions { flex-wrap: wrap; justify-content: flex-end; }
+.gcard-actions { justify-content: flex-start; margin-left: -8px; }
 .imod-h { margin: 14px 0 6px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }

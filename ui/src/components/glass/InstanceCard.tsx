@@ -1,12 +1,14 @@
 import type { CSSProperties } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { formatMods } from "../../lib/format";
+import { useLanguage } from "../../lib/language";
 import type { Instance } from "../../lib/types";
 import { PlayIcon } from "./Icons";
 import { Scene } from "./Scene";
 
 export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: number }) {
   const { select, play, launch } = useLauncher();
+  const { language } = useLanguage();
   const locked = launch.phase !== "idle";
   return (
     <div className="icard enter" style={{ "--i": index } as CSSProperties}>
@@ -16,7 +18,7 @@ export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: numb
         </div>
         <div className="icard-body">
           <strong title={inst.name}>{inst.name}</strong>
-          <span>v{inst.mcVersion}{formatMods(inst.loader, inst.modCount) && ` \u00b7 ${formatMods(inst.loader, inst.modCount)}`}</span>
+          <span>v{inst.mcVersion}{formatMods(inst.loader, inst.modCount, language) && ` \u00b7 ${formatMods(inst.loader, inst.modCount, language)}`}</span>
         </div>
       </button>
       <button
