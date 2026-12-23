@@ -278,10 +278,32 @@ pub async fn cf_import_manual_files(app: AppHandle, instance_id: String, dir: St
 /// Modrinth `.mrpack` import (no API key needed).
 #[tauri::command]
 pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -> CmdResult<ModpackInstallResult> {
-    if !path.trim().to_ascii_lowercase().ends_with(".mrpack") {
-        return Err("Pick a .mrpack file".into());
+    let lower = path.trim().to_ascii_lowercase();
+    if !lower.ends_with(".mrpack") && !lower.ends_with(".litoralpack") {
+        return Err("Pick a .mrpack or .litoralpack file".into());
     }
     bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
+}
+
+/// Exports an instance to one `.litoralpack` file. Worlds and personal data are left out unless asked for.
+#[tauri::command]
+pub async fn export_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    dest: String,
+    include_worlds: bool,
+    include_personal: bool,
+) -> CmdResult<crate::model::ExportSummary> {
+    ensure_stopped(&state, &instance_id)?;
+    let mut dest = dest.trim().to_string();
+    if dest.is_empty() {
+        return Err("Pick where to save the file".into());
+    }
+    if !dest.to_ascii_lowercase().ends_with(".litoralpack") {
+        dest.push_str(".litoralpack");
+    }
+    bridge::export_instance(&app, &instance_id, dest, include_worlds, include_personal).await
 }
 
 #[tauri::command]

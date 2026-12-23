@@ -739,3 +739,6 @@ button.pcard:active { transform: scale(0.985); }
 .imod-updates { display: grid; gap: 10px; margin-bottom: 12px; }
 .imod-updates .imod-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .imod-backups summary { cursor: pointer; padding: 4px 0; opacity: 0.85; }
+
+.check-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.check-row input { margin-top: 3px; }

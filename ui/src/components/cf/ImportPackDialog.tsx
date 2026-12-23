@@ -7,7 +7,7 @@ import { CheckIcon, ImportIcon } from "../glass/Icons";
 import { InstallBar } from "./InstallBar";
 import { Problems } from "./PackResult";
 
-/** Imports a Modrinth .mrpack into a new instance (no API key needed). */
+/** Imports a Modrinth .mrpack or a Litoral .litoralpack into a new instance (no API key needed). */
 export function ImportPackDialog({
   path, onClose, onBlocked,
 }: { path: string; onClose: () => void; onBlocked: (instanceId: string) => void }) {
@@ -37,7 +37,7 @@ export function ImportPackDialog({
   const canClose = phase !== "installing";
   return (
     <Dialog
-      title="Import modpack"
+      title="Import file"
       onClose={canClose ? onClose : () => undefined}
       footer={
         <>
@@ -65,7 +65,7 @@ export function ImportPackDialog({
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={file.replace(/\.mrpack$/i, "")}
+              placeholder={file.replace(/\.(mrpack|litoralpack)$/i, "")}
               aria-label="Instance name"
               maxLength={32}
               autoComplete="off"

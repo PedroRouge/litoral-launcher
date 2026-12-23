@@ -915,12 +915,52 @@ pub async fn cf_install_modpack(
 
 pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) -> Result<ModpackInstallResult, String> {
     let c = core(app);
+    // A `.litoralpack` (exported by this launcher) or a Modrinth `.mrpack`.
+    if path.to_ascii_lowercase().ends_with(".litoralpack") {
+        let r = with_install_progress(app, None, false, |tx| async move {
+            c.import_instance(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
+        })
+        .await?;
+        emit_done(app, Some(r.instance.id.clone()), "Instance imported");
+        return Ok(ModpackInstallResult {
+            pack_name: r.instance.name.clone(),
+            pack_version: String::new(),
+            installed: r.files,
+            total: r.files,
+            instance: to_model(&r.instance),
+            blocked_files: vec![],
+            failed_files: vec![],
+        });
+    }
     let r = with_install_progress(app, None, true, |tx| async move {
         c.install_mrpack(std::path::Path::new(&path), name.as_deref(), Some(tx)).await
     })
     .await?;
     emit_done(app, Some(r.instance.id.clone()), "Modpack imported");
     Ok(modpack_result(r))
+}
+
+pub async fn export_instance(
+    app: &AppHandle,
+    instance_id: &str,
+    dest: String,
+    include_worlds: bool,
+    include_personal: bool,
+) -> Result<crate::model::ExportSummary, String> {
+    let c = core(app);
+    let id = instance_id.to_string();
+    let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
+        c.export_instance(
+            &id,
+            std::path::Path::new(&dest),
+            launcher_core::curseforge::ExportOptions { include_worlds, include_personal },
+            Some(tx),
+        )
+        .await
+    })
+    .await?;
+    emit_done(app, Some(instance_id.to_string()), "Instance exported");
+    Ok(crate::model::ExportSummary { path: r.path.to_string_lossy().to_string(), files: r.files, bytes: r.bytes })
 }
 
 pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &str) -> Result<ManualImportResult, String> {

@@ -30,7 +30,9 @@ use crate::paths::Paths;
 use crate::util::write_atomic;
 use crate::LauncherCore;
 
+mod portable;
 mod updates;
+pub use portable::{ExportOptions, ExportSummary, ImportSummary};
 pub use updates::{ModBackupInfo, ModUpdate, ModUpdateOutcome, ModUpdateResult};
 
 /// The Litoral server's catalog proxy, used by everyone unless they bring their own CurseForge key.

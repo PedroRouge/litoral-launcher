@@ -14,6 +14,7 @@ import type {
   GameExit,
   GameLog,
   InstallProgress,
+  ExportSummary,
   InstalledMod,
   ModBackup,
   ModUpdate,
@@ -412,6 +413,8 @@ const mockBackend = {
   },
   pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
     window.prompt(`Browser preview: type a ${kind} path`, current),
+  saveAs: async (defaultName: string): Promise<string | null> => window.prompt("Browser preview: type a file path", defaultName),
+  exportInstance: async (_id: string, dest: string, _w: boolean, _p: boolean): Promise<ExportSummary> => ({ path: dest, files: 0, bytes: 0 }),
   friendsList: async (): Promise<FriendsState | null> => {
     if (!window.sessionStorage.getItem("mockLitoral")) return null;
     await new Promise((r) => setTimeout(r, 250));
@@ -545,6 +548,13 @@ const real = {
     });
     return typeof r === "string" ? r : null;
   },
+  saveAs: async (defaultName: string): Promise<string | null> => {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const r = await save({ defaultPath: defaultName, filters: [{ name: "Litoral instance", extensions: ["litoralpack"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
+    tauriInvoke<ExportSummary>("export_instance", { instanceId, dest, includeWorlds, includePersonal }),
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
   litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
   friendsList: () => tauriInvoke<FriendsState | null>("friends_list"),
@@ -639,6 +649,10 @@ export const ipc = {
   /** Native folder/file picker; null when cancelled. */
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
     backend().pick(kind, current, extensions)),
+  /** Native "save as" dialog for a .litoralpack; null when cancelled. */
+  saveAs: wrap((defaultName: string) => backend().saveAs(defaultName)),
+  exportInstance: wrap((instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
+    backend().exportInstance(instanceId, dest, includeWorlds, includePersonal)),
   litoralStatus: wrap(() => backend().litoralStatus()),
   /** PNG data URL of the signed-in account's skin, or null. */
   litoralSkin: wrap(() => backend().litoralSkin()),

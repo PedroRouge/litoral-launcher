@@ -247,7 +247,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;
@@ -255,4 +255,10 @@ export interface InstallProgress {
   /** 0..1 */
   progress: number;
   message: string;
+}
+
+export interface ExportSummary {
+  path: string;
+  files: number;
+  bytes: number;
 }
