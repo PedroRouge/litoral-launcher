@@ -67,6 +67,8 @@ interface LauncherCtx {
   addAccount: (name: string) => void;
   /** Signed-in Litoral account (null when signed out or not yet loaded). */
   litoral: LitoralAccount | null;
+  /** PNG data URL of the signed-in Litoral account's skin, for the profile head. */
+  litoralSkin: string | null;
   /** True when Play should use the Litoral account instead of the offline name. */
   useLitoral: boolean;
   chooseLitoral: (on: boolean) => void;
@@ -134,6 +136,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => prefs.loadSettings());
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
+  const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
   const [useLitoralPref, setUseLitoralPref] = useState<boolean>(() => prefs.loadUseLitoral());
   const [toast, setToast] = useState<Toast | null>(null);
   const [launchError, setLaunchError] = useState<LaunchError | null>(null);
@@ -417,6 +420,30 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // The skin is set on the website, so look again when the account changes and whenever the window regains focus.
+  useEffect(() => {
+    if (!litoral) {
+      setLitoralSkin(null);
+      return;
+    }
+    let alive = true;
+    let last = 0;
+    const load = () => {
+      if (Date.now() - last < 15_000) return;
+      last = Date.now();
+      ipc.litoralSkin().then((s) => alive && setLitoralSkin(s), () => undefined);
+    };
+    load();
+    const onFocus = () => document.visibilityState === "visible" && load();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [litoral]);
+
   const addAccount = useCallback((name: string) => {
     const clean = name.trim();
     if (!clean) return;
@@ -441,12 +468,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending],
   );
 

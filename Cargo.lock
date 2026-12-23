@@ -2197,6 +2197,7 @@ dependencies = [
 name = "litoral-launcher-app"
 version = "0.1.6"
 dependencies = [
+ "base64 0.22.1",
  "launcher-core",
  "serde",
  "serde_json",

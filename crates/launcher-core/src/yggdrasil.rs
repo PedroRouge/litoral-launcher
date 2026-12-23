@@ -208,6 +208,37 @@ pub async fn ensure_valid(http: &Client, account: &mut Account) -> Result<bool> 
     Ok(true)
 }
 
+/// The skin PNG of this account as the server publishes it, or `None` when none is set. The texture
+/// must be hosted by the same server as the account, and is capped in size, so a server cannot make
+/// the launcher fetch arbitrary addresses.
+pub async fn fetch_skin(http: &Client, account: &Account) -> Result<Option<Vec<u8>>> {
+    let root = Url::parse(&account.api_root).map_err(|_| Error::Invalid("the account server address is invalid".into()))?;
+    let url = root.join(&format!("sessionserver/session/minecraft/profile/{}", account.uuid)).map_err(|_| Error::Invalid("bad profile address".into()))?;
+    let resp = http.get(url).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let profile: Value = resp.json().await.map_err(|_| Error::auth("auth_server", "the server sent an invalid profile"))?;
+    let textures = profile["properties"]
+        .as_array()
+        .and_then(|props| props.iter().find(|p| p["name"] == "textures"))
+        .and_then(|p| p["value"].as_str())
+        .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    let Some(skin_url) = textures.as_ref().and_then(|t| t["textures"]["SKIN"]["url"].as_str()).and_then(|u| Url::parse(u).ok()) else {
+        return Ok(None);
+    };
+    if skin_url.scheme() != root.scheme() || skin_url.host_str() != root.host_str() || skin_url.port_or_known_default() != root.port_or_known_default() {
+        return Ok(None);
+    }
+    let resp = http.get(skin_url).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
+    if !resp.status().is_success() || resp.content_length().is_some_and(|n| n > 1024 * 1024) {
+        return Ok(None);
+    }
+    let bytes = resp.bytes().await.map_err(|_| Error::auth("auth_server", "the skin download was interrupted"))?;
+    Ok((bytes.len() <= 1024 * 1024 && bytes.starts_with(b"\x89PNG")).then(|| bytes.to_vec()))
+}
+
 /// Best effort: tells the server to forget this token. Failing (offline) must not stop a local sign-out.
 pub async fn revoke(http: &Client, account: &Account) {
     let _ = post(http, &account.api_root, "authserver/invalidate", json!({ "accessToken": account.access_token, "clientToken": account.client_token })).await;
@@ -412,6 +443,31 @@ mod tests {
         assert_eq!(resolve_api_root(&http, &format!("{}/plain", srv.base)).await.unwrap(), format!("{}/plain/", srv.base));
         // a server must not be able to bounce us onto cleartext http elsewhere
         assert!(resolve_api_root(&http, &format!("{}/evil", srv.base)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn skin_comes_from_the_profile_and_only_from_the_same_server() {
+        use base64::Engine;
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let png2 = png.clone();
+        let srv = start(move |r: &Req| {
+            let host = r.header("host").unwrap_or("").to_string();
+            let textures = |url: String| base64::engine::general_purpose::STANDARD.encode(json!({"textures": {"SKIN": {"url": url}}}).to_string());
+            match r.path.as_str() {
+                "/yggdrasil/sessionserver/session/minecraft/profile/710d7094d857474cb966a12fd9f760e0" => Resp::json(json!({"properties": [{"name": "textures", "value": textures(format!("http://{host}/skins/abc.png"))}]})),
+                "/yggdrasil/sessionserver/session/minecraft/profile/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" => Resp::json(json!({"properties": [{"name": "textures", "value": textures("http://evil.example/skins/abc.png".into())}]})),
+                "/yggdrasil/sessionserver/session/minecraft/profile/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" => Resp::json(json!({"properties": []})),
+                "/skins/abc.png" => Resp { status: 200, body: png2.clone(), headers: vec![] },
+                _ => Resp::status(404),
+            }
+        })
+        .await;
+        let http = http_client().unwrap();
+        let acct = |uuid: &str| Account { api_root: format!("{}/yggdrasil/", srv.base), name: "Steve".into(), uuid: uuid.into(), access_token: "A".into(), client_token: "C".into() };
+        assert_eq!(fetch_skin(&http, &acct("710d7094d857474cb966a12fd9f760e0")).await.unwrap(), Some(png));
+        assert_eq!(fetch_skin(&http, &acct("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).await.unwrap(), None, "foreign host is ignored");
+        assert_eq!(fetch_skin(&http, &acct("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")).await.unwrap(), None, "no skin set");
+        assert_eq!(fetch_skin(&http, &acct("cccccccccccccccccccccccccccccccc")).await.unwrap(), None, "unknown profile");
     }
 
     #[tokio::test]
