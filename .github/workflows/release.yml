@@ -1,0 +1,109 @@
+name: Release
+
+# Publishing a version: push a tag like v0.1.15 (git tag v0.1.15 && git push origin v0.1.15).
+# Same steps as scripts/release.ps1, run on GitHub. The version comes from the tag.
+# Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (the CURRENT updater key, the one whose public
+# key is in src-tauri/tauri.conf.json). A different key makes installed apps reject the update.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Set version from the tag
+        shell: pwsh
+        run: |
+          $Version = $env:TAG.TrimStart('v')
+          if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Tag '$env:TAG' is not vX.Y.Z" }
+          "VERSION=$Version" >> $env:GITHUB_ENV
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          foreach ($p in 'package.json', 'ui/package.json', 'src-tauri/tauri.conf.json') {
+            $t = [System.IO.File]::ReadAllText($p)
+            $n = [regex]::Replace($t, '("version"\s*:\s*)"[^"]*"', "`${1}`"$Version`"", 1)
+            [System.IO.File]::WriteAllText($p, $n, $utf8)
+          }
+          $t = [System.IO.File]::ReadAllText('Cargo.toml')
+          $n = [regex]::Replace($t, '(?m)(\[workspace\.package\][^\[]*?\nversion\s*=\s*)"[^"]*"', "`${1}`"$Version`"", 1)
+          [System.IO.File]::WriteAllText('Cargo.toml', $n, $utf8)
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix ui ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build and sign the updater installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing secret TAURI_SIGNING_PRIVATE_KEY.' }
+          npm run tauri build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build the setup window
+        shell: pwsh
+        run: |
+          cargo build --release -p litoral-installer --features custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Collect artifacts and write latest.json
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem 'target/release/bundle/nsis' -Filter "*_${env:VERSION}_x64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Installer for $env:VERSION not found." }
+          $sig = Get-Item "$($setup.FullName).sig" -ErrorAction SilentlyContinue
+          if (-not $sig) { throw "Signature for $($setup.Name) not found." }
+          $out = 'dist-installers'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $assetName = "Litoral-Launcher_${env:VERSION}_x64-setup.exe"
+          Copy-Item $setup.FullName "$out/$assetName" -Force
+          Copy-Item $sig.FullName "$out/$assetName.sig" -Force
+          Copy-Item 'target/release/litoral-installer.exe' "$out/Litoral-Launcher-Setup.exe" -Force
+          $latest = [ordered]@{
+            version   = $env:VERSION
+            notes     = "Litoral Launcher $env:VERSION"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = ([System.IO.File]::ReadAllText($sig.FullName)).Trim()
+                url       = "https://github.com/$env:REPO/releases/download/$env:TAG/$assetName"
+              }
+            }
+          }
+          [System.IO.File]::WriteAllText("$out/latest.json", (($latest | ConvertTo-Json -Depth 6) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Create the GitHub release
+        shell: pwsh
+        run: |
+          gh release create $env:TAG `
+            "dist-installers/Litoral-Launcher_${env:VERSION}_x64-setup.exe" `
+            "dist-installers/Litoral-Launcher_${env:VERSION}_x64-setup.exe.sig" `
+            "dist-installers/Litoral-Launcher-Setup.exe" `
+            "dist-installers/latest.json" `
+            --repo $env:REPO --title "Litoral Launcher $env:VERSION" --generate-notes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
