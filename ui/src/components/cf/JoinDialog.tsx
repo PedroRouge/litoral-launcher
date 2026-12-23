@@ -80,8 +80,10 @@ export function JoinDialog({ friend, onClose }: { friend: string; onClose: () =>
 
   const prepare = async (c: JoinCheck, instanceId: string | null) => {
     setStep({ at: "preparing" });
+    // Messages about the download name the instance that receives it.
+    const title = instances.find((i) => i.id === instanceId)?.name ?? c.manifest.name;
     try {
-      const done = await runInstall(c.manifest.name, instanceId === null, instanceId, () => ipc.friendJoinPrepare(c.manifest, instanceId));
+      const done = await runInstall(title, instanceId === null, instanceId, () => ipc.friendJoinPrepare(c.manifest, instanceId));
       addPending(done.instanceId, done.blockedFiles);
       if (!open.current) return;
       if (done.blockedFiles.length + done.failedFiles.length + done.unavailable.length > 0) setStep({ at: "pending", done });
@@ -101,6 +103,8 @@ export function JoinDialog({ friend, onClose }: { friend: string; onClose: () =>
   // The instance may have been deleted while the dialog was open.
   const usable = candidate && instances.some((i) => i.id === candidate.instanceId) ? candidate : null;
   const left = step.at === "pending" ? pending[step.done.instanceId]?.length ?? 0 : 0;
+  // Files handled by hand since the download ended no longer count.
+  const missing = step.at === "pending" ? left + step.done.failedFiles.length + step.done.unavailable.length : 0;
 
   return (
     <Dialog
@@ -120,7 +124,7 @@ export function JoinDialog({ friend, onClose }: { friend: string; onClose: () =>
             </Button>
           )}
           {step.at === "pending" && left > 0 && <Button onClick={() => setByHand(step.done.instanceId)}>{t("Download by hand", "Descargar a mano")}</Button>}
-          {step.at === "pending" && <Button variant="primary" disabled={busyGame} onClick={() => void enter(step.done.instanceId)}>{t("Join anyway", "Entrar igual")}</Button>}
+          {step.at === "pending" && <Button variant="primary" disabled={busyGame} onClick={() => void enter(step.done.instanceId)}>{missing > 0 ? t("Join anyway", "Entrar igual") : t("Join", "Entrar")}</Button>}
         </>
       }
     >
@@ -169,8 +173,10 @@ export function JoinDialog({ friend, onClose }: { friend: string; onClose: () =>
 
       {step.at === "pending" && (
         <>
-          <p className="notice notice-warn join-status" role="status">
-            {t("The instance is ready, but some files are still missing. The game may not let you in without them.", "La instancia está lista, pero faltan archivos. Sin ellos puede que no te deje entrar.")}
+          <p className={`notice ${missing > 0 ? "notice-warn" : "notice-ok"} join-status`} role="status">
+            {missing > 0
+              ? t("The instance is ready, but some files are still missing. The game may not let you in without them.", "La instancia está lista, pero faltan archivos. Sin ellos puede que no te deje entrar.")
+              : t("The instance is ready.", "La instancia está lista.")}
           </p>
           <Names title={t(`To download by hand (${left})`, `Para descargar a mano (${left})`)} names={(pending[step.done.instanceId] ?? []).map((f) => f.name)} />
           <Names title={t("Failed to download", "No se pudieron descargar")} names={step.done.failedFiles.map((f) => f.name)} />
