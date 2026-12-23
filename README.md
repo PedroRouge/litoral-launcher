@@ -81,6 +81,10 @@ Updates are signed with a Tauri minisign key. The public key is in `src-tauri/ta
 
 The script bumps the version, builds the signed installer, generates `latest.json` and creates the GitHub release. Use `-DryRun` to build everything without uploading.
 
+## Code signing policy
+
+See the [code signing policy](https://litoral-launcher-api.pedrorouge2022.workers.dev/code-signing) and the [privacy policy](https://litoral-launcher-api.pedrorouge2022.workers.dev/privacy).
+
 ## License
 
 Litoral Launcher is open source under the [MIT License](LICENSE).

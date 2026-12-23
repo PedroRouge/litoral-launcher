@@ -215,3 +215,9 @@ code { font: 500 .875rem ui-monospace, "Cascadia Mono", monospace; background: v
 .small { font-size: .875rem; }
 .danger { border-color: rgba(255,59,0,.35); }
 input[readonly] { color: var(--ink-2); }
+
+.doc { max-width: 68ch; margin: 0 auto; padding: clamp(32px, 7vw, 80px) 20px 64px; line-height: 1.65; overflow-wrap: break-word; }
+.doc h1 { font-size: clamp(2.5rem, 9vw, 4.5rem); margin: 24px 0; }
+.doc h2 { margin: 32px 0 8px; font-size: 1.25rem; }
+.doc a, .legal a { color: var(--ink); text-underline-offset: 3px; }
+.legal a { display: inline-block; padding: 7px 0; }
