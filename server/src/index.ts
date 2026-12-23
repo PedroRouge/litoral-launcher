@@ -3,6 +3,7 @@ import { authenticate, changePassword, deleteAccount, login, logout, register, u
 import * as cf from "./cf";
 import { download } from "./download";
 import * as friends from "./friends";
+import * as gameInvites from "./gameinvites";
 import * as skins from "./skins";
 import * as yggdrasil from "./yggdrasil";
 import { ApiError, type Env, json } from "./util";
@@ -27,7 +28,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/");
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/");
   const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
@@ -44,6 +45,10 @@ async function route(req: Request, env: Env): Promise<Response> {
   a = /^\/v1\/admin\/users\/([A-Za-z0-9_]{3,16})\/reset-password$/.exec(pathname);
   if (a && m === "POST") return admin.resetPassword(env, user, a[1]!);
   if (pathname === "/v1/me" && m === "DELETE") return deleteAccount(req, env, user);
+  if (pathname === "/v1/game-invites" && m === "POST") return gameInvites.create(req, env, user);
+  if (pathname === "/v1/game-invites" && m === "GET") return gameInvites.listMine(env, user);
+  const gi = /^\/v1\/game-invites\/(\d+)$/.exec(pathname);
+  if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
   if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user);
   if (pathname === "/v1/friends" && m === "GET") return friends.list(env, user);
   if (pathname === "/v1/friends/requests" && m === "POST") return friends.request(req, env, user);
