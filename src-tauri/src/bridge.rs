@@ -840,7 +840,7 @@ pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &st
 /// and gives the port the game shows; this opens the tunnel and returns the address friends use.
 pub async fn world_share(app: &AppHandle, port: u16) -> Result<String, String> {
     let shared = app.state::<AppState>().ingame.clone();
-    crate::ingame::open_world(app, &shared, port).await.map_err(|r| {
+    crate::ingame::open_world(app, &shared, port, true).await.map_err(|r| {
         let code = r.body["error"].as_str().unwrap_or("failed").to_string();
         let msg = r.body["message"].as_str().unwrap_or("The tunnel could not be opened.").to_string();
         format!("{code}: {msg}")
