@@ -8,7 +8,7 @@ import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
-function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
+export function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
   const code = raw.split(":")[0]?.trim();
   const detail = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
@@ -66,7 +66,7 @@ export function SkinHead({ name, size = 36 }: { name: string; size?: number }) {
   );
 }
 
-const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
+export const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const { accounts, setAccount, addAccount, litoral, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
@@ -224,8 +224,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 export function Sidebar() {
   const { view, setView, accounts, launch, litoral, useLitoral } = useLauncher();
   const { language } = useLanguage();
-  // First run with no account at all: show where to sign in or pick a name.
-  const [open, setOpen] = useState(() => !accounts.active && !useLitoral);
+  const [open, setOpen] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
   const profileBtn = useRef<HTMLButtonElement>(null);
   const close = useCallback((refocus = true) => {
