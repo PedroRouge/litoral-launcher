@@ -1,31 +1,40 @@
+import { tx, useLanguage } from "../../lib/language";
 import type { InstallProgress, InstallStage } from "../../lib/types";
 
-const STAGE_LABEL: Record<InstallStage, string> = {
-  pack: "Downloading pack",
-  instance: "Creating instance",
-  mods: "Installing mods",
-  overrides: "Applying overrides",
-  update: "Updating",
-  export: "Exporting",
-  import: "Importing",
-  done: "Finishing up",
+const STAGE_LABEL: Record<InstallStage, [string, string]> = {
+  pack: ["Downloading pack", "Descargando el modpack"],
+  instance: ["Creating instance", "Creando la instancia"],
+  mods: ["Installing mods", "Instalando mods"],
+  overrides: ["Applying overrides", "Aplicando archivos del modpack"],
+  update: ["Updating", "Actualizando"],
+  export: ["Exporting", "Exportando"],
+  import: ["Importing", "Importando"],
+  done: ["Finishing up", "Terminando"],
 };
 
-const STEPS: Array<{ id: "pack" | "mods" | "overrides"; label: string }> = [
-  { id: "pack", label: "Downloading pack" },
-  { id: "mods", label: "Mods" },
-  { id: "overrides", label: "Applying overrides" },
+const STEPS: Array<{ id: "pack" | "mods" | "overrides"; label: [string, string] }> = [
+  { id: "pack", label: STAGE_LABEL.pack },
+  { id: "mods", label: ["Mods", "Mods"] },
+  { id: "overrides", label: STAGE_LABEL.overrides },
 ];
+
+/** The backend reports progress in English ("Downloading mods 3/10"); file names pass through untouched. */
+const esMessage = (m: string) =>
+  m.replace("Resolving mod files", "Buscando los archivos de los mods").replace("Applying pack files", "Aplicando archivos del modpack").replace(/^Installing Java/, "Instalando Java").replace(/^(Downloading|Verifying) (modpack|mods|pack files|files)/, (_, verb: string, what: string) =>
+    `${verb === "Downloading" ? "Descargando" : "Verificando"} ${({ modpack: "modpack", mods: "mods", "pack files": "archivos del modpack", files: "archivos" } as Record<string, string>)[what]}`);
 
 const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, update: 1, export: 1, import: 1, done: 3 };
 
 /** Global progress for a pack/mod install. The value is monotonic: the provider never lets it go back. */
-export function InstallBar({ progress, steps = false, idleLabel = "Starting" }: { progress: InstallProgress | null; steps?: boolean; idleLabel?: string }) {
+export function InstallBar({ progress, steps = false, idleLabel }: { progress: InstallProgress | null; steps?: boolean; idleLabel?: string }) {
   const pct = Math.round((progress?.progress ?? 0) * 100);
-  const label = progress ? STAGE_LABEL[progress.stage] : idleLabel;
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const label = progress ? t(...STAGE_LABEL[progress.stage]) : idleLabel ?? t("Starting", "Empezando");
+  const message = progress?.message ? (language === "es" ? esMessage(progress.message) : progress.message) : t("Preparing", "Preparando");
   const at = progress ? ORDER[progress.stage] : -1;
   return (
-    <div className="ibar" role="group" aria-label="Install progress">
+    <div className="ibar" role="group" aria-label={t("Install progress", "Progreso de la instalación")}>
       <div className="ibar-top">
         <b>{label}</b>
         <span>{pct}%</span>
@@ -40,13 +49,13 @@ export function InstallBar({ progress, steps = false, idleLabel = "Starting" }: 
       >
         <i style={{ width: `${pct}%` }} />
       </div>
-      <p className="ibar-msg">{progress?.message ?? "Preparing"}</p>
+      <p className="ibar-msg">{message}</p>
       <span className="sr-only" role="status">{label}</span>
       {steps && (
-        <ol className="ibar-steps" aria-label="Install steps">
+        <ol className="ibar-steps" aria-label={t("Install steps", "Pasos de la instalación")}>
           {STEPS.map((s, i) => (
             <li key={s.id} data-state={at > i ? "done" : at === i ? "now" : "next"} aria-current={at === i ? "step" : undefined}>
-              {s.label}
+              {t(...s.label)}
             </li>
           ))}
         </ol>

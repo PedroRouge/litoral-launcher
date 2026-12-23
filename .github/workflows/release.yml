@@ -1,18 +1,21 @@
 name: Release
 
-# Same steps as scripts/release.ps1, triggered by pushing a tag such as v0.2.0.
-# The version comes from the tag. An annotated tag's message becomes the release notes.
+# Same steps as scripts/release.ps1. Runs when the version in src-tauri/tauri.conf.json changes on main
+# (tag and release are created here) or when a tag such as v0.2.0 is pushed by hand.
+# The version comes from the tag or from tauri.conf.json. An annotated tag's message becomes the release notes.
 # Authenticode signing (scripts/sign-file.ps1) is not configured here.
 
 on:
   push:
+    branches: [main]
+    paths: ['src-tauri/tauri.conf.json']
     tags: ['v*']
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +32,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $tag = $env:GITHUB_REF_NAME }
+          else { $tag = 'v' + (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version }
           if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Tag '$tag' is not vX.Y.Z." }
           # A release that already has files is done (scripts/release.ps1 made it). One created by hand on
           # the GitHub website has none: build and attach the files to it instead of creating another.
@@ -40,6 +44,7 @@ jobs:
           $present = if ($assets -ge 0) { 'true' } else { 'false' }
           if ($exists -eq 'true') { Write-Host "::notice::Release $tag already has its files, nothing to do." }
           "RELEASE_PRESENT=$present" >> $env:GITHUB_ENV
+          "TAG=$tag" >> $env:GITHUB_ENV
           "VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
           "RELEASE_EXISTS=$exists" >> $env:GITHUB_ENV
           exit 0
@@ -95,14 +100,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:VERSION
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:TAG
           $repo = $env:GITHUB_REPOSITORY
 
-          # checkout can leave the tag as lightweight: fetch the real object to read its message.
-          git fetch --force origin "+refs/tags/${tag}:refs/tags/${tag}"
           $notes = ''
-          if ((git cat-file -t "refs/tags/$tag") -eq 'tag') {
-            $notes = ((git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' $tag) -join "`n").Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            # checkout can leave the tag as lightweight: fetch the real object to read its message.
+            git fetch --force origin "+refs/tags/${tag}:refs/tags/${tag}"
+            if ((git cat-file -t "refs/tags/$tag") -eq 'tag') {
+              $notes = ((git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' $tag) -join "`n").Trim()
+            }
           }
           if (-not $notes) { $notes = "Litoral Launcher $version" }
 
@@ -141,6 +148,7 @@ jobs:
             gh release edit $tag --repo $repo --title "Litoral Launcher $version" --draft=false --latest
           }
           else {
-            gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo --verify-tag --title "Litoral Launcher $version" --notes $notes
+            $from = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('--verify-tag') } else { @('--target', $env:GITHUB_SHA) }
+            gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo @from --title "Litoral Launcher $version" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }

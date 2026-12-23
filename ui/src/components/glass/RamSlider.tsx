@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { CSSProperties } from "react";
 import { formatGb } from "../../lib/format";
+import { tx, useLanguage } from "../../lib/language";
 import { RAM_MIN_MB, RAM_STEP_MB, ramCapMb } from "../../lib/ram";
 
 interface Props {
@@ -15,8 +16,9 @@ interface Props {
  * The track spans the whole system memory. The thumb stops at total minus a 2 GB
  * reserve; the hatched tail marks the part left to the system.
  */
-export function RamSlider({ valueMb, totalMb, disabled, title = "RAM Slider", onChange }: Props) {
+export function RamSlider({ valueMb, totalMb, disabled, title, onChange }: Props) {
   const id = useId();
+  const { language } = useLanguage();
   const cap = ramCapMb(totalMb);
   const total = Math.max(cap, Math.floor(totalMb / 1024) * 1024);
   const v = Math.min(Math.max(valueMb, RAM_MIN_MB), cap);
@@ -28,9 +30,9 @@ export function RamSlider({ valueMb, totalMb, disabled, title = "RAM Slider", on
     <div className="ram">
       <div className="ram-head">
         <label htmlFor={id}>
-          {title}: <b>{formatGb(v)}</b>
+          {title ?? tx(language, "Memory", "Memoria")}: <b>{formatGb(v)}</b>
         </label>
-        <span className="ram-max" title="Total system memory">{formatGb(total)}</span>
+        <span className="ram-max" title={tx(language, "Total system memory", "Memoria total del sistema")}>{formatGb(total)}</span>
       </div>
       <div className="ram-track" style={{ "--usable": `${usable}%` } as CSSProperties}>
         <input
@@ -51,7 +53,7 @@ export function RamSlider({ valueMb, totalMb, disabled, title = "RAM Slider", on
       </div>
       {hasReserve && (
         <p id={`${id}-note`} className="sr-only">
-          Maximum {formatGb(cap)}. The last {formatGb(total - cap)} stay free for the system.
+          {tx(language, `Maximum ${formatGb(cap)}. The last ${formatGb(total - cap)} stay free for the system.`, `Máximo ${formatGb(cap)}. Los últimos ${formatGb(total - cap)} quedan libres para el sistema.`)}
         </p>
       )}
     </div>

@@ -318,8 +318,8 @@ export function InstancesView() {
             {(i.loader !== "vanilla" || (pending[i.id]?.length ?? 0) > 0) && (
               <div className="gcard-foot">
                 {i.loader !== "vanilla" && (
-                  <button type="button" className="mini-btn" aria-label={`Installed mods in ${i.name}`} onClick={() => setDialog({ kind: "mods", inst: i })}>
-                    <ModsIcon width={14} height={14} /> Installed mods
+                  <button type="button" className="mini-btn" aria-label={tx(language, `Installed mods in ${i.name}`, `Mods instalados en ${i.name}`)} onClick={() => setDialog({ kind: "mods", inst: i })}>
+                    <ModsIcon width={14} height={14} /> {tx(language, "Installed mods", "Mods instalados")}
                   </button>
                 )}
                 {(pending[i.id]?.length ?? 0) > 0 && (

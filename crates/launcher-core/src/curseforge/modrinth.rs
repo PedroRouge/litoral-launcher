@@ -278,7 +278,7 @@ impl LauncherCore {
             let url = file["url"].as_str().unwrap_or("").to_string();
             self.cf.check_cdn(&url, MR_HOSTS)?;
             let target = game_dir.join(folder).join(&mv.file_name);
-            let name = if auto { pid.clone() } else { self.mr_title(&pid).await.unwrap_or_else(|| pid.clone()) };
+            let name = self.mr_title(&pid).await.unwrap_or_else(|| pid.clone());
             placed.push((
                 MrInstalled { project_id: pid.clone(), version_id: mv.id.clone(), name, file_name: mv.file_name.clone(), folder: folder.into(), auto_dependency: auto },
                 DownloadTask { url, path: target, sha1: file["hashes"]["sha1"].as_str().map(str::to_string), size: file["size"].as_u64().filter(|s| *s > 0) },

@@ -288,7 +288,7 @@ export function ModsView() {
       {search.status === "ready" && search.projects.length > 0 && (
         <>
           <p className="cf-count" role="status">
-            Showing {search.projects.length} of {search.total.toLocaleString("en-US")} {noun}
+            {t("Showing", "Mostrando")} {search.projects.length} {t("of", "de")} {search.total.toLocaleString(language === "es" ? "es-AR" : "en-US")} {noun}
           </p>
           <div className="pgrid">
             {search.projects.map((p, n) => (
