@@ -44,6 +44,8 @@ pub use jvm_flags::{build_flags, JvmPreset};
 pub use loader::LoaderVersion;
 pub use launch::{ExitInfo, LogLine, LogStream, LogTx, RunningGame};
 pub use manifest::VersionEntry;
+/// Litoral's own tunnel (host side); `tunnel` keeps the playit.gg alternative.
+pub use litoral_relay::client as relay;
 pub use paths::Paths;
 pub use system::total_ram_mb;
 

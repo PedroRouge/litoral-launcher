@@ -10,6 +10,10 @@ export interface Env {
   YGG_PUBLIC_KEY?: string;
   /** Secret: CurseForge API key, used only by the /cf proxy so players never need their own. */
   CURSEFORGE_API_KEY?: string;
+  /** Secret shared with the relay program; signs the short-lived tickets of POST /v1/relay/ticket. */
+  RELAY_SECRET?: string;
+  /** Public host:port of the relay's control port, handed to the launcher with each ticket. */
+  RELAY_ADDR?: string;
 }
 
 export class ApiError extends Error {

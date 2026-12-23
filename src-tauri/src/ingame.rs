@@ -27,6 +27,8 @@ const STATE_TTL: Duration = Duration::from_secs(8);
 #[derive(Default)]
 pub struct Shared {
     daemon: Mutex<Option<RunningDaemon>>,
+    /// Litoral's own tunnel, tried before playit.gg.
+    relay: Mutex<Option<launcher_core::relay::RelayTunnel>>,
     cached: Mutex<Option<(Instant, Value)>>,
     /// Tunnel approval in progress: (code, page the player opens).
     claim: Mutex<Option<(String, String)>>,
@@ -46,6 +48,9 @@ pub async fn start(app: AppHandle, shared: Arc<Shared>) -> Result<LocalApi, Stri
 pub fn stop(shared: &Shared) {
     if let Some(d) = lock(&shared.daemon).take() {
         d.stop();
+    }
+    if let Some(r) = lock(&shared.relay).take() {
+        r.stop();
     }
     *lock(&shared.cached) = None;
 }
@@ -160,12 +165,18 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     if !(1024..=65535).contains(&port) {
         return Err(ApiResponse::error(400, "bad_port", "That is not a valid port."));
     }
-    if account(app).await.is_none() {
+    let Some(acct) = account(app).await else {
         return Err(ApiResponse::error(401, "signed_out", "Sign in with your Litoral account in the launcher."));
-    }
+    };
     let _one_at_a_time = shared.share_gate.lock().await;
     let core = app.state::<LauncherCore>().inner().clone();
     let api = core.playit();
+
+    // Litoral's own relay first (no browser step); playit.gg stays as the alternative.
+    match open_relay(app, shared, &acct, port).await {
+        Ok(address) => return Ok(address),
+        Err(why) => events::emit_log(app, format!("[tunnel] Litoral relay not used ({why}); trying playit.gg"), LogLevel::Info),
+    }
 
     if !tunnel::is_linked(core.paths()).await {
         link(app, &core, &api, shared, wait_for_link).await?;
@@ -192,6 +203,30 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
         .map_err(|e| ApiResponse::error(502, "tunnel_failed", &e.to_string()))?;
     events::emit_log(app, format!("[tunnel] Your world is open at {}", t.address), LogLevel::Info);
     Ok(t.address)
+}
+
+/// Opens (or re-points) the tunnel through the Litoral relay. The error text says why it was not used.
+async fn open_relay(app: &AppHandle, shared: &Shared, acct: &yggdrasil::Account, port: u16) -> Result<String, String> {
+    use std::sync::Arc;
+    let http = yggdrasil::http_client().map_err(|e| e.to_string())?;
+    let (_, relay_addr) = friends::relay_ticket(&http, acct).await.map_err(|e| e.to_string())?;
+    // A previous tunnel (maybe for another port) is closed first.
+    if let Some(old) = lock(&shared.relay).take() {
+        old.stop();
+    }
+    let acct2 = acct.clone();
+    let tickets: launcher_core::relay::TicketSource = Arc::new(move || {
+        let (http, a) = (yggdrasil::http_client(), acct2.clone());
+        Box::pin(async move {
+            let http = http.map_err(|e| e.to_string())?;
+            friends::relay_ticket(&http, &a).await.map(|(t, _)| t).map_err(|e| e.to_string())
+        })
+    });
+    let t = launcher_core::relay::RelayTunnel::open(&relay_addr, tickets, port).await?;
+    let address = t.address().to_string();
+    *lock(&shared.relay) = Some(t);
+    events::emit_log(app, format!("[tunnel] Your world is open at {address} (Litoral relay)"), LogLevel::Info);
+    Ok(address)
 }
 
 /// First use: the player approves the tunnel program once, in the browser (a free playit.gg account).

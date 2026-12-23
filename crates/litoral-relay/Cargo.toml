@@ -1,0 +1,26 @@
+[package]
+name = "litoral-relay"
+description = "Public relay for Litoral Launcher worlds: the Minecraft server stays on the host's PC, only the connection is relayed."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["server"]
+# The relay program itself. The launcher only needs the client.
+server = ["dep:hmac"]
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+getrandom = "0.2"
+tracing = { workspace = true }
+hmac = { version = "0.12", optional = true }
+
+[[bin]]
+name = "litoral-relay"
+path = "src/main.rs"
+required-features = ["server"]
