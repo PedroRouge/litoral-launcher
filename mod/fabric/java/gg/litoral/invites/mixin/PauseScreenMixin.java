@@ -1,10 +1,6 @@
 package gg.litoral.invites.mixin;
 
-import gg.litoral.invites.Bridge;
-import gg.litoral.invites.InviteScreen;
-import gg.litoral.invites.Text;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
+import gg.litoral.invites.Hooks;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -21,9 +17,6 @@ public abstract class PauseScreenMixin extends Screen {
 
     @Inject(method = "init", at = @At("RETURN"))
     private void litoral$addInviteButton(CallbackInfo ci) {
-        Minecraft mc = Minecraft.getInstance();
-        if (!Bridge.available() || mc.getSingleplayerServer() == null) return;
-        this.addRenderableWidget(Button.builder(Component.literal(Text.t("Invite friends", "Invitar amigos")),
-                b -> mc.setScreen(new InviteScreen(this))).bounds(this.width - 112, this.height - 28, 104, 20).build());
+        Hooks.pause(this, this::addRenderableWidget);
     }
 }

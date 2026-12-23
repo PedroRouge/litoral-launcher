@@ -67,7 +67,7 @@ public class InviteScreen extends Screen {
         List<State.Invite> invites = State.invites();
         for (int i = 0; i < Math.min(2, invites.size()); i++) {
             State.Invite inv = invites.get(i);
-            addRenderableWidget(Button.builder(Component.literal(Text.t("Join", "Unirse")), b -> LitoralInvites.join(inv)).bounds(cx + 56, iy, 64, 20).build());
+            addRenderableWidget(Button.builder(Component.literal(Text.t("Join", "Unirse")), b -> Core.join(inv)).bounds(cx + 56, iy, 64, 20).build());
             iy += 24;
         }
         addRenderableWidget(Button.builder(Component.literal(Text.t("Close", "Cerrar")), b -> onClose()).bounds(cx - 50, this.height - 28, 100, 20).build());

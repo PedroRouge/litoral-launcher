@@ -1,10 +1,6 @@
 package gg.litoral.invites.mixin;
 
-import gg.litoral.invites.Bridge;
-import gg.litoral.invites.InviteScreen;
-import gg.litoral.invites.Text;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
+import gg.litoral.invites.Hooks;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
@@ -21,8 +17,6 @@ public abstract class TitleScreenMixin extends Screen {
 
     @Inject(method = "init", at = @At("RETURN"))
     private void litoral$addFriendsButton(CallbackInfo ci) {
-        if (!Bridge.available()) return;
-        this.addRenderableWidget(Button.builder(Component.literal(Text.t("Friends", "Amigos")),
-                b -> Minecraft.getInstance().setScreen(new InviteScreen(this))).bounds(this.width - 84, this.height - 36, 76, 20).build());
+        Hooks.title(this, this::addRenderableWidget);
     }
 }
