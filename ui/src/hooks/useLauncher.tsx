@@ -70,6 +70,8 @@ interface LauncherCtx {
   litoral: LitoralAccount | null;
   /** PNG data URL of the signed-in Litoral account's skin, for the profile head. */
   litoralSkin: string | null;
+  /** Unread chat messages across all friends (0 when signed out). */
+  chatUnread: number;
   /** Reloads the skin shown in the profile head (after changing it in the launcher). */
   refreshSkin: () => void;
   /** Friends of the signed-in Litoral account; null until loaded or when signed out. */
@@ -144,6 +146,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
+  const [chatUnread, setChatUnread] = useState(0);
+  const seenChat = useRef<Record<string, number>>({});
   const [friends, setFriends] = useState<FriendsState | null>(null);
   const [useLitoralPref, setUseLitoralPref] = useState<boolean>(() => prefs.loadUseLitoral());
   const [toast, setToast] = useState<Toast | null>(null);
@@ -434,6 +438,35 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // New chat messages: checked every 20 s while signed in, with a toast when a friend writes something new.
+  useEffect(() => {
+    if (!litoral) {
+      setChatUnread(0);
+      seenChat.current = {};
+      return;
+    }
+    let alive = true;
+    let first = true;
+    const check = () =>
+      ipc.chatUnread().then(
+        (list) => {
+          if (!alive) return;
+          setChatUnread(list.reduce((n, u) => n + u.count, 0));
+          if (!first) {
+            for (const u of list) {
+              if (u.lastId > (seenChat.current[u.username] ?? 0)) flash(`${u.username}: ${u.count === 1 ? "1 new message" : `${u.count} new messages`}`);
+            }
+          }
+          for (const u of list) seenChat.current[u.username] = Math.max(seenChat.current[u.username] ?? 0, u.lastId);
+          first = false;
+        },
+        () => undefined,
+      );
+    void check();
+    const timer = window.setInterval(check, 20_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [litoral, flash]);
+
   const refreshSkin = useCallback(() => {
     ipc.litoralSkin().then(setLitoralSkin, () => undefined);
   }, []);
@@ -515,12 +548,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending],
   );
 

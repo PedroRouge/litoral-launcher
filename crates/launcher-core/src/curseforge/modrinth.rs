@@ -318,6 +318,46 @@ impl LauncherCore {
         Ok(MrInstallResult { installed, failed_files: failed })
     }
 
+    /// Deletes a tracked Modrinth file and forgets it. Other mods that need it may stop loading.
+    pub async fn mr_remove(&self, instance_id: &str, project: &str) -> Result<MrInstalled> {
+        if !ident_ok(project) {
+            return Err(Error::Invalid("bad Modrinth project id".into()));
+        }
+        instance::get(&self.paths, instance_id).await?;
+        let _g = self.cf.inner.state_lock.lock().await;
+        let path = state_path(&self.paths, instance_id)?;
+        let mut state: MrState = read_state(&path).await;
+        let i = state.mods.iter().position(|m| m.project_id == project).ok_or_else(|| Error::NotFound(format!("Modrinth project {project} in this instance")))?;
+        let m = state.mods.remove(i);
+        if valid_folder(&m.folder) && safe_file_name(&m.file_name).is_ok() {
+            let f = self.paths.game_dir(instance_id)?.join(&m.folder).join(&m.file_name);
+            if let Err(e) = tokio::fs::remove_file(&f).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e.into());
+                }
+            }
+        }
+        write_state(&path, &state).await?;
+        Ok(m)
+    }
+
+    /// Tracked Modrinth files with a newer compatible release, as `(installed, newest)`.
+    pub async fn mr_check_updates(&self, instance_id: &str) -> Result<Vec<(MrInstalled, MrVersion)>> {
+        let inst = instance::get(&self.paths, instance_id).await?;
+        let loader = (inst.loader != Loader::Vanilla).then(|| inst.loader.to_string().to_ascii_lowercase());
+        let mut out = Vec::new();
+        for m in self.mr_list_installed(instance_id).await? {
+            let l = if m.folder == "mods" { loader.as_deref() } else { None };
+            let Ok(list) = self.mr_versions_raw(&m.project_id, Some(&inst.mc_version), l).await else { continue };
+            if let Some(newest) = best(&list).and_then(parse_version) {
+                if newest.id != m.version_id && newest.release_type == ReleaseType::Release {
+                    out.push((m, newest));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     async fn mr_title(&self, project: &str) -> Option<String> {
         self.mr_get(&format!("/project/{project}")).await.ok().and_then(|v| v["title"].as_str().map(str::to_string))
     }
@@ -435,6 +475,33 @@ mod tests {
         let rp = core.mr_install(&van.id, "AAAA", Some("va1"), CfKind::ResourcePacks, None).await;
         // version lookup by id is not in the mock: surfaces as a clean error, not a panic
         assert!(rp.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn removes_and_updates_tracked_files() {
+        let cell = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let c2 = cell.clone();
+        let (core, srv, dir) = core(move |r| api_for(c2.lock().unwrap().clone())(r)).await;
+        *cell.lock().unwrap() = srv.base.clone();
+        let inst = core.create_instance("t", "1.21.1", Loader::Fabric, Some(4096)).await.unwrap();
+        core.mr_install(&inst.id, "AAAA", Some("va1"), CfKind::Mods, None).await.ok();
+        // a file installed from an older release is reported as updatable (the mock's newest release is "va1")
+        let mut st: MrState = read_state(&state_path(core.paths(), &inst.id).unwrap()).await;
+        st.mods.push(MrInstalled { project_id: "BBBB".into(), version_id: "old".into(), name: "Fabric API".into(), file_name: "fabric-api.jar".into(), folder: "mods".into(), auto_dependency: false });
+        write_state(&state_path(core.paths(), &inst.id).unwrap(), &st).await.unwrap();
+        let ups = core.mr_check_updates(&inst.id).await.unwrap();
+        assert_eq!(ups.iter().map(|(m, v)| (m.project_id.as_str(), v.id.as_str())).collect::<Vec<_>>(), vec![("BBBB", "vb1")]);
+
+        let mods = core.paths().game_dir(&inst.id).unwrap().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("fabric-api.jar"), b"x").unwrap();
+        let gone = core.mr_remove(&inst.id, "BBBB").await.unwrap();
+        assert_eq!(gone.file_name, "fabric-api.jar");
+        assert!(!mods.join("fabric-api.jar").exists());
+        assert!(core.mr_list_installed(&inst.id).await.unwrap().iter().all(|m| m.project_id != "BBBB"));
+        assert!(core.mr_remove(&inst.id, "BBBB").await.is_err(), "already gone");
+        assert!(core.mr_remove(&inst.id, "../x").await.is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

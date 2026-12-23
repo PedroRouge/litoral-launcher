@@ -389,3 +389,17 @@ pub struct MrInstallOut {
     pub installed: Vec<String>,
     pub failed: Vec<String>,
 }
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MrInstalledOut {
+    pub project_id: String,
+    pub version_id: String,
+    pub name: String,
+    pub file_name: String,
+    pub folder: String,
+    pub auto_dependency: bool,
+    /// Newest compatible release, when it differs from the installed one.
+    pub update_version_id: Option<String>,
+    pub update_name: Option<String>,
+}

@@ -1250,3 +1250,30 @@ pub async fn skin_remove(app: &AppHandle) -> Result<(), String> {
     let http = yggdrasil::http_client().map_err(err)?;
     launcher_core::friends::skin_remove(&http, &a).await.map_err(err)
 }
+
+/// Tracked Modrinth files of an instance, each flagged with its newer release when there is one.
+pub async fn mr_list_installed(app: &AppHandle, instance_id: &str, check_updates: bool) -> Result<Vec<crate::model::MrInstalledOut>, String> {
+    let c = core(app);
+    let list = c.mr_list_installed(instance_id).await.map_err(err)?;
+    let ups = if check_updates { c.mr_check_updates(instance_id).await.unwrap_or_default() } else { Vec::new() };
+    Ok(list
+        .into_iter()
+        .map(|m| {
+            let up = ups.iter().find(|(o, _)| o.project_id == m.project_id).map(|(_, v)| v);
+            crate::model::MrInstalledOut {
+                update_version_id: up.map(|v| v.id.clone()),
+                update_name: up.map(|v| if v.name.is_empty() { v.version_number.clone() } else { v.name.clone() }),
+                project_id: m.project_id,
+                version_id: m.version_id,
+                name: m.name,
+                file_name: m.file_name,
+                folder: m.folder,
+                auto_dependency: m.auto_dependency,
+            }
+        })
+        .collect())
+}
+
+pub async fn mr_remove(app: &AppHandle, instance_id: &str, project: &str) -> Result<(), String> {
+    core(app).mr_remove(instance_id, project).await.map(|_| ()).map_err(err)
+}

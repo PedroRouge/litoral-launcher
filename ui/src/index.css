@@ -796,3 +796,4 @@ button.pcard:active { transform: scale(0.985); }
 .gcard-body { flex-direction: column; align-items: stretch; gap: 6px; }
 .gcard-title { width: 100%; }
 .gcard-actions { flex-wrap: wrap; justify-content: flex-end; }
+.imod-h { margin: 14px 0 6px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }

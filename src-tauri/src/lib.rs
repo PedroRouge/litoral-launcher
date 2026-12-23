@@ -68,6 +68,8 @@ pub fn run() {
             commands::system_ram_mb,
             commands::perf_recommend,
             commands::mr_search,
+            commands::mr_list_installed,
+            commands::mr_remove,
             commands::mr_list_versions,
             commands::mr_install,
             commands::mr_install_modpack,

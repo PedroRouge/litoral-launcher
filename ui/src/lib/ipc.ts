@@ -41,6 +41,7 @@ import type {
   PerfRec,
   ChatMessage,
   MrInstallOut,
+  MrInstalledMod,
   MrProject,
   MrSearchResult,
   MrVersion,
@@ -629,6 +630,12 @@ const mockBackend = {
     mockInstances = [...mockInstances, inst];
     return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [] };
   },
+  mrListInstalled: async (_instanceId: string, _check: boolean): Promise<MrInstalledMod[]> => [
+    { projectId: "AANobbMI", versionId: "v1", name: "Sodium", fileName: "sodium-1.0.jar", folder: "mods", autoDependency: false, updateVersionId: "v2", updateName: "1.1.0" },
+  ],
+  mrRemove: async (_instanceId: string, _project: string): Promise<void> => {
+    await sleep(200);
+  },
   chatSend: async (username: string, text: string): Promise<void> => {
     mockChat.push({ id: ++mockChatId, mine: true, kind: "text", createdAt: Date.now() / 1000, text, with: username });
   },
@@ -784,6 +791,8 @@ const real = {
     tauriInvoke<MrInstallOut>("mr_install", { instanceId, project, version, kind }),
   mrInstallModpack: (project: string, version?: string, name?: string) =>
     tauriInvoke<ModpackInstallResult>("mr_install_modpack", { project, version, name }),
+  mrListInstalled: (instanceId: string, checkUpdates: boolean) => tauriInvoke<MrInstalledMod[]>("mr_list_installed", { instanceId, checkUpdates }),
+  mrRemove: (instanceId: string, project: string) => tauriInvoke<void>("mr_remove", { instanceId, project }),
   chatSend: (username: string, text: string) => tauriInvoke<void>("chat_send", { username, text }),
   chatConversation: (username: string, after: number) => tauriInvoke<ChatMessage[]>("chat_conversation", { with: username, after }),
   chatUnread: () => tauriInvoke<Unread[]>("chat_unread"),
@@ -922,6 +931,8 @@ export const ipc = {
   mrListVersions: wrap((project: string, mcVersion?: string, loader?: Loader) => backend().mrListVersions(project, mcVersion, loader)),
   mrInstall: wrap((instanceId: string, project: string, version: string | undefined, kind: CfKind) => backend().mrInstall(instanceId, project, version, kind)),
   mrInstallModpack: wrap((project: string, version?: string, name?: string) => backend().mrInstallModpack(project, version, name)),
+  mrListInstalled: wrap((instanceId: string, checkUpdates: boolean) => backend().mrListInstalled(instanceId, checkUpdates)),
+  mrRemove: wrap((instanceId: string, project: string) => backend().mrRemove(instanceId, project)),
   chatSend: wrap((username: string, text: string) => backend().chatSend(username, text)),
   chatConversation: wrap((username: string, after: number) => backend().chatConversation(username, after)),
   chatUnread: wrap(() => backend().chatUnread()),

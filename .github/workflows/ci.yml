@@ -47,3 +47,29 @@ jobs:
       - name: Typecheck and build
         working-directory: ui
         run: npm run build
+
+  ui-smoke:
+    name: UI smoke test (browser)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install
+        working-directory: ui
+        run: |
+          npm ci
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Build and serve
+        working-directory: ui
+        run: |
+          npm run build
+          nohup npx vite preview --port 4173 --host 127.0.0.1 > preview.log 2>&1 &
+          npx --yes wait-on http://127.0.0.1:4173/ --timeout 30000
+      - name: Smoke test
+        working-directory: ui
+        run: node scripts/smoke.mjs http://127.0.0.1:4173/
