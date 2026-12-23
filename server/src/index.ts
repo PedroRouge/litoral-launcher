@@ -1,5 +1,6 @@
 import * as admin from "./admin";
 import { authenticate, changePassword, deleteAccount, login, logout, register, updateEmail } from "./auth";
+import * as cf from "./cf";
 import * as friends from "./friends";
 import * as skins from "./skins";
 import * as yggdrasil from "./yggdrasil";
@@ -11,6 +12,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   const m = req.method;
 
   if (pathname === "/v1/health" && m === "GET") return json({ ok: true });
+  const proxyMatch = /^\/cf\/v1(\/.*)$/.exec(pathname);
+  if (proxyMatch) return cf.proxy(req, env, proxyMatch[1]!);
   const yg = /^\/yggdrasil(\/.*)?$/.exec(pathname);
   if (yg) return yggdrasil.handle(req, env, yg[1] ?? "");
 

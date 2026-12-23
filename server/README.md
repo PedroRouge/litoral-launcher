@@ -95,3 +95,19 @@ The same Worker is a Yggdrasil authentication server, mounted at `/yggdrasil/`, 
 - `OPEN_REGISTRATION = "true"` in `wrangler.toml`: anyone can create an account on the website with a username and
   password. Set it to `"false"` and redeploy to go back to invite-only.
 - The launcher's default server is `ui/src/lib/litoral.ts` (`DEFAULT_LITORAL_SERVER`).
+
+## Mod catalog proxy (`/cf/v1/*`)
+
+Players should not have to create a CurseForge key. The Worker holds one as the secret `CURSEFORGE_API_KEY` and
+forwards only the calls the launcher makes (search, project, files, download URL, bulk lookups) after checking the
+caller's Litoral token (sent in `x-api-key`, the header the launcher already uses). Each account is limited to
+600 calls per 10 minutes. The key never leaves the Worker and is never in the repo.
+
+```powershell
+cd server
+npx wrangler secret put CURSEFORGE_API_KEY   # paste the key when asked; never put it in a file or in chat
+npx wrangler deploy
+```
+
+A player's own key (Settings > CurseForge) is still used first; the proxy is the fallback when there is none or
+CurseForge rejects it. Sign-ups are limited to 5 per hour per address and 60 per day overall.

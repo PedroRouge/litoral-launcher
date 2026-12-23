@@ -451,6 +451,8 @@ struct CfInner {
     http: reqwest::Client,
     base: String,
     key: StdMutex<Option<String>>,
+    /// Litoral server proxy (`base`, access token) used when there is no usable key of the player's own.
+    proxy: StdMutex<Option<(String, String)>>,
     key_path: PathBuf,
     use_env: bool,
     retry_base: Duration,
@@ -540,6 +542,7 @@ impl CfClient {
                 http,
                 base,
                 key: StdMutex::new(stored),
+                proxy: StdMutex::new(None),
                 key_path,
                 use_env,
                 retry_base,
@@ -562,7 +565,26 @@ impl CfClient {
 
     /// True when a key is available (stored or env). Never exposes the key.
     pub fn has_key(&self) -> bool {
-        self.api_key().is_ok()
+        self.api_key().is_ok() || self.proxy().is_some()
+    }
+
+    fn proxy(&self) -> Option<(String, String)> {
+        self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Route catalog calls through the Litoral server (`base` is its `/cf/v1` root) with the signed-in
+    /// account's token, for players who have no CurseForge key. `None` turns it off. https only (loopback
+    /// excepted) because the token travels with every call.
+    pub fn set_proxy(&self, proxy: Option<(String, String)>) -> Result<()> {
+        if let Some((base, token)) = &proxy {
+            let local = base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost") || base.starts_with("http://[::1]");
+            if !(base.starts_with("https://") || local) || token.is_empty() || !valid_key_format(token) {
+                return Err(Error::Invalid("the catalog proxy needs an https address and a token".into()));
+            }
+        }
+        *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = proxy.map(|(b, t)| (b.trim_end_matches('/').to_string(), t));
+        self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        Ok(())
     }
 
     fn api_key(&self) -> Result<String> {
@@ -604,8 +626,18 @@ impl CfClient {
     }
 
     async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<&Value>) -> Result<Value> {
-        let key = self.api_key()?;
-        self.send(&key, method, path, query, body).await
+        let own = self.api_key();
+        let proxy = self.proxy();
+        match (own, proxy) {
+            (Ok(key), None) => self.send(&key, method, path, query, body).await,
+            // The player's own key first; if CurseForge refuses it, the server catalog is the fallback.
+            (Ok(key), Some((base, token))) => match self.send(&key, method.clone(), path, query, body).await {
+                Err(e) if e.is_cf("curseforge_key_invalid") => self.send_to(&base, &token, method, path, query, body).await,
+                other => other,
+            },
+            (Err(_), Some((base, token))) => self.send_to(&base, &token, method, path, query, body).await,
+            (Err(e), None) => Err(e),
+        }
     }
 
     /// One API call with retries (429 / 5xx / connect / timeout) and exponential backoff.
@@ -617,7 +649,19 @@ impl CfClient {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<Value> {
-        let url = format!("{}{}", self.inner.base, path);
+        self.send_to(&self.inner.base, key, method, path, query, body).await
+    }
+
+    async fn send_to(
+        &self,
+        base: &str,
+        key: &str,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let url = format!("{}{}", base, path);
         let mut hv = HeaderValue::from_str(key).map_err(|_| key_invalid())?;
         hv.set_sensitive(true);
         let mut attempt = 0u32;
@@ -680,7 +724,9 @@ impl CfClient {
         sort: CfSort,
         page: u32,
     ) -> Result<CfSearchResult> {
-        self.api_key()?;
+        if !self.has_key() {
+            return Err(key_missing());
+        }
         let query = query.trim();
         if query.chars().count() > 100 {
             return Err(Error::Invalid("search text too long".into()));
@@ -1242,6 +1288,12 @@ impl LauncherCore {
 
     pub fn cf_has_key(&self) -> bool {
         self.cf.has_key()
+    }
+
+    /// Use the Litoral server's catalog proxy (`base` = its `/cf/v1` root) with the signed-in account's
+    /// token; `None` stops using it. A key of the player's own is still tried first.
+    pub fn cf_use_proxy(&self, proxy: Option<(String, String)>) -> Result<()> {
+        self.cf.set_proxy(proxy)
     }
 
     pub async fn cf_search(
@@ -2135,6 +2187,43 @@ mod tests {
         let (core, _srv, dir) = core_with(|_| Resp::status(403), Some("bad")).await;
         let e = core.cf_search(CfKind::Mods, "jei", None, None, CfSort::default(), 0).await.unwrap_err();
         assert!(e.is_cf("curseforge_key_invalid"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn server_proxy_serves_players_without_a_key_and_backs_up_a_bad_one() {
+        let handler = |r: &Req| match r.header("x-api-key") {
+            Some("litoral-token") => Resp::json(json!({"data": [raw_mod(7, "Jei", 6, true)], "pagination": {"totalCount": 1}})),
+            _ => Resp::status(403),
+        };
+        // no key of its own: the proxy answers, and it receives the account token (not a CurseForge key)
+        let (core, srv, dir) = core_with(handler, None).await;
+        assert!(!core.cf_has_key());
+        core.cf_use_proxy(Some((srv.base.clone(), "litoral-token".into()))).unwrap();
+        assert!(core.cf_has_key());
+        let r = core.cf_search(CfKind::Mods, "jei", None, None, CfSort::default(), 0).await.unwrap();
+        assert_eq!(r.projects.len(), 1);
+        assert_eq!(srv.hit_count("/mods/search"), 1);
+        // signing out removes it again
+        core.cf_use_proxy(None).unwrap();
+        assert!(!core.cf_has_key());
+        let _ = std::fs::remove_dir_all(dir);
+
+        // a stored key that CurseForge refuses falls back to the proxy instead of breaking Mods
+        let (core, srv, dir) = core_with(handler, Some("mangled")).await;
+        core.cf_use_proxy(Some((srv.base.clone(), "litoral-token".into()))).unwrap();
+        let r = core.cf_search(CfKind::Mods, "jei", None, None, CfSort::default(), 0).await.unwrap();
+        assert_eq!(r.projects.len(), 1);
+        assert_eq!(srv.hit_count("/mods/search"), 2, "own key tried first, then the proxy");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn proxy_refuses_plain_http_to_remote_hosts_and_empty_tokens() {
+        let (core, _srv, dir) = core_with(|_| Resp::status(200), None).await;
+        assert!(core.cf_use_proxy(Some(("http://example.com/cf/v1".into(), "t".into()))).is_err());
+        assert!(core.cf_use_proxy(Some(("https://example.com/cf/v1".into(), String::new()))).is_err());
+        assert!(core.cf_use_proxy(Some(("https://example.com/cf/v1".into(), "ok-token".into()))).is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 

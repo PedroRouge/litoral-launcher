@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-cli"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "clap",
  "launcher-core",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2178,7 +2178,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "litoral-launcher-app"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "launcher-core",
  "serde",

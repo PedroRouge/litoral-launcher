@@ -8,6 +8,8 @@ export interface Env {
   /** RSA key pair (PEM) used to sign profile properties for authlib-injector. Generate with `npm run gen-keys`. */
   YGG_PRIVATE_KEY?: string;
   YGG_PUBLIC_KEY?: string;
+  /** Secret: CurseForge API key, used only by the /cf proxy so players never need their own. */
+  CURSEFORGE_API_KEY?: string;
 }
 
 export class ApiError extends Error {

@@ -212,6 +212,8 @@ export function SettingsView() {
   );
 }
 
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 function UpdatesGroup() {
   const { settings, updateSettings } = useLauncher();
   const { language } = useLanguage();
@@ -223,8 +225,8 @@ function UpdatesGroup() {
   switch (state.kind) {
     case "idle": status = tx(language, "Not checked yet.", "Todavía no se buscaron actualizaciones."); break;
     case "checking": status = tx(language, "Checking for updates", "Buscando actualizaciones"); break;
-    case "uptodate": status = tx(language, "You're up to date.", "Tenés la última versión."); break;
-    case "unreachable": status = tx(language, "Couldn't check for updates right now.", "No se pudo buscar actualizaciones por ahora."); break;
+    case "uptodate": status = tx(language, `You're up to date. Checked at ${clock(state.at)}.`, `Tenés la última versión. Buscado a las ${clock(state.at)}.`); break;
+    case "unreachable": status = tx(language, `Couldn't check for updates (tried at ${clock(state.at)}).`, `No se pudo buscar actualizaciones (intento a las ${clock(state.at)}).`); break;
     case "available": status = tx(language, `Version ${state.info.version} is available.`, `La versión ${state.info.version} está disponible.`); break;
     case "downloading": status = pct === null ? tx(language, `Downloading update ${state.info.version}`, `Descargando la actualización ${state.info.version}`) : tx(language, `Downloading update ${state.info.version} (${pct}%)`, `Descargando la actualización ${state.info.version} (${pct}%)`); break;
     case "ready": status = gameRunning ? tx(language, `Version ${state.info.version} is ready. Restart after you close the game.`, `La versión ${state.info.version} está lista. Reiniciá cuando cierres el juego.`) : tx(language, `Version ${state.info.version} is ready to install.`, `La versión ${state.info.version} está lista para instalar.`); break;
@@ -253,7 +255,7 @@ function UpdatesGroup() {
         <span className="update-card-text">
           <b>Litoral Launcher <span className="mono-chip">{currentVersion ? `v${currentVersion}` : "\u2026"}</span>{"info" in state && <><span className="update-arrow" aria-hidden="true">{"\u2192"}</span><span className="mono-chip update-new">v{state.info.version}</span></>}</b>
           <small id="update-status" role="status" aria-live="polite" data-tone={state.kind === "error" ? "err" : undefined}>{status}</small>
-          {state.kind === "error" && <small className="form-err">{state.message}</small>}
+          {(state.kind === "error" || state.kind === "unreachable") && <small className="form-err">{state.message}</small>}
           {state.kind === "downloading" && (
             <span className="update-bar" role="progressbar" aria-label={tx(language, "Update download", "Descarga de la actualización")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} data-indeterminate={pct === null || undefined}>
               <span style={{ width: `${pct ?? 100}%` }} />

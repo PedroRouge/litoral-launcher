@@ -308,6 +308,54 @@ async fn resolve_session(app: &AppHandle, core: &LauncherCore, id: &str, who: Wh
     }
 }
 
+/// Mod catalog access for players without a CurseForge key: while signed in to a Litoral server, catalog
+/// calls go through that server (`/cf/v1`) with the account token. Signed out, only the player's own key is used.
+pub async fn sync_catalog(app: &AppHandle) {
+    let core = core(app);
+    let store = yggdrasil::AccountStore::new(core.paths());
+    let proxy = match store.load().await {
+        Ok(Some(mut account)) => match yggdrasil::http_client() {
+            Ok(http) => match yggdrasil::ensure_valid(&http, &mut account).await {
+                Ok(changed) => {
+                    if changed {
+                        let _ = store.save(&account).await;
+                    }
+                    catalog_proxy(&account)
+                }
+                Err(e) => {
+                    tracing::debug!("catalog proxy not available: {e}");
+                    None
+                }
+            },
+            Err(_) => None,
+        },
+        _ => None,
+    };
+    if let Err(e) = core.cf_use_proxy(proxy) {
+        tracing::debug!("catalog proxy rejected: {e}");
+    }
+}
+
+/// Only Litoral's own server layout (`<origin>/yggdrasil/`) has a catalog proxy next to it.
+fn catalog_proxy(account: &yggdrasil::Account) -> Option<(String, String)> {
+    let origin = account.api_root.trim_end_matches('/').strip_suffix("/yggdrasil")?;
+    Some((format!("{origin}/cf/v1"), account.access_token.clone()))
+}
+
+static LAST_CATALOG_SYNC: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Re-checks the account at most every 20 minutes, so a catalog call never uses a stale token.
+async fn ensure_catalog(app: &AppHandle) {
+    {
+        let mut last = LAST_CATALOG_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(20 * 60)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    sync_catalog(app).await;
+}
+
 pub async fn litoral_status(app: &AppHandle) -> Result<Option<LitoralAccount>, String> {
     let core = core(app);
     let account = yggdrasil::AccountStore::new(core.paths()).load().await.map_err(err)?;
@@ -327,6 +375,7 @@ pub async fn litoral_login(app: &AppHandle, server: String, username: String, pa
     yggdrasil::fetch_metadata(&http, &root).await.map_err(err)?;
     let account = yggdrasil::login(&http, &root, &username, &password).await.map_err(err)?;
     yggdrasil::AccountStore::new(core.paths()).save(&account).await.map_err(err)?;
+    sync_catalog(app).await;
     Ok(to_litoral(&account))
 }
 
@@ -338,7 +387,9 @@ pub async fn litoral_logout(app: &AppHandle) -> Result<(), String> {
             yggdrasil::revoke(&http, &account).await;
         }
     }
-    store.clear().await.map_err(err)
+    let cleared = store.clear().await.map_err(err);
+    let _ = core.cf_use_proxy(None);
+    cleared
 }
 
 /// Maps core stage progress onto a single monotonic 0..1 bar.
@@ -517,7 +568,8 @@ pub async fn cf_set_key(app: &AppHandle, key: &str) -> Result<(), String> {
 }
 
 /// Whether a key is available. The key itself never crosses the IPC boundary.
-pub fn cf_key_status(app: &AppHandle) -> bool {
+pub async fn cf_key_status(app: &AppHandle) -> bool {
+    ensure_catalog(app).await;
     core(app).cf_has_key()
 }
 
@@ -530,6 +582,7 @@ pub async fn cf_search(
     sort: CfSort,
     page: u32,
 ) -> Result<CfSearchResult, String> {
+    ensure_catalog(app).await;
     let kind = match kind {
         CfKind::Mods => launcher_core::CfKind::Mods,
         CfKind::Modpacks => launcher_core::CfKind::Modpacks,
@@ -554,6 +607,7 @@ pub async fn cf_list_files(
     mc_version: Option<&str>,
     loader: Option<Loader>,
 ) -> Result<Vec<CfFile>, String> {
+    ensure_catalog(app).await;
     let files = core(app)
         .cf_list_files(project_id, mc_version, core_loader_opt(loader))
         .await
@@ -644,6 +698,7 @@ pub async fn cf_install_mod(
     project_id: u32,
     file_id: Option<u32>,
 ) -> Result<ModInstallResult, String> {
+    ensure_catalog(app).await;
     let c = core(app);
     let id = instance_id.to_string();
     let r = with_install_progress(app, Some(id.clone()), false, |tx| async move {
@@ -677,6 +732,7 @@ pub async fn cf_install_modpack(
     file_id: Option<u32>,
     name: Option<String>,
 ) -> Result<ModpackInstallResult, String> {
+    ensure_catalog(app).await;
     let c = core(app);
     let r = with_install_progress(app, None, true, |tx| async move {
         c.cf_install_modpack(project_id, file_id, name.as_deref(), Some(tx)).await

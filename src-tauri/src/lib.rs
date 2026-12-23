@@ -51,6 +51,9 @@ pub fn run() {
         .setup(|app| {
             let core = tauri::async_runtime::block_on(launcher_core::LauncherCore::new(None))?;
             app.manage(core);
+            // Sign the catalog in early so Mods works as soon as the player opens it.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move { bridge::sync_catalog(&handle).await });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
