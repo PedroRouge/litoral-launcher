@@ -63,6 +63,7 @@ fn parse_loader(s: &str) -> Result<Loader> {
         "fabric" => Ok(Loader::Fabric),
         "forge" => Ok(Loader::Forge),
         "neoforge" => Ok(Loader::NeoForge),
+        "quilt" => Ok(Loader::Quilt),
         o => Err(Error::Invalid(format!("unknown loader: {o}"))),
     }
 }

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Te invitaron a jugar | Litoral Launcher</title>
+  <meta name="description" content="Invitación para jugar Minecraft juntos en Litoral Launcher.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0b0b0d">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <a class="skip" href="#app">Ir al contenido</a>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Litoral Launcher, inicio">
+      <img src="/mark.svg" alt="" width="30" height="34">
+      <span>Litoral Launcher</span>
+    </a>
+    <div class="top-end"><a class="btn btn-ghost btn-sm inv-home" href="/#/cuenta">Mi cuenta</a></div>
+  </header>
+
+  <main id="app" tabindex="-1">
+    <p class="muted" id="loading" role="status">Buscando la invitación…</p>
+    <noscript><p>Para ver la invitación necesitás activar JavaScript.</p></noscript>
+  </main>
+
+  <p class="legal">Litoral Launcher es un proyecto independiente, sin relación con Mojang ni Microsoft. Minecraft es una marca de Mojang Studios.<br><a href="/privacy">Privacidad</a> · <a href="/terms">Reglas de uso</a></p>
+
+  <div id="toast" role="status"></div>
+  <script src="/invite.js" type="module"></script>
+</body>
+</html>

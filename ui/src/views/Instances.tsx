@@ -20,7 +20,7 @@ import { ramCapMb } from "../lib/ram";
 import type { Instance, Loader, LoaderVersion } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
-const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "forge", "neoforge"];
+const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
 const LOADER_OPTIONS: RadioOption<Loader>[] = LOADER_ORDER.map((value) => ({ value, label: LOADER_LABEL[value] }));
 

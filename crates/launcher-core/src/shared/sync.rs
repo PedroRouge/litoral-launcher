@@ -519,6 +519,7 @@ impl LauncherCore {
                     "fabric" => Loader::Fabric,
                     "forge" => Loader::Forge,
                     "neoforge" => Loader::NeoForge,
+                    "quilt" => Loader::Quilt,
                     _ => Loader::Vanilla,
                 };
                 let ram_mb = if loader == Loader::Vanilla { 2048 } else { 6144 };

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
+import { activityText } from "../../lib/activity";
 import { MAX_PEOPLE } from "../../lib/call";
 import { findSkin } from "../../lib/friendSkin";
 import { ipc } from "../../lib/ipc";
@@ -45,7 +46,7 @@ export function ConversationPane({ peer }: { peer: string }) {
   const friend = friends?.friends.find((f) => f.username === peer);
   const me = litoral?.name ?? t("Me", "Yo");
 
-  const status = !friend ? "" : !friend.online ? t("Offline", "Desconectado") : friend.activity ?? (friend.status === "away" ? t("Away", "Ausente") : t("Online", "En línea"));
+  const status = !friend ? "" : !friend.online ? t("Offline", "Desconectado") : (friend.activity && activityText(friend.activity, language)) ?? (friend.status === "away" ? t("Away", "Ausente") : t("Online", "En línea"));
 
   return (
     <section className="conv" aria-label={t(`Chat with ${peer}`, `Chat con ${peer}`)}>

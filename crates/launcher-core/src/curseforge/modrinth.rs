@@ -164,7 +164,11 @@ impl LauncherCore {
             facets.push(format!("[\"versions:{v}\"]"));
         }
         if let (true, Some(l)) = (kind.uses_loader(), loader.filter(|l| *l != Loader::Vanilla)) {
-            facets.push(format!("[\"categories:{}\"]", l.to_string().to_ascii_lowercase()));
+            // Entries of one facet are alternatives: Quilt runs Fabric mods too.
+            facets.push(match l {
+                Loader::Quilt => "[\"categories:quilt\",\"categories:fabric\"]".into(),
+                l => format!("[\"categories:{l}\"]"),
+            });
         }
         let index = match sort {
             CfSort::Updated => "updated",
@@ -207,7 +211,8 @@ impl LauncherCore {
             q.push_str(&format!("&game_versions=%5B%22{v}%22%5D"));
         }
         if let Some(l) = loader.map(pick).filter(|l| !l.is_empty()) {
-            q.push_str(&format!("&loaders=%5B%22{l}%22%5D"));
+            let also = if l == "quilt" { "%2C%22fabric%22" } else { "" };
+            q.push_str(&format!("&loaders=%5B%22{l}%22{also}%5D"));
         }
         Ok(self.mr_get(&format!("/project/{project}/version{q}")).await?.as_array().cloned().unwrap_or_default())
     }

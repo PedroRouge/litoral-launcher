@@ -3,6 +3,7 @@ import type { Loader } from "./types";
 export const LOADER_LABEL: Record<Loader, string> = {
   vanilla: "Vanilla",
   fabric: "Fabric",
+  quilt: "Quilt",
   forge: "Forge",
   neoforge: "NeoForge",
 };

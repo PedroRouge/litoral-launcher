@@ -14,6 +14,7 @@ pub enum Loader {
     Fabric,
     Forge,
     NeoForge,
+    Quilt,
 }
 
 impl std::fmt::Display for Loader {
@@ -23,6 +24,7 @@ impl std::fmt::Display for Loader {
             Loader::Fabric => "fabric",
             Loader::Forge => "forge",
             Loader::NeoForge => "neoforge",
+            Loader::Quilt => "quilt",
         })
     }
 }
@@ -35,6 +37,7 @@ impl std::str::FromStr for Loader {
             "fabric" => Ok(Loader::Fabric),
             "forge" => Ok(Loader::Forge),
             "neoforge" => Ok(Loader::NeoForge),
+            "quilt" => Ok(Loader::Quilt),
             other => Err(Error::Invalid(format!("unknown loader: {other}"))),
         }
     }
@@ -120,11 +123,31 @@ pub async fn mark_staging(paths: &Paths, id: &str) -> Result<()> {
     Ok(tokio::fs::write(paths.instance_dir(id)?.join(STAGING_MARK), b"").await?)
 }
 
+/// Marks an instance whose files are still being copied from another launcher. It has its own name so
+/// that the clean-up of pack updates never removes an import in progress.
+const IMPORT_MARK: &str = "importing";
+
+pub async fn mark_importing(paths: &Paths, id: &str) -> Result<()> {
+    Ok(tokio::fs::write(paths.instance_dir(id)?.join(IMPORT_MARK), b"").await?)
+}
+
+pub async fn unmark_importing(paths: &Paths, id: &str) -> Result<()> {
+    Ok(tokio::fs::remove_file(paths.instance_dir(id)?.join(IMPORT_MARK)).await?)
+}
+
+pub async fn importing_ids(paths: &Paths) -> Vec<String> {
+    marked_ids(paths, IMPORT_MARK).await
+}
+
 pub async fn staging_ids(paths: &Paths) -> Vec<String> {
+    marked_ids(paths, STAGING_MARK).await
+}
+
+async fn marked_ids(paths: &Paths, mark: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Ok(mut rd) = tokio::fs::read_dir(paths.instances()).await else { return out };
     while let Ok(Some(e)) = rd.next_entry().await {
-        if e.path().join(STAGING_MARK).exists() {
+        if e.path().join(mark).exists() {
             out.push(e.file_name().to_string_lossy().to_string());
         }
     }
@@ -139,7 +162,7 @@ pub async fn list(paths: &Paths) -> Result<Vec<Instance>> {
         Err(e) => return Err(e.into()),
     };
     while let Some(entry) = rd.next_entry().await? {
-        if entry.path().join(STAGING_MARK).exists() {
+        if entry.path().join(STAGING_MARK).exists() || entry.path().join(IMPORT_MARK).exists() {
             continue;
         }
         let file = entry.path().join("instance.json");

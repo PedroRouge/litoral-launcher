@@ -7,6 +7,8 @@
 import { createMockShared } from "./mockShared";
 import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgress, SharedTransfer } from "./types";
 import { createMockCf } from "./mockCf";
+import { createMockImport } from "./mockImport";
+import { mockScreenshots } from "./mockScreenshots";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockFlags, mockNews, mockRefusal, mockStatus } from "./mockServer";
@@ -33,6 +35,10 @@ import type {
   CfSearchResult,
   GameExit,
   GameLog,
+  ImportPreview,
+  ImportResult,
+  ImportScan,
+  Screenshot,
   InstallProgress,
   ExportSummary,
   NewServerParams,
@@ -122,7 +128,7 @@ const COPY: Record<string, string> = {
   curseforge_no_compatible_file: "No file matches this instance's Minecraft version and loader.",
   curseforge_no_files: "This project has no downloadable files.",
   curseforge_pack_blocked: "The author does not allow third-party launchers to install this pack. Get it from its CurseForge page instead.",
-  curseforge_vanilla_instance: "Vanilla instances have no mod loader. Edit the instance and choose Fabric, Forge or NeoForge first.",
+  curseforge_vanilla_instance: "Vanilla instances have no mod loader. Edit the instance and choose Fabric, Quilt, Forge or NeoForge first.",
 };
 
 export function toAppError(e: unknown): AppError {
@@ -325,6 +331,9 @@ function mockLoaderVersions(loader: Loader, mc: string): LoaderVersion[] {
   const [, minor = "0", patch = "0"] = /^1\.(\d+)(?:\.(\d+))?/.exec(mc) ?? [];
   const m = Number(minor);
   const p = Number(patch || 0);
+  if (loader === "quilt") {
+    return ["0.27.1", "0.26.4", "0.26.0"].map((version) => ({ version, stable: true }));
+  }
   if (loader === "fabric") {
     return ["0.16.14", "0.16.10", "0.16.9", "0.15.11", "0.15.7"].map((version) => ({ version, stable: true }));
   }
@@ -358,6 +367,25 @@ const mockCf = createMockCf({
   step: mockControl.step,
   beginInstall: mockControl.begin,
 });
+
+const mockImport = createMockImport({
+  delay: mockDelay,
+  emit: (progress) => mockBus.emit<InstallProgress>("install-progress", progress),
+  add: (instance) => {
+    mockInstances = [instance, ...mockInstances];
+  },
+  begin: () => {
+    mockControl.begin();
+    return mockControl.step;
+  },
+});
+
+/** `sessionStorage.mockLan = "25565"` makes the mock game open its world to LAN. */
+let mockLanPort: number | null = null;
+function setMockLanPort(port: number | null): void {
+  mockLanPort = port;
+  mockBus.emit<number | null>("lan-port", port);
+}
 
 const mockUpdates = createMockUpdates({
   devFail,
@@ -463,7 +491,7 @@ const mockBackend = {
       playtimeMin: 0,
       lastPlayedAt: null,
       ramMb: n.ramMb,
-      scene: n.loader === "vanilla" ? "forest" : n.loader === "fabric" ? "castle" : n.loader === "forge" ? "gear" : "atm",
+      scene: n.loader === "vanilla" ? "forest" : n.loader === "fabric" || n.loader === "quilt" ? "castle" : n.loader === "forge" ? "gear" : "atm",
     };
     mockInstances = [...mockInstances, inst];
     return structuredClone(inst);
@@ -530,11 +558,14 @@ const mockBackend = {
     });
     at(off + 4600, () => {
       prog("running", 1, "Running");
+      const lan = Number(window.sessionStorage.getItem("mockLan"));
+      if (lan) at(1500, () => setMockLanPort(lan));
       MOCK_GAME_LINES.forEach(([l, lv], idx) => at(idx * 450, () => pushLog(l, lv)));
     });
     at(off + 4600 + MOCK_GAME_LINES.length * 450 + 20_000, () => {
       pushLog("[launcher] Game exited with code 0");
       mockRunning = null;
+      setMockLanPort(null);
       mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
     });
   },
@@ -543,10 +574,20 @@ const mockBackend = {
     const instanceId = mockRunning;
     clearMockTimers();
     mockRunning = null;
+    setMockLanPort(null);
     pushLog("[launcher] Game process killed", "warn");
     mockBus.emit<GameExit>("game-exit", { instanceId, code: null });
   },
   setLowPower: async (): Promise<void> => undefined,
+  lanPort: async (): Promise<number | null> => mockLanPort,
+  importScan: (folder?: string) => mockImport.scan(folder),
+  importPreview: (origin: string, path: string) => mockImport.preview(origin, path),
+  importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
+  screenshotsList: (instanceId: string) => mockScreenshots.list(instanceId),
+  screenshotThumbnail: (instanceId: string, name: string) => mockScreenshots.thumbnail(instanceId, name),
+  screenshotImage: (instanceId: string, name: string) => mockScreenshots.image(instanceId, name),
+  screenshotDelete: (instanceId: string, name: string) => mockScreenshots.remove(instanceId, name),
+  screenshotsOpen: (instanceId: string) => mockScreenshots.open(instanceId),
   listVersions: async (): Promise<string[]> => [...FALLBACK_VERSIONS],
   setGameSettings: async (): Promise<void> => undefined,
   validateJava: async (path: string): Promise<void> => {
@@ -987,6 +1028,15 @@ const real = {
   play: (instanceId: string, username: string, online?: boolean, server?: string) =>
     tauriInvoke<void>("play", { instanceId, username, online: online ?? false, server: server ?? null }),
   killGame: () => tauriInvoke<void>("kill_game"),
+  lanPort: () => tauriInvoke<number | null>("lan_port"),
+  importScan: (folder?: string) => tauriInvoke<ImportScan>("import_scan", { folder }),
+  importPreview: (origin: string, path: string) => tauriInvoke<ImportPreview>("import_preview", { origin, path }),
+  importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
+  screenshotsList: (instanceId: string) => tauriInvoke<Screenshot[]>("screenshots_list", { instanceId }),
+  screenshotThumbnail: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_thumbnail", { instanceId, name }),
+  screenshotImage: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_image", { instanceId, name }),
+  screenshotDelete: (instanceId: string, name: string) => tauriInvoke<void>("screenshot_delete", { instanceId, name }),
+  screenshotsOpen: (instanceId: string) => tauriInvoke<void>("screenshots_open", { instanceId }),
   setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
   setBackgroundPrefs: (closeToTray: boolean, notify: boolean, language: string) =>
     tauriInvoke<void>("set_background_prefs", { closeToTray, notify, language }),
@@ -1382,6 +1432,16 @@ export const ipc = {
     }
   },
   getLogs: wrap(() => backend().getLogs()),
+  lanPort: wrap(() => backend().lanPort()),
+  onLanPort: (cb: (port: number | null) => void) => listen<number | null>("lan-port", cb),
+  importScan: wrap((folder?: string) => backend().importScan(folder)),
+  importPreview: wrap((origin: string, path: string) => backend().importPreview(origin, path)),
+  importRun: wrap((origin: string, path: string, name?: string) => backend().importRun(origin, path, name)),
+  screenshotsList: wrap((instanceId: string) => backend().screenshotsList(instanceId)),
+  screenshotThumbnail: wrap((instanceId: string, name: string) => backend().screenshotThumbnail(instanceId, name)),
+  screenshotImage: wrap((instanceId: string, name: string) => backend().screenshotImage(instanceId, name)),
+  screenshotDelete: wrap((instanceId: string, name: string) => backend().screenshotDelete(instanceId, name)),
+  screenshotsOpen: wrap((instanceId: string) => backend().screenshotsOpen(instanceId)),
   runningInstance: wrap(() => backend().runningInstance()),
   onLaunchProgress: (cb: (p: LaunchProgress) => void) => listen<LaunchProgress>("launch-progress", cb),
   onGameLog: (cb: (l: GameLog) => void) => listen<GameLog>("game-log", cb),

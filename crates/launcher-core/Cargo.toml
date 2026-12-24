@@ -23,6 +23,10 @@ sysinfo.workspace = true
 zip.workspace = true
 flate2 = "1"
 regex = "1"
+# Reads the Modrinth App database (MIT, with the public domain SQLite built in).
+rusqlite = { version = "0.37", features = ["bundled"] }
+# Screenshot thumbnails (MIT / Apache-2.0).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 async-trait.workspace = true
 litoral-relay = { path = "../litoral-relay", default-features = false }
 

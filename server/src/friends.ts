@@ -7,7 +7,7 @@ const PRESENCE_MAX_BYTES = 200_000;
 
 /** Online = pinged presence in the last 200 s (a hidden window may ping late). Clients ping every 120 s (D1 free tier: ~100k writes/day). */
 export const ONLINE_WINDOW = 200;
-const MAX_FRIENDS = 200;
+export const MAX_FRIENDS = 200;
 
 interface Row {
   id: number;
@@ -23,7 +23,7 @@ interface Row {
   join_at: number | null;
 }
 
-const pairKey = (a: number, b: number) => `${Math.min(a, b)}:${Math.max(a, b)}`;
+export const pairKey = (a: number, b: number) => `${Math.min(a, b)}:${Math.max(a, b)}`;
 
 /** Everything the client needs to render the friends panel in one round trip. */
 export async function list(env: Env, user: AuthUser): Promise<Response> {

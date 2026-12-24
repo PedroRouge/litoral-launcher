@@ -7,6 +7,7 @@ import { SkinHead } from "../components/glass/Sidebar";
 import { useLauncher } from "../hooks/useLauncher";
 import { findSkin } from "../lib/friendSkin";
 import { ipc, toAppError } from "../lib/ipc";
+import { activityText } from "../lib/activity";
 import { tx, useLanguage } from "../lib/language";
 import type { Friend, GameInvite } from "../lib/types";
 
@@ -46,7 +47,7 @@ function FriendRow({ f, onRemove, onInvite, onJoin, onChat, unread }: { f: Frien
   const { language } = useLanguage();
   const status = !f.online ? "offline" : f.status === "away" ? "away" : "online";
   const sub = f.online
-    ? f.activity ?? (f.joinable ? tx(language, "Hosting a game", "Alojando una partida") : status === "away" ? tx(language, "Away", "Ausente") : tx(language, "Online", "En línea"))
+    ? (f.activity && activityText(f.activity, language)) ?? (f.joinable ? tx(language, "Hosting a game", "Alojando una partida") : status === "away" ? tx(language, "Away", "Ausente") : tx(language, "Online", "En línea"))
     : lastSeen(language, f.lastSeen);
   return (
     <li className="friend-row" data-off={!f.online}>

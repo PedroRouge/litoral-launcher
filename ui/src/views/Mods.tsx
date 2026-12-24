@@ -30,7 +30,7 @@ const SORTS: Array<{ value: CfSort; label: string; es: string }> = [
   { value: "name", label: "Name", es: "Nombre" },
 ];
 
-const LOADERS: Array<Exclude<Loader, "vanilla">> = ["fabric", "forge", "neoforge"];
+const LOADERS: Array<Exclude<Loader, "vanilla">> = ["fabric", "quilt", "forge", "neoforge"];
 
 type Search =
   | { status: "loading" }
@@ -247,7 +247,7 @@ export function ModsView() {
           {vanillaTarget && (
             <p className="cf-note" role="status">
               <AlertIcon width={14} height={14} />
-              {selected?.name} is Vanilla, so mods cannot be installed into it. Pick a Fabric, Forge or NeoForge instance.
+              {selected?.name} is Vanilla, so mods cannot be installed into it. Pick a Fabric, Quilt, Forge or NeoForge instance.
             </p>
           )}
           {isMods && instances.length === 0 && (

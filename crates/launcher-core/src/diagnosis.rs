@@ -97,7 +97,7 @@ static CHANNEL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)channel '?([a-z][a-z
 static FILE: LazyLock<Regex> = LazyLock::new(|| re(r"[\w\-+.\[\]]+\.(?:jar|toml|json5?)\b"));
 static ERROR_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"Exception|Error\b|/ERROR\]|/FATAL\]|FATAL|Caused by|(?i:failed)"));
 
-const IGNORED_IDS: [&str; 6] = ["minecraft", "forge", "neoforge", "java", "fabricloader", "fml"];
+const IGNORED_IDS: [&str; 7] = ["minecraft", "forge", "neoforge", "java", "fabricloader", "quilt_loader", "fml"];
 
 fn push(list: &mut Vec<String>, value: &str) {
     let value = value.trim_matches(['.', '-']);

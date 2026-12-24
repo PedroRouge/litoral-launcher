@@ -1,8 +1,9 @@
-//! Mod loaders: Fabric (meta API profile JSON) and Forge/NeoForge (official
+//! Mod loaders: Fabric and Quilt (meta API profile JSON) and Forge/NeoForge (official
 //! installer run headless against the shared data dir, which already uses the
 //! vanilla launcher layout: `libraries/` + `versions/<id>/<id>.json`).
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -19,6 +20,9 @@ use crate::paths::Paths;
 use crate::util::{no_window, write_atomic};
 
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2/versions/loader";
+const QUILT_META: &str = "https://meta.quiltmc.org/v3/versions/loader";
+const QUILT_INSTALLERS: &str = "https://meta.quiltmc.org/v3/versions/installer";
+const QUILT_MAVEN: &str = "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer";
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged";
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const LIST_TTL: Duration = Duration::from_secs(3600);
@@ -175,6 +179,17 @@ pub fn parse_fabric_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
         .collect())
 }
 
+/// Quilt's listing has no `stable` flag: its pre-releases carry a `-beta` / `-pre` suffix.
+pub fn parse_quilt_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
+    let mut out: Vec<LoaderVersion> = parse_fabric_loaders(bytes)?
+        .into_iter()
+        .map(|v| LoaderVersion { stable: !v.version.contains('-'), version: v.version })
+        .collect();
+    // The meta API does not order them.
+    sort_newest_first(&mut out);
+    Ok(out)
+}
+
 /// Forge-style pins may omit the MC prefix (`47.3.0` -> `1.20.1-47.3.0`).
 pub fn normalize_pin(loader: Loader, mc: &str, pin: &str) -> String {
     let needs_prefix = loader == Loader::Forge || (loader == Loader::NeoForge && neoforge_is_legacy(mc));
@@ -241,6 +256,10 @@ pub async fn list_versions(dl: &Downloader, paths: &Paths, loader: Loader, mc: &
         Loader::Fabric => {
             let b = cached_fetch(dl, paths, &format!("fabric-{mc}.json"), &format!("{FABRIC_META}/{mc}")).await?;
             parse_fabric_loaders(&b)
+        }
+        Loader::Quilt => {
+            let b = cached_fetch(dl, paths, &format!("quilt-{mc}.json"), &format!("{QUILT_META}/{mc}")).await?;
+            parse_quilt_loaders(&b)
         }
         Loader::NeoForge => {
             let (art, name) = if neoforge_is_legacy(mc) {
@@ -328,29 +347,36 @@ pub async fn ensure_loader(
     let lv = pick_version(dl, paths, loader, mc, pinned).await?;
     match loader {
         Loader::Vanilla => Err(Error::Invalid("vanilla has no loader".into())),
-        Loader::Fabric => ensure_fabric(dl, paths, mc, lv, tx).await,
+        Loader::Fabric => ensure_profile(dl, paths, loader, mc, lv, tx).await,
+        Loader::Quilt => ensure_profile(dl, paths, loader, mc, lv, tx).await,
         Loader::Forge | Loader::NeoForge => ensure_installer(dl, paths, loader, mc, lv, java, tx).await,
     }
 }
 
-async fn ensure_fabric(
+/// Fabric and Quilt publish a ready version JSON; installing is just saving it.
+async fn ensure_profile(
     dl: &Downloader,
     paths: &Paths,
+    loader: Loader,
     mc: &str,
     lv: String,
     tx: Option<&ProgressTx>,
 ) -> Result<Installed> {
-    let version_id = format!("fabric-loader-{lv}-{mc}");
+    let (meta, name) = match loader {
+        Loader::Quilt => (QUILT_META, "quilt"),
+        _ => (FABRIC_META, "fabric"),
+    };
+    let version_id = format!("{name}-loader-{lv}-{mc}");
     let json = paths.version_json(&version_id)?;
     if !tokio::fs::try_exists(&json).await? {
-        emit(tx, format!("Fetching Fabric loader {lv} profile"));
+        emit(tx, format!("Fetching {name} loader {lv} profile"));
         let bytes = dl
-            .fetch_bytes(&format!("{FABRIC_META}/{mc}/{lv}/profile/json"))
+            .fetch_bytes(&format!("{meta}/{mc}/{lv}/profile/json"))
             .await?;
         let raw: RawVersion = serde_json::from_slice(&bytes)?;
         if raw.id != version_id {
             return Err(Error::Invalid(format!(
-                "fabric profile id mismatch: expected {version_id}, got {}",
+                "{name} profile id mismatch: expected {version_id}, got {}",
                 raw.id
             )));
         }
@@ -400,6 +426,43 @@ async fn ensure_installer(
     let marker = serde_json::to_vec(&Marker { version_id: version_id.clone() })?;
     write_atomic(&marker_path, &marker).await?;
     Ok(Installed { version_id, loader_version: lv })
+}
+
+/// Sets up a Quilt server in `dir` with the official Quilt installer (Quilt publishes no ready server jar).
+pub(crate) async fn install_quilt_server(
+    dl: &Downloader,
+    paths: &Paths,
+    java: &Path,
+    mc: &str,
+    lv: &str,
+    dir: &Path,
+    tx: Option<&ProgressTx>,
+) -> Result<()> {
+    validate_token(mc)?;
+    validate_token(lv)?;
+    let list: serde_json::Value = dl.fetch_json(QUILT_INSTALLERS).await?;
+    let installer = list
+        .as_array()
+        .and_then(|a| a.iter().filter_map(|v| v["version"].as_str()).filter(|v| !v.contains('-')).max_by_key(|v| numeric_key(v)))
+        .ok_or_else(|| Error::NotFound("a Quilt installer version".into()))?;
+    validate_token(installer)?;
+    let file = format!("quilt-installer-{installer}.jar");
+    let url = format!("{QUILT_MAVEN}/{installer}/{file}");
+    let jar = paths.loaders().join(&file);
+    emit(tx, format!("Downloading Quilt installer {installer}"));
+    let sha1 = dl
+        .fetch_bytes(&format!("{url}.sha1"))
+        .await
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() == 40);
+    let task = DownloadTask { url, path: jar.clone(), sha1, size: None };
+    dl.download_all(vec![task], Tracker::new("loader", tx.cloned())).await?;
+    // The installer joins its arguments with spaces, so a path with spaces would be split: it runs
+    // inside `dir` and is told to install right there.
+    let args = ["install", "server", mc, lv, "--download-server", "--install-dir=."].map(OsString::from);
+    run_jar(java, &jar, &args, dir, tx).await
 }
 
 /// Downloads (or reuses) the official Forge/NeoForge installer jar.
@@ -465,11 +528,15 @@ async fn lines<R: AsyncRead + Unpin>(r: R, tx: mpsc::UnboundedSender<String>) {
 
 /// Runs the installer headless; `mode` is `--installClient` or `--installServer`.
 pub(crate) async fn run_installer(java: &Path, jar: &Path, mode: &str, root: &Path, tx: Option<&ProgressTx>) -> Result<()> {
+    run_jar(java, jar, &[mode.into(), root.as_os_str().to_owned()], root, tx).await
+}
+
+/// Runs an installer jar with its output streamed to the progress channel.
+async fn run_jar(java: &Path, jar: &Path, args: &[OsString], root: &Path, tx: Option<&ProgressTx>) -> Result<()> {
     let mut cmd = tokio::process::Command::new(java);
     cmd.arg("-jar")
         .arg(jar)
-        .arg(mode)
-        .arg(root)
+        .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -564,6 +631,14 @@ mod tests {
         assert!(f.iter().all(|v| v.stable));
         let n = neoforge_versions("1.20.1", xml);
         assert_eq!(n.len(), 2);
+    }
+
+    #[test]
+    fn parses_quilt_listing_newest_first() {
+        let j = br#"[{"loader":{"version":"0.20.0-beta.9"}},{"loader":{"version":"0.27.1"}},{"loader":{"version":"0.26.4"}}]"#;
+        let v = parse_quilt_loaders(j).expect("parse");
+        assert_eq!(v[0], LoaderVersion { version: "0.27.1".into(), stable: true });
+        assert_eq!(v.iter().filter(|v| v.stable).count(), 2);
     }
 
     #[test]

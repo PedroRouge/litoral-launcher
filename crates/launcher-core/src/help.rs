@@ -160,6 +160,11 @@ fn jar_info(path: &Path) -> Option<String> {
         zip.by_name(name).ok()?.take(256 * 1024).read_to_string(&mut text).ok()?;
         Some(text)
     };
+    if let Some(json) = entry("quilt.mod.json") {
+        let v: serde_json::Value = serde_json::from_str(&json).ok()?;
+        let q = &v["quilt_loader"];
+        return Some(format!("{} {}", q["id"].as_str()?, q["version"].as_str().unwrap_or("?")));
+    }
     if let Some(json) = entry("fabric.mod.json") {
         let v: serde_json::Value = serde_json::from_str(&json).ok()?;
         return Some(format!("{} {}", v["id"].as_str()?, v["version"].as_str().unwrap_or("?")));

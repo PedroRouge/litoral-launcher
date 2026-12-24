@@ -301,6 +301,53 @@ pub async fn import_mrpack(app: AppHandle, path: String, name: Option<String>) -
     bridge::import_mrpack(&app, path.trim().to_string(), name.filter(|n| !n.trim().is_empty())).await
 }
 
+/// Instances of other launchers: their default folders, or one the player picked.
+#[tauri::command]
+pub async fn import_scan(app: AppHandle, folder: Option<String>) -> CmdResult<launcher_core::ImportScan> {
+    bridge::import_scan(&app, folder.filter(|f| !f.trim().is_empty())).await
+}
+
+#[tauri::command]
+pub async fn import_preview(app: AppHandle, origin: String, path: String) -> CmdResult<launcher_core::ImportPreview> {
+    bridge::import_preview(&app, origin, path).await
+}
+
+#[tauri::command]
+pub async fn import_run(app: AppHandle, origin: String, path: String, name: Option<String>) -> CmdResult<crate::model::ImportResult> {
+    bridge::import_run(&app, origin, path, name).await
+}
+
+#[tauri::command]
+pub async fn screenshots_list(app: AppHandle, instance_id: String) -> CmdResult<Vec<launcher_core::screenshots::Screenshot>> {
+    bridge::screenshots_list(&app, instance_id).await
+}
+
+#[tauri::command]
+pub async fn screenshot_thumbnail(app: AppHandle, instance_id: String, name: String) -> CmdResult<String> {
+    bridge::screenshot_thumbnail(&app, instance_id, name).await
+}
+
+#[tauri::command]
+pub async fn screenshot_image(app: AppHandle, instance_id: String, name: String) -> CmdResult<String> {
+    bridge::screenshot_image(&app, instance_id, name).await
+}
+
+#[tauri::command]
+pub async fn screenshot_delete(app: AppHandle, instance_id: String, name: String) -> CmdResult<()> {
+    bridge::screenshot_delete(&app, instance_id, name).await
+}
+
+#[tauri::command]
+pub async fn screenshots_open(app: AppHandle, instance_id: String) -> CmdResult<()> {
+    bridge::screenshots_open(&app, instance_id).await
+}
+
+/// The port of the world the running game has open to LAN, if any.
+#[tauri::command]
+pub fn lan_port(app: AppHandle) -> Option<u16> {
+    bridge::lan_port(&app)
+}
+
 /// Exports an instance to one `.litoralpack` file. Worlds and personal data are left out unless asked for.
 #[tauri::command]
 pub async fn export_instance(

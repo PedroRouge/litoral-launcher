@@ -4,6 +4,8 @@ name: Release
 # (tag and release are created here) or when a tag such as v0.2.0 is pushed by hand.
 # The version comes from the tag or from tauri.conf.json. An annotated tag's message becomes the release notes.
 # Authenticode signing (scripts/sign-file.ps1) is not configured here.
+# The Windows job publishes the release and latest.json; the Linux job then adds deb, rpm and AppImage to it.
+# Linux is left out of latest.json on purpose (see docs/LINUX.md).
 
 on:
   push:
@@ -22,6 +24,9 @@ jobs:
   release:
     name: Build and publish (Windows)
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: pwsh
@@ -29,6 +34,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Read version from tag
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,6 +53,8 @@ jobs:
           "TAG=$tag" >> $env:GITHUB_ENV
           "VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
           "RELEASE_EXISTS=$exists" >> $env:GITHUB_ENV
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
           exit 0
 
       - uses: actions/setup-node@v4
@@ -152,3 +160,95 @@ jobs:
             gh release create $tag $asset "$asset.sig" $bootstrap $latestPath --repo $repo @from --title "Litoral Launcher $version" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
+
+  linux:
+    name: Add Linux packages
+    needs: release
+    # The oldest runner still offered: packages built here run on newer distributions, not the other way round.
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The tagged code, so the packages always match the version they are attached to.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+
+      - name: Skip if the release already has them
+        run: |
+          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -q '\.deb$' <<< "$names" && grep -q '\.rpm$' <<< "$names" && grep -q '\.AppImage$' <<< "$names"; then
+            echo "::notice::Release $TAG already has the Linux packages."
+            echo "LINUX_DONE=true" >> "$GITHUB_ENV"
+          else
+            echo "LINUX_DONE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install system libraries
+        if: env.LINUX_DONE == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl wget file patchelf xdg-utils \
+            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/setup-node@v4
+        if: env.LINUX_DONE == 'false'
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.LINUX_DONE == 'false'
+
+      - name: Set version
+        if: env.LINUX_DONE == 'false'
+        shell: pwsh
+        run: |
+          $version = $env:VERSION
+          function Set-Version([string]$Path, [string]$Pattern) {
+            $full = Join-Path $PWD $Path
+            $text = [System.IO.File]::ReadAllText($full)
+            $regex = [regex]$Pattern
+            if (-not $regex.IsMatch($text)) { throw "No version field found in $Path." }
+            [System.IO.File]::WriteAllText($full, $regex.Replace($text, "`${1}`"$version`"", 1))
+          }
+          foreach ($file in 'package.json', 'ui/package.json', 'src-tauri/tauri.conf.json') {
+            Set-Version $file '("version"\s*:\s*)"[^"]*"'
+          }
+          Set-Version 'Cargo.toml' '(?m)(\[workspace\.package\][^\[]*?\nversion\s*=\s*)"[^"]*"'
+
+      - name: Install dependencies
+        if: env.LINUX_DONE == 'false'
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix ui ci --no-audit --no-fund
+
+      # src-tauri/tauri.linux.conf.json is merged automatically and selects deb, rpm and AppImage.
+      - name: Build and sign
+        if: env.LINUX_DONE == 'false'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # linuxdeploy is itself an AppImage and runners have no FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "Secret TAURI_SIGNING_PRIVATE_KEY is not set."; exit 1; fi
+          npm run tauri build
+
+      - name: Upload to the release
+        if: env.LINUX_DONE == 'false'
+        run: |
+          mkdir -p dist-installers
+          # One of each, under space-free names (GitHub would turn the spaces into dots).
+          add() {
+            local found=("target/release/bundle/$1"/*"$VERSION"*"$2")
+            if [ "${#found[@]}" -ne 1 ] || [ ! -f "${found[0]}" ]; then echo "Expected one $2 for $VERSION."; exit 1; fi
+            cp "${found[0]}" "dist-installers/$3"
+            if [ -f "${found[0]}.sig" ]; then cp "${found[0]}.sig" "dist-installers/$3.sig"; fi
+          }
+          add deb .deb "Litoral-Launcher_${VERSION}_amd64.deb"
+          add rpm .rpm "Litoral-Launcher-${VERSION}-1.x86_64.rpm"
+          add appimage .AppImage "Litoral-Launcher_${VERSION}_amd64.AppImage"
+          # latest.json is not touched.
+          gh release upload "$TAG" dist-installers/* --repo "$GITHUB_REPOSITORY" --clobber

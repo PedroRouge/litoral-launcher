@@ -9,7 +9,7 @@ import { settings } from "../settings";
 
 const MAX_OWNED = 2;
 const MAX_MEMBERS = 5;
-const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
+const LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
 const TOKEN = /^[0-9A-Za-z._+-]{1,40}$/;
 
 export async function create(req: Request, env: Env, user: AuthUser): Promise<Response> {

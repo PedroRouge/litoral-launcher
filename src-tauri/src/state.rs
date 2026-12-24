@@ -37,6 +37,8 @@ pub struct AppState {
     pub servers: std::sync::Arc<crate::servers::Servers>,
     /// Pause / cancel of the install in progress.
     pub install: Mutex<launcher_core::Control>,
+    /// Port of the world the running game opened to LAN.
+    pub lan_port: Mutex<Option<u16>>,
     /// Ring buffer so a re-opened window can replay the log.
     pub logs: Mutex<VecDeque<GameLog>>,
 }

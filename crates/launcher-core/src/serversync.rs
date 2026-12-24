@@ -92,6 +92,9 @@ pub(crate) fn mod_ids(path: &Path) -> Vec<String> {
         zip.by_name(name).ok()?.take(1024 * 1024).read_to_string(&mut text).ok()?;
         Some(text)
     };
+    if let Some(text) = read("quilt.mod.json") {
+        return serde_json::from_str::<Value>(&text).ok().and_then(|v| v["quilt_loader"]["id"].as_str().map(str::to_string)).into_iter().collect();
+    }
     if let Some(text) = read("fabric.mod.json") {
         return serde_json::from_str::<Value>(&text).ok().and_then(|v| v["id"].as_str().map(str::to_string)).into_iter().collect();
     }

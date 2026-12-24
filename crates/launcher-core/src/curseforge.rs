@@ -798,8 +798,14 @@ impl CfClient {
         if let Some(v) = mc_version {
             q.push(("gameVersion", v.to_string()));
         }
-        if let Some(t) = loader.filter(|_| kind.uses_loader()).and_then(loader_type) {
-            q.push(("modLoaderType", t.to_string()));
+        match loader.filter(|_| kind.uses_loader()) {
+            // Quilt runs Fabric mods too, so both are searched.
+            Some(Loader::Quilt) => q.push(("modLoaderTypes", "[Quilt,Fabric]".into())),
+            other => {
+                if let Some(t) = other.and_then(loader_type) {
+                    q.push(("modLoaderType", t.to_string()));
+                }
+            }
         }
         let cache_key = format!("{q:?}");
         {
@@ -869,7 +875,8 @@ impl CfClient {
             if let Some(v) = mc_version {
                 q.push(("gameVersion", v.to_string()));
             }
-            if let Some(t) = loader.and_then(loader_type) {
+            // The files endpoint takes one loader only; Quilt also wants Fabric files, filtered below.
+            if let Some(t) = loader.filter(|l| *l != Loader::Quilt).and_then(loader_type) {
                 q.push(("modLoaderType", t.to_string()));
             }
             let v = self.call(Method::GET, &format!("/mods/{project_id}/files"), &q, None).await?;
@@ -884,9 +891,12 @@ impl CfClient {
                 f
             }));
             index += n;
-            if n == 0 || n < FILES_PAGE || out.len() as u32 >= total {
+            if n == 0 || n < FILES_PAGE || index >= total {
                 break;
             }
+        }
+        if loader == Some(Loader::Quilt) {
+            out.retain(|f| has_tag(f, "Quilt") || has_tag(f, "Fabric"));
         }
         Ok(out)
     }
@@ -976,6 +986,7 @@ fn loader_type(l: Loader) -> Option<u8> {
         Loader::Forge => Some(1),
         Loader::Fabric => Some(4),
         Loader::NeoForge => Some(6),
+        Loader::Quilt => Some(5),
         Loader::Vanilla => None,
     }
 }
@@ -985,6 +996,7 @@ fn loader_tag(l: Loader) -> &'static str {
         Loader::Forge => "Forge",
         Loader::Fabric => "Fabric",
         Loader::NeoForge => "NeoForge",
+        Loader::Quilt => "Quilt",
         Loader::Vanilla => "",
     }
 }
@@ -1004,12 +1016,23 @@ fn release_rank(r: ReleaseType) -> u8 {
 /// Best file for `mc` + `loader`: any release beats any beta beats any alpha, then the
 /// newest upload wins.
 pub fn select_compatible<'a>(files: &'a [CfFile], mc: &str, loader: Loader) -> Option<&'a CfFile> {
-    let tag = loader_tag(loader);
+    // Quilt runs Fabric mods: they are the second choice when a project has no Quilt build.
+    if loader == Loader::Quilt {
+        return select_tagged(files, mc, loader_tag(loader)).or_else(|| select_tagged(files, mc, loader_tag(Loader::Fabric)));
+    }
+    select_tagged(files, mc, loader_tag(loader))
+}
+
+fn has_tag(f: &CfFile, tag: &str) -> bool {
+    f.game_versions.iter().any(|v| v.eq_ignore_ascii_case(tag))
+}
+
+fn select_tagged<'a>(files: &'a [CfFile], mc: &str, tag: &str) -> Option<&'a CfFile> {
     files
         .iter()
         .filter(|f| !f.is_server_pack)
         .filter(|f| f.game_versions.iter().any(|v| v == mc))
-        .filter(|f| tag.is_empty() || f.game_versions.iter().any(|v| v.eq_ignore_ascii_case(tag)))
+        .filter(|f| tag.is_empty() || has_tag(f, tag))
         .max_by(|a, b| {
             (release_rank(a.release_type), &a.date, a.id).cmp(&(release_rank(b.release_type), &b.date, b.id))
         })
@@ -1031,6 +1054,7 @@ pub fn parse_loader_id(id: &str) -> Result<(Loader, String)> {
         "forge" => Loader::Forge,
         "neoforge" => Loader::NeoForge,
         "fabric" => Loader::Fabric,
+        "quilt" => Loader::Quilt,
         other => return Err(Error::Unsupported(format!("mod loader '{other}' is not supported"))),
     };
     crate::loader::validate_token(ver)?;
@@ -2096,8 +2120,9 @@ fn mr_loader(deps: &HashMap<String, String>) -> Result<(Loader, Option<String>)>
         crate::loader::validate_token(&v)?;
         return Ok((Loader::Forge, Some(v)));
     }
-    if deps.contains_key("quilt-loader") {
-        return Err(Error::Unsupported("Quilt packs are not supported".into()));
+    if let Some(v) = pick("quilt-loader") {
+        crate::loader::validate_token(&v)?;
+        return Ok((Loader::Quilt, Some(v)));
     }
     Ok((Loader::Vanilla, None))
 }
@@ -2171,7 +2196,8 @@ mod tests {
         assert_eq!(parse_loader_id("neoforge-21.1.77").unwrap(), (Loader::NeoForge, "21.1.77".into()));
         assert_eq!(parse_loader_id("forge-47.3.0").unwrap(), (Loader::Forge, "47.3.0".into()));
         assert_eq!(parse_loader_id("fabric-0.16.9").unwrap(), (Loader::Fabric, "0.16.9".into()));
-        assert!(matches!(parse_loader_id("quilt-0.26"), Err(Error::Unsupported(_))));
+        assert_eq!(parse_loader_id("quilt-0.26").unwrap(), (Loader::Quilt, "0.26".into()));
+        assert!(matches!(parse_loader_id("liteloader-1"), Err(Error::Unsupported(_))));
         assert!(parse_loader_id("forge").is_err());
         assert!(parse_loader_id("forge-../x").is_err());
         let mc = PackMinecraft {

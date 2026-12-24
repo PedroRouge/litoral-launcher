@@ -39,7 +39,7 @@ export interface MockDeps {
 
 export const MOCK_PAGE_SIZE = 12;
 
-const LOADER_TAG: Record<Loader, string> = { vanilla: "", fabric: "Fabric", forge: "Forge", neoforge: "NeoForge" };
+const LOADER_TAG: Record<Loader, string> = { vanilla: "", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" };
 
 /** Flat pixel-ish tile; hue range is kept warm-to-green so mock art never reads as a violet gradient. */
 function logo(seed: number): string {
@@ -242,7 +242,7 @@ export function createMockCf(deps: MockDeps) {
     const inst: Instance = {
       id: unique, name, fullName: name, mcVersion: mc, loader, loaderVersion: null,
       modCount: total - blockedList.length, playtimeMin: 0, lastPlayedAt: null, ramMb: 8192,
-      scene: loader === "fabric" ? "castle" : loader === "forge" ? "gear" : "atm",
+      scene: loader === "fabric" || loader === "quilt" ? "castle" : loader === "forge" ? "gear" : "atm",
     };
     deps.setInstances([...deps.getInstances(), inst]);
     progress("instance", 0.16, "Creating instance", unique);

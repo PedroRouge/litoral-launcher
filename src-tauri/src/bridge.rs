@@ -44,6 +44,7 @@ fn scene_for(loader: Loader) -> SceneId {
         Loader::Fabric => SceneId::Castle,
         Loader::Forge => SceneId::Gear,
         Loader::Neoforge => SceneId::Atm,
+        Loader::Quilt => SceneId::Castle,
     }
 }
 
@@ -53,6 +54,7 @@ fn loader_from_core(l: launcher_core::Loader) -> Loader {
         launcher_core::Loader::Fabric => Loader::Fabric,
         launcher_core::Loader::Forge => Loader::Forge,
         launcher_core::Loader::NeoForge => Loader::Neoforge,
+        launcher_core::Loader::Quilt => Loader::Quilt,
     }
 }
 
@@ -62,6 +64,7 @@ fn loader_to_core(l: Loader) -> launcher_core::Loader {
         Loader::Fabric => launcher_core::Loader::Fabric,
         Loader::Forge => launcher_core::Loader::Forge,
         Loader::Neoforge => launcher_core::Loader::NeoForge,
+        Loader::Quilt => launcher_core::Loader::Quilt,
     }
 }
 
@@ -768,15 +771,43 @@ async fn pump_logs(app: AppHandle, mut rx: mpsc::UnboundedReceiver<LogLine>) {
     loop {
         tokio::select! {
             line = rx.recv() => match line {
-                Some(l) => batch.push(l),
+                Some(l) => {
+                    watch_lan(&app, &l);
+                    batch.push(l);
+                }
                 None => {
                     flush(&app, &mut batch);
+                    set_lan_port(&app, None);
                     break;
                 }
             },
             _ = tick.tick() => flush(&app, &mut batch),
         }
     }
+}
+
+fn watch_lan(app: &AppHandle, line: &LogLine) {
+    use launcher_core::lan::{scan_line, LanEvent};
+    match scan_line(&line.line) {
+        Some(LanEvent::Opened(port)) => set_lan_port(app, Some(port)),
+        Some(LanEvent::Closed) => set_lan_port(app, None),
+        None => {}
+    }
+}
+
+/// Remembers the port for a window opened later and tells the one that is open.
+fn set_lan_port(app: &AppHandle, port: Option<u16>) {
+    let state = app.state::<AppState>();
+    let changed = std::mem::replace(&mut *lock(&state.lan_port), port) != port;
+    if changed {
+        if let Err(e) = app.emit("lan-port", &port) {
+            tracing::debug!("could not tell the window about the LAN port: {e}");
+        }
+    }
+}
+
+pub fn lan_port(app: &AppHandle) -> Option<u16> {
+    *lock(&app.state::<AppState>().lan_port)
 }
 
 fn flush(app: &AppHandle, batch: &mut Vec<LogLine>) {
@@ -981,6 +1012,7 @@ async fn forward_install(
         best = best.max(lo + (hi - lo) * frac);
         let message = match &p.message {
             Some(m) => m.clone(),
+            None if p.stage == "import" => format!("Copying files {}/{}", p.files_done, p.files_total),
             None if p.files_total == 0 => format!("Verifying {label}"),
             None => format!("Downloading {label} {}/{}", p.files_done, p.files_total),
         };
@@ -1253,6 +1285,59 @@ pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) 
     .await?;
     emit_done(app, Some(r.instance.id.clone()), "Modpack imported");
     Ok(modpack_result(r))
+}
+
+pub async fn import_scan(app: &AppHandle, folder: Option<String>) -> Result<launcher_core::ImportScan, String> {
+    core(app).import_scan(folder.as_deref().map(std::path::Path::new)).await.map_err(err)
+}
+
+pub async fn import_preview(app: &AppHandle, origin: String, path: String) -> Result<launcher_core::ImportPreview, String> {
+    core(app).import_preview(&origin, &path).await.map_err(err)
+}
+
+pub async fn import_run(app: &AppHandle, origin: String, path: String, name: Option<String>) -> Result<crate::model::ImportResult, String> {
+    let r = with_install_progress(app, None, false, |c, tx| async move {
+        c.import_foreign(&origin, &path, name.as_deref(), Some(tx)).await
+    })
+    .await?;
+    emit_done(app, Some(r.instance.id.clone()), "Instance imported");
+    Ok(crate::model::ImportResult { instance: to_model(&r.instance), files: r.files, bytes: r.bytes, skipped: r.skipped })
+}
+
+/// Screenshot work reads and decodes images: off the async threads.
+async fn screenshot_task<T: Send + 'static>(
+    app: &AppHandle,
+    run: impl FnOnce(&launcher_core::Paths) -> launcher_core::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let paths = core(app).paths().clone();
+    tauri::async_runtime::spawn_blocking(move || run(&paths).map_err(err))
+        .await
+        .map_err(|e| format!("task: {e}"))?
+}
+
+pub async fn screenshots_list(app: &AppHandle, id: String) -> Result<Vec<launcher_core::screenshots::Screenshot>, String> {
+    screenshot_task(app, move |p| launcher_core::screenshots::list(p, &id)).await
+}
+
+pub async fn screenshot_thumbnail(app: &AppHandle, id: String, name: String) -> Result<String, String> {
+    screenshot_task(app, move |p| launcher_core::screenshots::thumbnail_url(p, &id, &name)).await
+}
+
+pub async fn screenshot_image(app: &AppHandle, id: String, name: String) -> Result<String, String> {
+    screenshot_task(app, move |p| launcher_core::screenshots::image_url(p, &id, &name)).await
+}
+
+pub async fn screenshot_delete(app: &AppHandle, id: String, name: String) -> Result<(), String> {
+    screenshot_task(app, move |p| launcher_core::screenshots::delete(p, &id, &name)).await
+}
+
+pub async fn screenshots_open(app: &AppHandle, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let core = core(app);
+    core.get_instance(&id).await.map_err(err)?;
+    let dir = launcher_core::screenshots::dir(core.paths(), &id).map_err(err)?;
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("io: {e}"))?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| format!("io: {e}"))
 }
 
 pub async fn export_instance(

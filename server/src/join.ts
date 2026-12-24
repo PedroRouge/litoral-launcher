@@ -1,6 +1,6 @@
 import { ApiError, parseAddress } from "./util";
 
-const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
+const LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
 const SOURCES = ["curseforge", "modrinth", "local"];
 const KINDS = ["mods", "resourcepacks", "shaders"];
 const MAX_MODS = 600;

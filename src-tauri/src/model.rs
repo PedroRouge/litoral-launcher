@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum Loader {
     Vanilla,
     Fabric,
+    Quilt,
     Forge,
     Neoforge,
 }
@@ -296,6 +297,17 @@ pub struct ModpackInstallResult {
     pub failed_files: Vec<FailedFile>,
 }
 
+/// An instance copied over from another launcher.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub instance: Instance,
+    pub files: u32,
+    pub bytes: u64,
+    /// Links that were not copied.
+    pub skipped: Vec<String>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualImportResult {
@@ -308,7 +320,7 @@ pub struct ManualImportResult {
 #[serde(rename_all = "camelCase")]
 pub struct InstallProgress {
     pub instance_id: Option<String>,
-    /// `pack` | `instance` | `mods` | `overrides` | `done`
+    /// `pack` | `instance` | `mods` | `overrides` | `import` | `done`
     pub stage: String,
     /// 0.0 ..= 1.0, monotonic per operation.
     pub progress: f32,

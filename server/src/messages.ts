@@ -4,7 +4,7 @@ import { filesEnabled } from "./chat/storage";
 import { settings } from "./settings";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
-const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
+const LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
 
 /**
  * A shared instance is a recipe, not files: Minecraft version, loader and the exact CurseForge / Modrinth files.

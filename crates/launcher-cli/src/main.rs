@@ -23,7 +23,7 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
-    /// Create an instance (vanilla, fabric, forge or neoforge)
+    /// Create an instance (vanilla, fabric, quilt, forge or neoforge)
     Create {
         name: String,
         mc_version: String,

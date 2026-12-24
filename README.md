@@ -17,7 +17,7 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 
 ### Mods and instances
 
-- **CurseForge and Modrinth catalogs.** Install mods with their required dependencies and import modpacks with one click. No API key or account needed.
+- **CurseForge and Modrinth catalogs.** Install mods with their required dependencies and import modpacks with one click. Already set up: no API key or account needed.
 - **Blocked files.** When a CurseForge author disallows third-party downloads, the launcher takes the same file from Modrinth if the author published it there, and otherwise lists it with a link so you can download and import it.
 - **Updates** for installed mods and modpacks, with copies of the replaced files.
 - **Import and export:** `.mrpack` modpacks and Litoral's own `.litoralpack`.
@@ -27,7 +27,7 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 ### Servers
 
 - **Host a server** on your PC, vanilla or modded to match an instance, with console, live stats and world copies.
-- **No port forwarding:** friends reach it through a [playit.gg](https://playit.gg) tunnel, or through Litoral's own [relay](docs/RELAY.md) when the account server has one configured.
+- **No port forwarding:** friends reach it through a free [playit.gg](https://playit.gg) tunnel. The first time, you approve it once in your browser.
 - **Stays on while the launcher updates.** A small keeper process holds the server and its tunnel. Quitting the launcher stops it.
 - **Shared servers:** friends take turns hosting the same world.
 
@@ -53,16 +53,6 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 The installer is not signed with a code-signing certificate yet, so Windows SmartScreen may show "Windows protected your PC" the first time. Choose **More info → Run anyway**.
 
 After that, updates install themselves.
-
-## CurseForge key (optional)
-
-The catalog works out of the box through the Litoral server. If you prefer your own key from the [CurseForge console](https://console.curseforge.com/), paste it in **Settings → CurseForge** or set the `CURSEFORGE_API_KEY` environment variable. Your key stays on your machine and is sent only to CurseForge.
-
-CurseForge keys contain `$` characters. In PowerShell, always wrap the key in **single quotes** so it is not truncated:
-
-```powershell
-[Environment]::SetEnvironmentVariable('CURSEFORGE_API_KEY', 'your-key-here', 'User')
-```
 
 ## Build from source
 
@@ -99,7 +89,7 @@ npm test --prefix server    # run `npm install` in server/ first
 ```
 crates/launcher-core    Rust library: downloads, Java, loaders, mods, launch, servers, accounts and chat
 crates/launcher-cli     CLI front-end for the core
-crates/litoral-relay    Relay that lets friends reach a hosted server
+crates/litoral-relay    Own tunnel relay (optional, not deployed today; see docs/RELAY.md)
 src-tauri               Tauri shell: commands, events, tray, window, updater
 ui                      React + TypeScript + Tailwind interface
 server                  Cloudflare Worker + D1: accounts, friends, chat, voice, communities and website
@@ -149,10 +139,9 @@ Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Int
 
 - **Instalar:** bajá el `setup.exe` de la [última release](https://github.com/PedroRouge/litoral-launcher/releases/latest) y ejecutalo. No pide permisos de administrador. Windows puede mostrar el aviso de SmartScreen la primera vez: "Más información → Ejecutar de todos modos".
 - **Actualizaciones:** el launcher busca versiones nuevas solo, las descarga y te pide reiniciar. No interrumpe una partida en curso.
-- **Mods:** catálogos de CurseForge y Modrinth, sin key ni cuenta. Importa modpacks `.mrpack` y `.litoralpack`, hace copias de tus mundos y explica por qué se cerró el juego.
+- **Mods:** catálogos de CurseForge y Modrinth, ya vienen configurados: no hace falta API key ni cuenta. Importa modpacks `.mrpack` y `.litoralpack`, hace copias de tus mundos y explica por qué se cerró el juego.
 - **Servidores:** alojá uno en tu PC sin abrir puertos. Sigue encendido mientras el launcher se actualiza, y se puede compartir para turnarse el mundo con amigos.
 - **Cuenta Litoral (opcional):** amigos, chat, llamadas, comunidades y skins.
-- **Key de CurseForge (opcional):** si querés usar la tuya, pegala en **Settings → CurseForge**. En PowerShell usá comillas simples al guardarla como variable de entorno, porque la key contiene `$`.
 - **Compilar:** ver la sección "Build from source" de arriba.
 
 Proyecto independiente, sin relación con Mojang ni Microsoft.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
+import { activityText } from "../../lib/activity";
 import { sortPeers } from "../../lib/chat";
 import { tx, useLanguage } from "../../lib/language";
 import { clearAttachments } from "./attachmentStore";
@@ -53,7 +54,7 @@ export function ChatScreen() {
               </span>
               <span className="peer-text">
                 <strong>{f.username}</strong>
-                <span>{f.online ? f.activity ?? (f.status === "away" ? t("Away", "Ausente") : t("Online", "En línea")) : t("Offline", "Desconectado")}</span>
+                <span>{f.online ? (f.activity && activityText(f.activity, language)) ?? (f.status === "away" ? t("Away", "Ausente") : t("Online", "En línea")) : t("Offline", "Desconectado")}</span>
               </span>
               {!!unreadBy[f.username] && <b className="peer-unread" aria-label={t(`${unreadBy[f.username]} unread`, `${unreadBy[f.username]} sin leer`)}>{unreadBy[f.username]}</b>}
             </button>

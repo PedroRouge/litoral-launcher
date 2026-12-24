@@ -1,4 +1,4 @@
-export type Loader = "vanilla" | "fabric" | "forge" | "neoforge";
+export type Loader = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
 export type SceneId = "atm" | "forest" | "castle" | "gear" | "plain";
 
 export interface Instance {
@@ -337,6 +337,57 @@ export interface ModpackInstallResult {
   total: number;
   blockedFiles: BlockedFile[];
   failedFiles: FailedFile[];
+}
+
+/** Instances of other launchers (`import_scan` / `import_preview` / `import_run`). */
+export type ImportSource = "prism" | "multimc" | "curseforge" | "modrinth";
+export type ImportProblem = "no_version" | "unsupported_loader" | "invalid_metadata";
+
+export interface ImportCandidate {
+  source: ImportSource;
+  name: string;
+  /** Empty when the version could not be read. */
+  mcVersion: string;
+  loader: Loader;
+  loaderVersion: string | null;
+  /** The instance folder over there; together with `origin` it identifies the candidate. */
+  path: string;
+  /** The folder that was scanned: send it back unchanged. */
+  origin: string;
+  ramMb: number | null;
+  /** Set when it cannot be imported. */
+  problem: ImportProblem | null;
+}
+
+export interface ImportScan {
+  candidates: ImportCandidate[];
+  /** Launcher data that could not be read. */
+  warnings: string[];
+}
+
+export interface ImportPreview {
+  files: number;
+  bytes: number;
+  freeBytes: number | null;
+  enoughSpace: boolean;
+  worlds: number;
+  mods: number;
+  /** Links that will not be copied. */
+  skipped: string[];
+}
+
+export interface ImportResult {
+  instance: Instance;
+  files: number;
+  bytes: number;
+  skipped: string[];
+}
+
+export interface Screenshot {
+  name: string;
+  size: number;
+  /** Unix seconds. */
+  taken: number;
 }
 
 export interface ManualImportResult {

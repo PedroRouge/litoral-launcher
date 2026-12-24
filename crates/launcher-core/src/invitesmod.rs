@@ -25,6 +25,7 @@ fn loader_key(l: Loader) -> &'static str {
         Loader::Fabric => "fabric",
         Loader::Forge => "forge",
         Loader::NeoForge => "neoforge",
+        Loader::Quilt => "quilt",
     }
 }
 
