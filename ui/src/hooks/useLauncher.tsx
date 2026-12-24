@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { AppError, ipc, isCancelled, prefs } from "../lib/ipc";
+import { AppError, ipc, isCancelled, prefs, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { useInstallQueue } from "./useInstallQueue";
 import type { InstallJob } from "./useInstallQueue";
@@ -26,6 +26,7 @@ import type {
   LaunchPhase,
   NewInstance,
 } from "../lib/types";
+import type { CommunityInvite, CommunitySummary } from "../lib/types";
 
 export type LaunchState =
   | { phase: "idle" }
@@ -42,7 +43,7 @@ export interface LaunchError {
   message: string;
 }
 
-export type View = "play" | "instances" | "mods" | "friends" | "servers" | "settings" | "console" | "chat";
+export type View = "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
 
 const FAILED_KEY = "litoral.failedFiles";
 
@@ -84,6 +85,10 @@ interface LauncherCtx {
   /** The same, per friend. */
   unreadBy: Record<string, number>;
   refreshUnread: () => void;
+  /** My communities with what is unread; null until the first answer. */
+  communities: CommunitySummary[] | null;
+  communityInvites: CommunityInvite[];
+  inboxError: AppError | null;
   /** Friend whose conversation the chat screen shows. */
   chatPeer: string | null;
   /** Opens the full-window chat. */
@@ -177,6 +182,11 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
   const [unreadBy, setUnreadBy] = useState<Record<string, number>>({});
   const chatUnread = Object.values(unreadBy).reduce((n, c) => n + c, 0);
+  const [communities, setCommunities] = useState<CommunitySummary[] | null>(null);
+  const [communityInvites, setCommunityInvites] = useState<CommunityInvite[]>([]);
+  const [inboxError, setInboxError] = useState<AppError | null>(null);
+  const viewRef = useRef<View>("play");
+  viewRef.current = view;
   const [chatPeer, setChatPeer] = useState<string | null>(null);
   const openChatRef = useRef<string | null>(null);
   openChatRef.current = view === "chat" ? chatPeer : null;
@@ -579,6 +589,9 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!litoral) {
       setUnreadBy({});
+      setCommunities(null);
+      setCommunityInvites([]);
+      setInboxError(null);
       seenChat.current = {};
       unreadFirst.current = true;
       return;
@@ -586,9 +599,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     let alive = true;
     const check = () => {
       if (document.hidden) return;
-      ipc.chatUnread().then(
-        (list) => {
+      ipc.chatInbox().then(
+        ({ unread: list, communities: groups, invites }) => {
           if (!alive) return;
+          setCommunities(groups);
+          setCommunityInvites(invites);
+          setInboxError(null);
           setUnreadBy(Object.fromEntries(list.filter((u) => u.username !== openChatRef.current).map((u) => [u.username, u.count])));
           for (const u of list) {
             if (!unreadFirst.current && u.username !== openChatRef.current && u.lastId > (seenChat.current[u.username] ?? 0)) {
@@ -596,9 +612,17 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
             }
             seenChat.current[u.username] = Math.max(seenChat.current[u.username] ?? 0, u.lastId);
           }
+          for (const c of groups) {
+            const key = `#${c.id}`;
+            if (!unreadFirst.current && viewRef.current !== "communities" && !c.muted && c.unread > 0 && c.lastId > (seenChat.current[key] ?? 0)) {
+              flash(tx(languageRef.current, `New messages in ${c.name}`, `Mensajes nuevos en ${c.name}`));
+            }
+            seenChat.current[key] = Math.max(seenChat.current[key] ?? 0, c.lastId);
+          }
           unreadFirst.current = false;
         },
-        () => undefined,
+        // Only the communities screen has somewhere to say it.
+        (e) => alive && setInboxError(toAppError(e)),
       );
     };
     check();
@@ -689,12 +713,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );
 

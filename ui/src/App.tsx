@@ -10,17 +10,28 @@ import { LauncherProvider, useLauncher } from "./hooks/useLauncher";
 import { useSleep } from "./hooks/useSleep";
 import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
 import { ipc, isTauri, toAppError } from "./lib/ipc";
-import { LanguageProvider, useLanguage } from "./lib/language";
+import { LanguageProvider, tx, useLanguage } from "./lib/language";
 import { PlayView } from "./views/Play";
 
 // Screens other than Play are loaded when first opened.
 const ChatScreen = lazy(() => import("./components/chat/ChatScreen").then((m) => ({ default: m.ChatScreen })));
+const CommunityScreen = lazy(() => import("./components/community/CommunityScreen").then((m) => ({ default: m.CommunityScreen })));
 const ConsoleView = lazy(() => import("./views/Console").then((m) => ({ default: m.ConsoleView })));
 const FriendsView = lazy(() => import("./views/Friends").then((m) => ({ default: m.FriendsView })));
 const InstancesView = lazy(() => import("./views/Instances").then((m) => ({ default: m.InstancesView })));
 const ModsView = lazy(() => import("./views/Mods").then((m) => ({ default: m.ModsView })));
 const ServersView = lazy(() => import("./views/Servers").then((m) => ({ default: m.ServersView })));
 const SettingsView = lazy(() => import("./views/Settings").then((m) => ({ default: m.SettingsView })));
+
+/** Communities belong to the Litoral account, so signed out there is only the way in. */
+function CommunitiesSignedOut() {
+  const { language } = useLanguage();
+  return (
+    <div className="state-err">
+      <p>{tx(language, "Sign in with your Litoral account (bottom left) to use communities.", "Iniciá sesión con tu cuenta Litoral (abajo a la izquierda) para usar las comunidades.")}</p>
+    </div>
+  );
+}
 
 function Shell() {
   const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify } = useLauncher();
@@ -46,7 +57,7 @@ function Shell() {
       </div>
       <TitleBar />
       <CallBar />
-      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : <div className="window-body">
+      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : view === "communities" && litoral ? <Suspense><CommunityScreen /></Suspense> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>
           <Suspense>
@@ -55,6 +66,7 @@ function Shell() {
           {view === "mods" && <ModsView />}
           {(view === "friends" || view === "chat") && <FriendsView />}
           {view === "servers" && <ServersView />}
+          {view === "communities" && <CommunitiesSignedOut />}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}
           </Suspense>

@@ -49,7 +49,7 @@ export async function send(req: Request, env: Env, user: AuthUser): Promise<Resp
   return json({ ok: true, id: r.meta.last_row_id }, 201);
 }
 
-interface MessageRow {
+export interface MessageRow {
   id: number;
   fromId: number;
   kind: string;
@@ -63,7 +63,7 @@ interface MessageRow {
   durationMs: number | null;
 }
 
-function toMessage(m: MessageRow, me: number) {
+export function toMessage(m: MessageRow, me: number) {
   const base = { id: m.id, mine: m.fromId === me, kind: m.kind, createdAt: m.createdAt, replyTo: m.replyTo };
   if (m.kind === "instance") return { ...base, instance: JSON.parse(m.body) };
   if (m.kind !== "file" || m.fileId === null) return { ...base, text: m.body };
@@ -108,13 +108,13 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
   });
 }
 
-/** How many unread messages each friend has sent me. */
-export async function unread(env: Env, user: AuthUser): Promise<Response> {
+/** How many unread messages each friend has sent me, plus whatever else the launcher shows as news. */
+export async function unread(env: Env, user: AuthUser, extra: object = {}): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT u.username AS username, COUNT(*) AS count, MAX(m.id) AS lastId FROM messages m JOIN users u ON u.id = m.from_id
       WHERE m.to_id = ? AND m.read_at IS NULL GROUP BY m.from_id ORDER BY lastId DESC LIMIT 50`,
   )
     .bind(user.id)
     .all();
-  return json({ unread: results });
+  return json({ unread: results, ...extra });
 }

@@ -47,7 +47,7 @@ export function toRows(messages: ChatMessage[]): Row[] {
   return messages.map((message, i) => {
     const prev = messages[i - 1];
     const newDay = !prev || new Date(prev.createdAt * 1000).toDateString() !== new Date(message.createdAt * 1000).toDateString();
-    const head = newDay || !prev || prev.mine !== message.mine || message.replyTo != null || message.createdAt - prev.createdAt > GROUP_SECONDS;
+    const head = newDay || !prev || prev.mine !== message.mine || prev.from !== message.from || message.replyTo != null || message.createdAt - prev.createdAt > GROUP_SECONDS;
     return { message, head, newDay };
   });
 }

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use launcher_core::chat::{self, ChatPage, Seen, Unread, Upload};
+use launcher_core::communities::{self, Summary};
 use launcher_core::yggdrasil;
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -36,14 +37,6 @@ pub async fn chat_send(app: AppHandle, username: String, text: String, reply_to:
 pub async fn chat_conversation(app: AppHandle, with: String, after: i64) -> CmdResult<ChatPage> {
     let (http, a) = session(&app).await?;
     chat::conversation(&http, &a, &with, after).await.map_err(text)
-}
-
-/// Empty without an account, so the UI can poll without caring.
-#[tauri::command]
-pub async fn chat_unread(app: AppHandle) -> CmdResult<Vec<Unread>> {
-    let Some(a) = friends_account(&app).await? else { return Ok(Vec::new()) };
-    let http = yggdrasil::http_client().map_err(text)?;
-    chat::unread(&http, &a).await.map_err(text)
 }
 
 #[tauri::command]
@@ -131,11 +124,16 @@ pub(crate) fn in_front(app: &AppHandle) -> bool {
     app.get_webview_window(events::MAIN).is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
+/// Communities with something unread, keyed by id so that two with the same name stay apart.
+fn community_news(list: &[Summary]) -> Vec<Unread> {
+    list.iter().filter(|c| !c.muted && c.unread > 0).map(|c| Unread { username: c.id.to_string(), count: c.unread, last_id: c.last_id }).collect()
+}
+
 /// Announces new messages with a Windows notification while the launcher is minimized, in the tray or behind.
 /// It asks the server once a minute and only then; in front, the UI shows its own notice.
 pub async fn watch(app: AppHandle) {
     let mut tick = tokio::time::interval(WATCH_EVERY);
-    let mut seen = Seen::default();
+    let (mut seen, mut groups) = (Seen::default(), Seen::default());
     let mut who = String::new();
     loop {
         tick.tick().await;
@@ -144,17 +142,23 @@ pub async fn watch(app: AppHandle) {
         }
         let Ok(Some(account)) = friends_account(&app).await else { continue };
         if account.uuid != who {
-            (who, seen) = (account.uuid.clone(), Seen::default());
+            (who, seen, groups) = (account.uuid.clone(), Seen::default(), Seen::default());
         }
         let Ok(http) = yggdrasil::http_client() else { continue };
-        let Ok(list) = chat::unread(&http, &account).await else { continue };
-        let news = seen.news(&list);
+        let Ok(inbox) = communities::inbox(&http, &account).await else { continue };
+        let news = seen.news(&inbox.unread);
+        let group_news = groups.news(&community_news(&inbox.communities));
         if in_front(&app) {
             continue;
         }
-        let body = if background::prefs(&app).spanish { "Te escribió en el chat" } else { "Sent you a message" };
+        let spanish = background::prefs(&app).spanish;
         for name in news {
-            background::show(&app, &name, body);
+            background::show(&app, &name, if spanish { "Te escribió en el chat" } else { "Sent you a message" });
+        }
+        for id in group_news {
+            if let Some(c) = inbox.communities.iter().find(|c| c.id.to_string() == id) {
+                background::show(&app, &c.name, if spanish { "Hay mensajes nuevos en la comunidad" } else { "New messages in the community" });
+            }
         }
     }
 }

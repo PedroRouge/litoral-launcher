@@ -4,6 +4,8 @@ import * as calls from "./calls";
 import * as cf from "./cf";
 import * as chatFiles from "./chat/files";
 import * as signals from "./chat/signals";
+import { communityInbox } from "./communities/inbox";
+import { communityRoute } from "./communities/routes";
 import { download } from "./download";
 import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
@@ -33,7 +35,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/");
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/");
   const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
@@ -56,7 +58,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
   if (pathname === "/v1/messages" && m === "POST") return messages.send(req, env, user);
   if (pathname === "/v1/messages" && m === "GET") return messages.conversation(env, user, url);
-  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user);
+  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, await communityInbox(env, user));
   if (pathname === "/v1/messages/reactions" && m === "POST") return signals.react(req, env, user);
   if (pathname === "/v1/messages/typing" && m === "POST") return signals.typing(req, env, user);
   if (pathname === "/v1/messages/files" && m === "POST") return chatFiles.upload(req, env, user, url);
@@ -78,6 +80,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r && m === "GET") return friends.join(env, user, r[1]!);
   r = /^\/v1\/friends\/([A-Za-z0-9_]{3,16})$/.exec(pathname);
   if (r && m === "DELETE") return friends.remove(env, user, r[1]!);
+
+  const community = communityRoute(req, env, user, url);
+  if (community) return community;
 
   throw new ApiError(404, "not_found", "Not found.");
 }

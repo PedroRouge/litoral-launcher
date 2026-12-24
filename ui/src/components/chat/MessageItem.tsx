@@ -66,7 +66,7 @@ export function MessageItem({ row, author, skin, quoted, quotedAuthor, chips, on
         {chips.length > 0 && (
           <div className="creacts">
             {chips.map((c) => (
-              <button key={c.emoji} type="button" data-mine={c.mine} aria-pressed={c.mine} aria-label={t(`${c.emoji}, ${c.count} reactions`, `${c.emoji}, ${c.count} reacciones`)} onClick={() => onReact(m, c.emoji, !c.mine)}>
+              <button key={c.emoji} type="button" data-mine={c.mine} aria-pressed={c.mine} aria-label={c.count === 1 ? t(`${c.emoji}, 1 reaction`, `${c.emoji}, 1 reacción`) : t(`${c.emoji}, ${c.count} reactions`, `${c.emoji}, ${c.count} reacciones`)} onClick={() => onReact(m, c.emoji, !c.mine)}>
                 {c.emoji} <span>{c.count}</span>
               </button>
             ))}

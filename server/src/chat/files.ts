@@ -1,4 +1,6 @@
 import type { AuthUser } from "../auth";
+import { channelFor } from "../communities/access";
+import { channelReplyTo } from "../communities/messages";
 import { ApiError, type Env, json, now, parseUsername, rateLimit } from "../util";
 import { areFriends, friendOf, KEEP_SECONDS, parseReplyTo, stripControls, TEXT_MAX } from "./common";
 import { detectType, MAX_FILE_BYTES, safeName } from "./filetypes";
@@ -19,15 +21,56 @@ const headerText = (req: Request, name: string): string => {
   }
 };
 
+/** Where a file goes: who else may open it, the replies it may quote and how its message is written. */
+interface Destination {
+  peerId: number;
+  channelId: number | null;
+  replyTo: number | null;
+  /** The statements that add the message; they find the attachment by its path. */
+  statements: (path: string, caption: string, t: number) => D1PreparedStatement[];
+}
+
 /** `POST /v1/messages/files?with=&replyTo=&durationMs=` with the raw file as the body. */
 export async function upload(req: Request, env: Env, user: AuthUser, url: URL): Promise<Response> {
+  return store(req, env, user, url, async () => {
+    const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
+    const replyTo = await parseReplyTo(env, user.id, other.id, url.searchParams.get("replyTo"));
+    return {
+      peerId: other.id,
+      channelId: null,
+      replyTo,
+      statements: (path, caption, t) => [
+        env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(user.id, other.id, caption, t, replyTo, path),
+        env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id),
+      ],
+    };
+  });
+}
+
+/** `POST /v1/channels/:id/files?replyTo=&durationMs=`, same rules and quota. */
+export async function uploadToChannel(req: Request, env: Env, user: AuthUser, channelId: number, url: URL): Promise<Response> {
+  return store(req, env, user, url, async () => {
+    await channelFor(env, user, channelId);
+    const replyTo = await channelReplyTo(env, channelId, url.searchParams.get("replyTo"));
+    return {
+      peerId: user.id,
+      channelId,
+      replyTo,
+      statements: (path, caption, t) => [
+        env.DB.prepare("INSERT INTO channel_messages (channel_id, from_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(channelId, user.id, caption, t, replyTo, path),
+        env.DB.prepare("DELETE FROM channel_typing WHERE channel_id = ? AND user_id = ?").bind(channelId, user.id),
+      ],
+    };
+  });
+}
+
+async function store(req: Request, env: Env, user: AuthUser, url: URL, destination: () => Promise<Destination>): Promise<Response> {
   if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");
   await rateLimit(env, `file:${user.id}`, 20, 600);
-  const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
+  const to = await destination();
   if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) throw tooLarge();
   const caption = stripControls(headerText(req, "x-caption"));
   if (caption.length > TEXT_MAX) throw new ApiError(400, "bad_message", `Message must be 1-${TEXT_MAX} characters.`);
-  const replyTo = await parseReplyTo(env, user.id, other.id, url.searchParams.get("replyTo"));
   const duration = Math.round(Number(url.searchParams.get("durationMs") ?? 0));
 
   const bytes = new Uint8Array(await req.arrayBuffer());
@@ -45,9 +88,8 @@ export async function upload(req: Request, env: Env, user: AuthUser, url: URL): 
   const t = now();
   try {
     const [, message] = await env.DB.batch([
-      env.DB.prepare("INSERT INTO attachments (owner_id, peer_id, path, name, mime, size, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(user.id, other.id, path, name, type.mime, bytes.length, duration > 0 && duration <= 3_600_000 ? duration : null, t),
-      env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(user.id, other.id, caption, t, replyTo, path),
-      env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id),
+      env.DB.prepare("INSERT INTO attachments (owner_id, peer_id, channel_id, path, name, mime, size, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(user.id, to.peerId, to.channelId, path, name, type.mime, bytes.length, duration > 0 && duration <= 3_600_000 ? duration : null, t),
+      ...to.statements(path, caption, t),
     ]);
     return json({ ok: true, id: message!.meta.last_row_id }, 201);
   } catch (e) {
@@ -58,10 +100,20 @@ export async function upload(req: Request, env: Env, user: AuthUser, url: URL): 
 
 /** The bytes, streamed through the Worker, only to the two people of that conversation while they are friends. */
 export async function download(env: Env, user: AuthUser, id: number): Promise<Response> {
-  const row = await env.DB.prepare("SELECT owner_id AS owner, peer_id AS peer, path, name, mime FROM attachments WHERE id = ?").bind(id).first<{ owner: number; peer: number; path: string; name: string; mime: string }>();
+  const row = await env.DB.prepare("SELECT owner_id AS owner, peer_id AS peer, channel_id AS channel, path, name, mime FROM attachments WHERE id = ?")
+    .bind(id)
+    .first<{ owner: number; peer: number; channel: number | null; path: string; name: string; mime: string }>();
+  const unavailable = () => new ApiError(404, "file_gone", "That file is no longer available.");
   // Someone else's file answers exactly like one that does not exist.
-  if (!row || (row.owner !== user.id && row.peer !== user.id)) throw new ApiError(404, "file_gone", "That file is no longer available.");
-  if (!(await areFriends(env, row.owner, row.peer))) throw new ApiError(403, "not_friends", "You can only message your friends.");
+  if (!row) throw unavailable();
+  if (row.channel !== null) {
+    await channelFor(env, user, row.channel).catch((e) => {
+      throw e instanceof ApiError ? unavailable() : e;
+    });
+  } else {
+    if (row.owner !== user.id && row.peer !== user.id) throw unavailable();
+    if (!(await areFriends(env, row.owner, row.peer))) throw new ApiError(403, "not_friends", "You can only message your friends.");
+  }
   if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");
   const res = await getObject(env, row.path);
   return new Response(res.body, {
@@ -80,12 +132,13 @@ interface Stored {
 }
 
 /** Storage first, rows second: if the service is down the rows stay and the next run tries again. */
-async function drop(env: Env, rows: Stored[]): Promise<void> {
+export async function dropFiles(env: Env, rows: Stored[]): Promise<void> {
   await removeObjects(env, rows.map((r) => r.path));
   const marks = rows.map(() => "?").join(",");
   const ids = rows.map((r) => r.id);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM messages WHERE file_id IN (${marks})`).bind(...ids),
+    env.DB.prepare(`DELETE FROM channel_messages WHERE file_id IN (${marks})`).bind(...ids),
     env.DB.prepare(`DELETE FROM attachments WHERE id IN (${marks})`).bind(...ids),
   ]);
 }
@@ -99,7 +152,7 @@ export async function purgeUser(env: Env, userId: number): Promise<void> {
   if (!filesEnabled(env)) return;
   const { results } = await env.DB.prepare("SELECT id, path FROM attachments WHERE owner_id = ?1 OR peer_id = ?1 LIMIT 80").bind(userId).all<Stored>();
   // A failure here is picked up by the daily cleanup, which removes files of accounts that no longer exist.
-  if (results.length) await drop(env, results).catch((e) => console.error("purge failed", e));
+  if (results.length) await dropFiles(env, results).catch((e) => console.error("purge failed", e));
 }
 
 /** Daily: everything older than 30 days, plus files left behind by deleted accounts. */
@@ -109,17 +162,20 @@ export async function cleanup(env: Env): Promise<void> {
   for (let batch = 0; batch < 20 && filesEnabled(env); batch++) {
     const { results } = await env.DB.prepare(
       `SELECT id, path FROM attachments WHERE created_at < ?
-          OR owner_id NOT IN (SELECT id FROM users) OR peer_id NOT IN (SELECT id FROM users) LIMIT 80`,
+          OR owner_id NOT IN (SELECT id FROM users) OR peer_id NOT IN (SELECT id FROM users)
+          OR (channel_id IS NOT NULL AND channel_id NOT IN (SELECT id FROM channels)) LIMIT 80`,
     )
       .bind(cutoff)
       .all<Stored>();
     if (!results.length) break;
-    await drop(env, results);
+    await dropFiles(env, results);
     if (results.length < 80) break;
   }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM messages WHERE created_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM reactions WHERE message_id NOT IN (SELECT id FROM messages)"),
     env.DB.prepare("DELETE FROM chat_typing WHERE until < ?").bind(now()),
+    env.DB.prepare("DELETE FROM channel_messages WHERE created_at < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM channel_typing WHERE until < ?").bind(now()),
   ]);
 }

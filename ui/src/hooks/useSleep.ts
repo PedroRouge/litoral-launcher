@@ -16,7 +16,7 @@ const unsavedOnPage = (): boolean =>
   Array.from(document.querySelectorAll<HTMLInputElement>(TYPED)).some((el) => el.value.trim() !== "") ||
   hasDrafts();
 
-const VIEWS: readonly View[] = ["play", "instances", "mods", "friends", "servers", "settings", "console", "chat"];
+const VIEWS: readonly View[] = ["play", "instances", "mods", "friends", "communities", "servers", "settings", "console", "chat"];
 const isView = (v: string): v is View => (VIEWS as readonly string[]).includes(v);
 
 export function useSleep(): void {

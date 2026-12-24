@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent } from "react";
 import { ACCEPT, MAX_TEXT, checkFile, formatDuration, formatSize, isAudio, isImage } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
-import { ipc, toAppError } from "../../lib/ipc";
+import { toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { ChatMessage, ChatUpload } from "../../lib/types";
 import { ClipIcon, CloseIcon, FileIcon, MicIcon, SendIcon, SmileIcon, StopIcon } from "../glass/Icons";
@@ -20,11 +20,20 @@ interface Draft {
   durationMs?: number;
 }
 
-/** Unsent text survives switching between friends. */
 const TYPING_EVERY_MS = 3500;
 
+/** Where the message goes: a friend or a community channel. */
+export interface ChatTarget {
+  /** Unsent text is kept under this key when switching conversations. */
+  key: string;
+  placeholder: string;
+  send: (text: string, replyTo: number | null) => Promise<unknown>;
+  typing: () => Promise<unknown>;
+  upload: { to: string; channel?: number };
+}
+
 interface Props {
-  peer: string;
+  target: ChatTarget;
   filesEnabled: boolean;
   replyTo: ChatMessage | null;
   replyAuthor: string;
@@ -33,10 +42,10 @@ interface Props {
   onUpload: (file: ChatUpload, bytes: Uint8Array) => void;
 }
 
-export function Composer({ peer, filesEnabled, replyTo, replyAuthor, onCancelReply, onSent, onUpload }: Props) {
+export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelReply, onSent, onUpload }: Props) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const [text, setText] = useState(() => drafts.get(peer) ?? "");
+  const [text, setText] = useState(() => drafts.get(target.key) ?? "");
   const [file, setFile] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -79,11 +88,11 @@ export function Composer({ peer, filesEnabled, replyTo, replyAuthor, onCancelRep
 
   const write = (value: string) => {
     setText(value);
-    drafts.set(peer, value);
+    drafts.set(target.key, value);
     if (value.trim() && Date.now() - lastTyping.current > TYPING_EVERY_MS) {
       lastTyping.current = Date.now();
       // Only a hint for the friend: a failure changes nothing for the player.
-      void ipc.chatTyping(peer).catch(() => undefined);
+      void target.typing().catch(() => undefined);
     }
   };
 
@@ -94,7 +103,7 @@ export function Composer({ peer, filesEnabled, replyTo, replyAuthor, onCancelRep
     setError(null);
     const replyId = replyTo?.id ?? null;
     if (file) {
-      onUpload({ to: peer, name: file.name, mime: file.mime, caption: body || null, replyTo: replyId, durationMs: file.durationMs ?? null }, new Uint8Array(file.data));
+      onUpload({ ...target.upload, name: file.name, mime: file.mime, caption: body || null, replyTo: replyId, durationMs: file.durationMs ?? null }, new Uint8Array(file.data));
       setFile(null);
       write("");
       onCancelReply();
@@ -102,7 +111,7 @@ export function Composer({ peer, filesEnabled, replyTo, replyAuthor, onCancelRep
     }
     setSending(true);
     try {
-      await ipc.chatSend(peer, body, replyId);
+      await target.send(body, replyId);
       write("");
       lastTyping.current = 0;
       onCancelReply();
@@ -153,7 +162,7 @@ export function Composer({ peer, filesEnabled, replyTo, replyAuthor, onCancelRep
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
             }}
-            placeholder={t(`Message ${peer}`, `Mensaje para ${peer}`)}
+            placeholder={target.placeholder}
             aria-label={t("Message", "Mensaje")}
           />
           {text.length > MAX_TEXT - 80 && <span className="composer-count">{MAX_TEXT - text.length}</span>}
