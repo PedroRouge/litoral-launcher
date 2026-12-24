@@ -14,11 +14,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 dirs.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-deep-link = "2"
 reqwest.workspace = true
 launcher-core = { path = "../crates/launcher-core" }
 tokio.workspace = true
@@ -31,5 +33,5 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-global-shortcut = "2"

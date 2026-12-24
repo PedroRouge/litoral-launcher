@@ -30,7 +30,7 @@ const SORTS: Array<{ value: CfSort; label: string; es: string }> = [
   { value: "name", label: "Name", es: "Nombre" },
 ];
 
-const LOADERS: Array<Exclude<Loader, "vanilla">> = ["fabric", "forge", "neoforge"];
+const LOADERS: Array<Exclude<Loader, "vanilla">> = ["fabric", "quilt", "forge", "neoforge"];
 
 type Search =
   | { status: "loading" }
@@ -60,7 +60,7 @@ function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () =>
       <ProjectLogo url={p.logoUrl} name={p.name} />
       <span className="pcard-main">
         <strong title={p.name}>{p.name}</strong>
-        <span className="pcard-by" title={p.author}>by {p.author}</span>
+        <span className="pcard-by" title={p.author}>{tx(language, "by", "de")} {p.author}</span>
         <span className="pcard-sum clamp2">{p.summary}</span>
         <span className="pcard-meta">
           <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(downloadsOf(p), language)}</span>
@@ -247,7 +247,7 @@ export function ModsView() {
           {vanillaTarget && (
             <p className="cf-note" role="status">
               <AlertIcon width={14} height={14} />
-              {selected?.name} is Vanilla, so mods cannot be installed into it. Pick a Fabric, Forge or NeoForge instance.
+              {selected?.name} is Vanilla, so mods cannot be installed into it. Pick a Fabric, Quilt, Forge or NeoForge instance.
             </p>
           )}
           {isMods && instances.length === 0 && (

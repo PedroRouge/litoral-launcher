@@ -19,20 +19,11 @@ pub const FILE_NAME: &str = "litoral-invites.jar";
 /// on every version and loader. The code and the mod project stay so it can be turned back on in one place.
 const ENABLED: bool = false;
 
-fn loader_key(l: Loader) -> &'static str {
-    match l {
-        Loader::Vanilla => "vanilla",
-        Loader::Fabric => "fabric",
-        Loader::Forge => "forge",
-        Loader::NeoForge => "neoforge",
-    }
-}
-
 fn jar_for(loader: Loader, mc_version: &str) -> Option<&'static [u8]> {
     if !ENABLED {
         return None;
     }
-    MODS.iter().find(|(l, versions, _)| *l == loader_key(loader) && versions.contains(&mc_version)).map(|(_, _, jar)| *jar)
+    MODS.iter().find(|(l, versions, _)| *l == loader.to_string() && versions.contains(&mc_version)).map(|(_, _, jar)| *jar)
 }
 
 /// True when this build of the launcher carries any mod at all.
@@ -66,7 +57,7 @@ pub async fn install(paths: &Paths, game_dir: &Path, inst: &Instance, wanted: bo
         (Some(jar), Loader::Fabric) => {
             let dir = paths.root().join("invites");
             tokio::fs::create_dir_all(&dir).await?;
-            let target = dir.join(format!("{}-{}", loader_key(loader), FILE_NAME));
+            let target = dir.join(format!("{loader}-{FILE_NAME}"));
             write_if_changed(&target, jar).await?;
             args.push(format!("-Dfabric.addMods={}", target.display()));
             let _ = tokio::fs::remove_file(&in_mods).await; // an older launcher put it here

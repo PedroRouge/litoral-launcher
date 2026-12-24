@@ -11,6 +11,11 @@
   The installed launcher checks:
   https://github.com/PedroRouge/litoral-launcher/releases/latest/download/latest.json
 
+  Windows only. It publishes a latest.json with the windows-x86_64 entry alone. The Linux packages
+  (deb, rpm, AppImage) and their latest.json entries come from .github/workflows/release.yml, whose
+  Linux job needs Ubuntu: see docs/LINUX.md. A release made with this script has no Linux packages
+  until that workflow runs for the same tag.
+
   The private signing key is read from $env:USERPROFILE\.tauri\litoral-launcher.key and is never printed,
   copied into the repo or passed on the command line. Override the location with -KeyPath.
 

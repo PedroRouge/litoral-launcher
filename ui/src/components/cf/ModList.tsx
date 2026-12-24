@@ -3,6 +3,7 @@ import { tx, useLanguage } from "../../lib/language";
 import type { ModRow } from "../../lib/modRows";
 import { Button } from "../glass/Glass";
 import { TrashIcon } from "../glass/Icons";
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 
 interface Props {
   rows: ModRow[];
@@ -17,6 +18,7 @@ export function ModList({ rows, locked, removing, onUpdate, onRemove }: Props) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [confirm, setConfirm] = useState<string | null>(null);
+  useInlineConfirm(confirm !== null, () => setConfirm(null));
   if (rows.length === 0) return null;
   return (
     <ul className="imod-list" aria-label={t("Installed mods", "Mods instalados")}>

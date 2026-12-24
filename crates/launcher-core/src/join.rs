@@ -11,7 +11,7 @@ use crate::curseforge::{BlockedFile, CfKind, FailedFile};
 use crate::download::{sha1_file, Progress, ProgressTx};
 use crate::error::{Error, Result};
 use crate::instance::{self, Instance, Loader};
-use crate::{serversync, LauncherCore};
+use crate::LauncherCore;
 
 /// The server accepts at most this many entries.
 pub const MAX_MODS: usize = 600;
@@ -216,7 +216,7 @@ impl LauncherCore {
                 }
                 let sha1 = sha1_file(&path).await.ok();
                 let mod_id = if kind == "mods" {
-                    tokio::task::spawn_blocking(move || serversync::mod_ids(&path).into_iter().next()).await.map_err(|e| Error::Task(e.to_string()))?
+                    tokio::task::spawn_blocking(move || crate::modmeta::mod_ids(&path).into_iter().next()).await.map_err(|e| Error::Task(e.to_string()))?
                 } else {
                     None
                 };

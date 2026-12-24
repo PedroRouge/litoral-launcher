@@ -210,7 +210,7 @@ export function ProjectDialog({
             <div className="notice notice-warn" role="alert">
               <AlertIcon width={16} height={16} />
               <p>
-                {target?.name} {tx(language, "is Vanilla, so it has no mod loader. Edit it in Instances and choose Fabric, Forge or NeoForge to install mods.", "es Vanilla y no tiene cargador de mods. Editala en Instancias y elegí Fabric, Forge o NeoForge.")}
+                {target?.name} {tx(language, "is Vanilla, so it has no mod loader. Edit it in Instances and choose Fabric, Quilt, Forge or NeoForge to install mods.", "es Vanilla y no tiene cargador de mods. Editala en Instancias y elegí Fabric, Quilt, Forge o NeoForge.")}
               </p>
             </div>
           )}

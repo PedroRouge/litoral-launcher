@@ -5,8 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use launcher_core::backups::Store;
-use launcher_core::server_panel;
+use launcher_core::{server_panel, server_schedule};
 use tauri::AppHandle;
 use tokio::sync::oneshot;
 
@@ -28,7 +27,7 @@ async fn zip(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static str) ->
     let paths = core(app).paths().clone();
     let id = id.to_string();
     tokio::task::spawn_blocking(move || {
-        let store = Store::server(&paths, &id)?;
+        let store = server_schedule::store(&paths, &id)?;
         let names = match worlds {
             Worlds::All => store.list_worlds()?,
             Worlds::One(w) => vec![w],
@@ -67,7 +66,7 @@ async fn copy_live(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static s
     let made = server_panel::copy_while_running(type_line, rx, SAVE_WAIT, zip(app, id, worlds, reason)).await?;
     // Stopped from inside the game while copying: the files may have changed underneath.
     if !handle.is_running() {
-        if let Ok(store) = Store::server(core(app).paths(), id) {
+        if let Ok(store) = server_schedule::store(core(app).paths(), id) {
             for b in &made {
                 let _ = store.delete_backup(&b.id);
             }
@@ -155,12 +154,31 @@ pub async fn after_stop(app: &AppHandle, id: &str) {
     if hours_of(app, id).await == 0 {
         return;
     }
+    copy_stopped(app, id).await;
+}
+
+async fn copy_stopped(app: &AppHandle, id: &str) {
     set_status(app, id, "saving", None);
     let world = world_lock(app, id);
     let _world = world.lock().await;
     let made = zip(app, id, Worlds::All, "auto").await;
     if record(app, id, made).is_err() {
         notify_failure(app, id);
+    }
+}
+
+/// A daily copy at its planned time.
+pub async fn scheduled(app: &AppHandle, id: &str) {
+    if copy(app, id, Worlds::All, "auto").await.is_err() {
+        notify_failure(app, id);
+    }
+}
+
+/// The copy made between the stop and the start of a planned restart, unless turned off.
+pub async fn before_restart(app: &AppHandle, id: &str) {
+    let Ok(dir) = launcher_core::hosting::server_dir(core(app).paths(), id) else { return };
+    if launcher_core::server_schedule::read(&dir).backup_before_restart {
+        copy_stopped(app, id).await;
     }
 }
 

@@ -3,13 +3,15 @@ import type { CSSProperties, FormEvent } from "react";
 import { BlockedDialog } from "../components/cf/BlockedDialog";
 import { ExportInstanceDialog } from "../components/cf/ExportInstanceDialog";
 import { ImportPackDialog } from "../components/cf/ImportPackDialog";
+import { ImportInstancesDialog } from "../components/instances/ImportInstancesDialog";
+import { ScreenshotsDialog } from "../components/instances/ScreenshotsDialog";
 import { InstanceToolsDialog } from "../components/cf/InstanceToolsDialog";
 import { ShareInstanceDialog } from "../components/cf/ShareInstanceDialog";
 import { InstalledModsDialog } from "../components/cf/InstalledModsDialog";
 import { Button, Dialog, Field, Segmented } from "../components/glass/Glass";
 import type { RadioOption } from "../components/glass/Glass";
 import { RamSlider } from "../components/glass/RamSlider";
-import { AlertIcon, GaugeIcon, ImportIcon, ShareIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
+import { AlertIcon, CameraIcon, GaugeIcon, ImportIcon, ShareIcon, ModsIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { Scene } from "../components/glass/Scene";
 import { DownloadControls, DownloadStatus } from "../components/glass/DownloadStatus";
 import { Problems } from "../components/cf/PackResult";
@@ -20,7 +22,7 @@ import { ramCapMb } from "../lib/ram";
 import type { Instance, Loader, LoaderVersion } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
-const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "forge", "neoforge"];
+const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
 const LOADER_OPTIONS: RadioOption<Loader>[] = LOADER_ORDER.map((value) => ({ value, label: LOADER_LABEL[value] }));
 
@@ -79,9 +81,14 @@ function InstanceDialog({
   );
   useEffect(() => {
     let alive = true;
-    void ipc.listVersions().then((v) => alive && setReleases(v));
+    void ipc.listVersions(d.loader).then((v) => {
+      if (!alive) return;
+      setReleases(v);
+      // A new instance never keeps a Minecraft version the chosen loader cannot run on.
+      if (mode === "create") setD((cur) => (v.includes(cur.mcVersion) || !v[0] ? cur : { ...cur, mcVersion: v[0], loaderVersion: "" }));
+    });
     return () => { alive = false; };
-  }, []);
+  }, [d.loader, mode]);
   const lv = useLoaderVersions(d.loader, d.mcVersion);
   const noBuilds = lv.state.status === "ready" && lv.state.list.length === 0;
   const pinOptions = useMemo(() => {
@@ -250,6 +257,8 @@ export function InstancesView() {
     | { kind: "export"; inst: Instance }
     | { kind: "tools"; inst: Instance }
     | { kind: "share"; inst: Instance }
+    | { kind: "bring" }
+    | { kind: "shots"; inst: Instance }
     | null
   >(null);
   const locked = launch.phase !== "idle";
@@ -273,6 +282,9 @@ export function InstancesView() {
         <div className="page-actions">
           <Button title={tx(language, "Import a Modrinth .mrpack or a Litoral .litoralpack file", "Importar un .mrpack de Modrinth o un .litoralpack de Litoral")} onClick={() => void startImport()}>
             <ImportIcon width={16} height={16} /> {tx(language, "Import file", "Importar archivo")}
+          </Button>
+          <Button onClick={() => setDialog({ kind: "bring" })}>
+            {tx(language, "From another launcher", "Desde otro launcher")}
           </Button>
           <Button variant="primary" onClick={() => setDialog({ kind: "create" })}>
             <PlusIcon width={16} height={16} /> {tx(language, "New instance", "Nueva instancia")}
@@ -333,6 +345,9 @@ export function InstancesView() {
                   <AlertIcon width={14} height={14} /> {tx(language, `Failed: ${failures[i.id]?.length}`, `Fallaron: ${failures[i.id]?.length}`)}
                 </button>
               )}
+              <button type="button" className="mini-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Screenshots of ${i.name}`, `Capturas de ${i.name}`)} onClick={() => setDialog({ kind: "shots", inst: i })}>
+                <CameraIcon width={14} height={14} /> {tx(language, "Screenshots", "Capturas")}
+              </button>
               <button type="button" className="icon-btn icon-play" aria-label={tx(language, `Play ${i.name}`, `Jugar ${i.name}`)} disabled={locked || job?.instanceId === i.id} onClick={() => void play(i.id)}>
                 <PlayIcon width={14} height={14} />
               </button>
@@ -392,6 +407,8 @@ export function InstancesView() {
       {dialog?.kind === "import" && (
         <ImportPackDialog path={dialog.path} onClose={() => setDialog(null)} onBlocked={(id) => setDialog({ kind: "blocked", instanceId: id })} />
       )}
+      {dialog?.kind === "bring" && <ImportInstancesDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === "shots" && <ScreenshotsDialog inst={dialog.inst} onClose={() => setDialog(null)} />}
       {dialog?.kind === "delete" && (
         <ConfirmDelete inst={dialog.inst} onClose={() => setDialog(null)} onConfirm={() => deleteInstance(dialog.inst.id)} />
       )}

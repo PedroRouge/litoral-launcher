@@ -100,6 +100,27 @@ export async function rateLimit(env: Env, key: string, limit: number, windowSec:
   await env.DB.prepare("UPDATE rate_limits SET count = count + 1 WHERE key = ?").bind(key).run();
 }
 
+/**
+ * The same counter as `rateLimit`, split in two so the happy path can cost no write.
+ * `rateLimitCheck` only reads (1 D1 read) and throws 429 when the window is used up.
+ */
+export async function rateLimitCheck(env: Env, key: string, limit: number, windowSec: number): Promise<void> {
+  const row = await env.DB.prepare("SELECT window_start, count FROM rate_limits WHERE key = ?").bind(key).first<{ window_start: number; count: number }>();
+  if (row && now() - row.window_start < windowSec && row.count >= limit) throw new ApiError(429, "rate_limited", "Too many attempts. Try again in a minute.");
+}
+
+/** Records one hit in a single statement (1 D1 write, no read), opening a new window when the old one is over. */
+export async function rateLimitHit(env: Env, key: string, windowSec: number): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN ?2 - window_start >= ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END`,
+  )
+    .bind(key, now(), windowSec)
+    .run();
+}
+
 /** Host name (as a tunnel gives it) with an optional port. Nothing else is ever shown to a friend or passed to the game. */
 const ADDRESS_RE = /^[a-z0-9]([a-z0-9.-]{0,78}[a-z0-9])?(:\d{1,5})?$/;
 

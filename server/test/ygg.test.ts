@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodePng } from "../src/png";
 
 let ip = 0;
@@ -46,6 +46,8 @@ async function verifySignature(publicPem: string, value: string, signatureB64: s
   return crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, new TextEncoder().encode(value));
 }
 
+afterEach(() => vi.useRealTimers());
+
 describe("metadata", () => {
   it("publishes what authlib-injector needs", async () => {
     const r = await ygg("GET", "/");
@@ -89,6 +91,8 @@ describe("authserver", () => {
 
   it("rate limits logins per account, even from different IPs", async () => {
     await newUser();
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await login("steve", "wrong-pass-1")).status;
     expect(last).toBe(429);

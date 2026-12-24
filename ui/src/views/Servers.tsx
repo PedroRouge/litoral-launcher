@@ -5,7 +5,11 @@ import type { CSSProperties, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { WorldBackups } from "../components/cf/WorldBackups";
 import type { BackupSource } from "../components/cf/WorldBackups";
-import { Button, Dialog, Field, Toggle } from "../components/glass/Glass";
+import { Button, Dialog, Field, Segmented, Toggle } from "../components/glass/Glass";
+import { PluginsDialog } from "../components/servers/PluginsDialog";
+import { ScheduleRow } from "../components/servers/Schedule";
+import { SoftwareUpdateDialog } from "../components/servers/SoftwareUpdateDialog";
+import { BuildNote, SOFTWARE_LABEL, runsPlugins, useSoftwareBuild, useSoftwareVersions } from "../components/servers/software";
 import { ServerPanel } from "../components/cf/ServerPanel";
 import { HelpDialog } from "../components/cf/HelpPanel";
 import { RamAdvice } from "../components/cf/RamAdvice";
@@ -21,7 +25,8 @@ import { sharedError } from "../lib/sharedText";
 import { isCancelled, FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
-import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus, SyncReport } from "../lib/types";
+import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerSoftware, ServerStatus, SyncReport } from "../lib/types";
+import { useInlineConfirm } from "../lib/inlineConfirm";
 
 const MAX_LINES = 1500;
 // Only loaded when someone opens sharing.
@@ -69,7 +74,16 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
   const busy = title !== null;
   const [err, setErr] = useState<string | null>(null);
   const [instanceId, setInstanceId] = useState("");
-  const source = instances.find((i) => i.id === instanceId) ?? null;
+  const [software, setSoftware] = useState<ServerSoftware>("vanilla");
+  const [experimental, setExperimental] = useState(false);
+  const plugin = software !== "vanilla";
+  const [versions, retryVersions] = useSoftwareVersions(software);
+  const offered = !plugin ? releases : versions.status === "ready" ? versions.value : [];
+  const version = !plugin ? mcVersion : offered.includes(mcVersion) ? mcVersion : offered[0] ?? "";
+  const [build, retryBuild] = useSoftwareBuild(software, version);
+  const buildOk = !plugin || (build.status === "ready" && (build.value.stable || experimental));
+  // Paper and Purpur cannot be made from an instance.
+  const source = plugin ? null : instances.find((i) => i.id === instanceId) ?? null;
   const modded = !!source && source.loader !== "vanilla";
   const chooseSource = (id: string) => {
     setInstanceId(id);
@@ -98,12 +112,21 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
   // Installing or waiting in line: the dialog can be closed either way.
   const waiting = !!title && job?.title !== title && queued.some((q) => q.title === title);
 
-  const valid = name.trim().length >= 2 && eula && !busy;
+  const valid = name.trim().length >= 2 && eula && !busy && buildOk;
+  /** What stops the button, in words, so a disabled button is never a mystery. */
+  const missing = busy ? null
+    : name.trim().length < 2 ? t("Type a name of at least 2 characters.", "Escribí un nombre de al menos 2 letras.")
+    : plugin && build.status === "loading" ? t("Looking for the latest build…", "Buscando la última versión…")
+    : plugin && build.status === "error" ? t("The latest build could not be read.", "No se pudo leer la última versión.")
+    : !buildOk ? t("Allow the experimental build to continue.", "Permití la versión experimental para continuar.")
+    : !eula ? t("Accept the Minecraft EULA to continue.", "Aceptá el EULA de Minecraft para continuar.")
+    : null;
+  const eulaBox = useRef<HTMLInputElement>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
     const next = t(`Server ${name.trim()}`, `Servidor ${name.trim()}`);
-    const params = { name: name.trim(), mcVersion: source?.mcVersion ?? mcVersion, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula, instanceId: source?.id ?? null };
+    const params = { software, allowExperimental: experimental, name: name.trim(), mcVersion: source?.mcVersion ?? version, ramMb: Math.min(ramMb, cap), litoralOnly, acceptEula: eula, instanceId: source?.id ?? null };
     setTitle(next);
     setErr(null);
     try {
@@ -126,6 +149,12 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
       onClose={onClose}
       footer={
         <>
+          {missing && (
+            <p className="foot-start foot-hint" role="status">
+              {missing}
+              {!eula && name.trim().length >= 2 && buildOk && <> <button type="button" className="link" onClick={() => eulaBox.current?.focus()}>{t("Go to the EULA", "Ir al EULA")}</button></>}
+            </p>
+          )}
           <Button onClick={onClose}>{busy ? t("Continue in background", "Seguir en segundo plano") : t("Cancel", "Cancelar")}</Button>
           <Button variant="primary" disabled={!valid} onClick={(e) => void submit(e as unknown as FormEvent)}>
             {waiting ? t("Queued", "En cola") : busy ? (modded ? t("Installing server", "Instalando servidor") : t("Downloading server", "Descargando servidor")) : t("Create server", "Crear servidor")}
@@ -134,10 +163,23 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
       }
     >
       <form className="form" onSubmit={(e) => void submit(e)}>
-        <Field label={t("Name", "Nombre")}>
+        <Field label={t("Name", "Nombre")} hint={name.length >= 30 ? t(`${name.length} of 40 characters.`, `${name.length} de 40 caracteres.`) : t("From 2 to 40 characters.", "De 2 a 40 caracteres.")}>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="off" aria-label={t("Server name", "Nombre del servidor")} disabled={busy} />
         </Field>
         <Field
+          label={t("Server software", "Software del servidor")}
+          hint={plugin
+            ? t("Runs plugins, not mods. It cannot be shared with a friend as a shared server yet; friends can still join through the tunnel.", "Usa plugins, no mods. Todavía no se puede compartir como servidor compartido; tus amigos igual pueden entrar por el túnel.")
+            : t("Plain Minecraft, or with the mods of one of your instances.", "Minecraft normal, o con los mods de una de tus instancias.")}
+        >
+          <Segmented<ServerSoftware>
+            label={t("Server software", "Software del servidor")}
+            value={software}
+            options={(["vanilla", "paper", "purpur"] as const).map((value) => ({ value, label: SOFTWARE_LABEL[value] }))}
+            onChange={(v) => { if (!busy) { setSoftware(v); setExperimental(false); setErr(null); } }}
+          />
+        </Field>
+        {!plugin && <Field
           label={t("Mods", "Mods")}
           hint={modded
             ? t("The server gets the same loader, mods and configs as this instance. To join, play with that instance.", "El servidor tendrá el mismo loader, mods y configuración que esta instancia. Para entrar, jugá con esa instancia.")
@@ -145,18 +187,23 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
         >
           <select className="input" value={instanceId} onChange={(e) => chooseSource(e.target.value)} disabled={busy} aria-label={t("Server mods", "Mods del servidor")}>
             <option value="">{t("No mods (plain Minecraft)", "Sin mods (Minecraft normal)")}</option>
-            {instances.map((i) => <option key={i.id} value={i.id}>{`${i.name} · ${i.mcVersion} ${LOADER_LABEL[i.loader]}`}</option>)}
+            {instances.map((i) => <option key={i.id} value={i.id}>{`${i.name}, ${i.mcVersion} ${LOADER_LABEL[i.loader]}`}</option>)}
           </select>
-        </Field>
+        </Field>}
         {!source && (
           <Field label="Minecraft">
-            <select className="input" value={mcVersion} onChange={(e) => setMcVersion(e.target.value)} disabled={busy} aria-label="Minecraft version">
-              {releases.map((v) => <option key={v} value={v}>{v}</option>)}
+            <select className="input" value={version} onChange={(e) => { setMcVersion(e.target.value); setExperimental(false); }} disabled={busy || offered.length === 0} aria-label="Minecraft version">
+              {plugin && versions.status === "loading" && <option value="">{t("Loading…", "Cargando…")}</option>}
+              {offered.map((v) => <option key={v} value={v}>{v}</option>)}
             </select>
+            {plugin && versions.status === "error" && <p className="field-hint field-hint-err" role="alert">{versions.message} <button type="button" className="link" onClick={retryVersions}>{t("Try again", "Reintentar")}</button></p>}
           </Field>
         )}
+        {plugin && <BuildNote build={build} allow={experimental} onAllow={setExperimental} onRetry={retryBuild} disabled={busy} />}
         {title && <JobProgress title={title} />}
-        <RamSlider title={t("Memory", "Memoria")} valueMb={Math.min(ramMb, cap)} totalMb={totalRamMb} disabled={busy} onChange={setRamMb} />
+        <div className="field">
+          <RamSlider title={t("Memory", "Memoria")} valueMb={Math.min(ramMb, cap)} totalMb={totalRamMb} disabled={busy} onChange={setRamMb} />
+        </div>
         <label className="check-row">
           <input type="checkbox" checked={litoralOnly} disabled={busy} onChange={(e) => setLitoralOnly(e.target.checked)} />
           <span>
@@ -167,7 +214,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
           </span>
         </label>
         <label className="check-row">
-          <input type="checkbox" checked={eula} disabled={busy} onChange={(e) => setEula(e.target.checked)} />
+          <input ref={eulaBox} type="checkbox" checked={eula} disabled={busy} onChange={(e) => setEula(e.target.checked)} />
           <span>
             {t("I accept the ", "Acepto el ")}
             <button type="button" className="link" onClick={() => void ipc.openExternal("https://aka.ms/MinecraftEULA").catch(() => undefined)}>
@@ -226,6 +273,9 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   // An update is being installed: nothing may start until the launcher comes back.
   const installing = useUpdater().state.kind === "restarting";
   const [confirm, setConfirm] = useState(false);
+  const [plugins, setPlugins] = useState(false);
+  useInlineConfirm(confirm, () => setConfirm(false));
+  const [updating, setUpdating] = useState(false);
   const [helping, setHelping] = useState(false);
   const [sharing, setSharing] = useState(false);
   const sharingOn = featureOn(useServerState().status, "sharing");
@@ -285,7 +335,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
       <div className="gcard-body">
         <div className="gcard-title">
           <strong title={s.name}>{s.name}</strong>
-          <span>v{s.mcVersion}{s.loader !== "vanilla" && ` ${LOADER_LABEL[s.loader]}`} &middot; {formatGb(s.ramMb, language)} &middot; {t("port", "puerto")} {s.port}</span>
+          <span>v{s.mcVersion}{s.loader !== "vanilla" && ` ${LOADER_LABEL[s.loader]}`}{runsPlugins(s.software) && ` ${SOFTWARE_LABEL[s.software]}${s.softwareBuild ? ` build ${s.softwareBuild}` : ""}`} &middot; {formatGb(s.ramMb, language)} &middot; {t("port", "puerto")} {s.port}</span>
           <span>{s.litoralOnly ? t("Litoral accounts only", "Solo cuentas Litoral") : t("Open to any player", "Abierto a cualquier jugador")}</span>
           {s.skippedMods.length > 0 && (
             <span title={s.skippedMods.join("\n")}>{t(`Client-only mods left out: ${s.skippedMods.length}`, `Mods solo de cliente no incluidos: ${s.skippedMods.length}`)}</span>
@@ -337,6 +387,14 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           ))}
         </select>
       </label>
+      <ScheduleRow s={s} />
+      {runsPlugins(s.software) && (
+        <div className="srv-note srv-line">
+          <span>{t("Plugin server. It cannot be shared with friends as a shared server yet.", "Servidor de plugins. Todavía no se puede compartir como servidor compartido.")}</span>
+          <Button variant="ghost" onClick={() => setPlugins(true)}>Plugins</Button>
+          <Button variant="ghost" onClick={() => setUpdating(true)}>{t("Update", "Actualizar")}</Button>
+        </div>
+      )}
       {s.status === "running" && !s.consoleLost && <ServerPanel s={s} />}
       {s.pendingMods.length > 0 && (
         <p className="srv-note field-hint field-hint-err" role="alert">
@@ -392,7 +450,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
         {/* Kept together so the bin never wraps to a line of its own. */}
         <span className="srv-group">
-        <Button disabled={!s.sharedId && !sharingOn} title={!sharingOn ? t("Sharing servers is turned off for now", "Compartir servidores está apagado por ahora") : undefined} onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
+        {!runsPlugins(s.software) && <Button disabled={!s.sharedId && !sharingOn} title={!sharingOn ? t("Sharing servers is turned off for now", "Compartir servidores está apagado por ahora") : undefined} onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>}
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
@@ -423,6 +481,8 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         </Suspense>,
         document.querySelector(".window") ?? document.body,
       )}
+      {plugins && createPortal(<PluginsDialog s={s} onClose={() => setPlugins(false)} />, document.querySelector(".window") ?? document.body)}
+      {updating && createPortal(<SoftwareUpdateDialog s={s} onClose={() => setUpdating(false)} onChanged={onChanged} />, document.querySelector(".window") ?? document.body)}
       {helping && <HelpDialog target={{ kind: "server", id: s.id, name: s.name, server: s }} onClose={() => setHelping(false)} onChanged={onChanged} />}
       {choosing && createPortal(
         <SyncDialog s={s} onClose={() => setChoosing(false)} onPick={(id) => { setChoosing(false); void run(async () => setReport(await sync(id))); }} />,

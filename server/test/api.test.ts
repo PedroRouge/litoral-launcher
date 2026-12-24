@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let ipCounter = 0;
 const freshIp = () => `10.0.${Math.floor(ipCounter / 250)}.${(ipCounter++ % 250) + 1}`;
@@ -37,6 +37,8 @@ beforeEach(async () => {
     env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, is_admin) VALUES ('seedadmin', 'seedadmin', 'x', 1, 1)"),
   ]);
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe("accounts", () => {
   it("registers, returns a token and never exposes the hash", async () => {
@@ -83,12 +85,16 @@ describe("accounts", () => {
   it("rate limits login attempts per IP", async () => {
     await signup("alice");
     const ip = "203.0.113.9";
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     for (let i = 0; i < 10; i++) await api("POST", "/v1/login", { ip, body: { username: "alice", password: "wrong-wrong", over13: true } });
     expect((await api("POST", "/v1/login", { ip, body: { username: "alice", password: "correct-horse", over13: true } })).status).toBe(429);
   });
 
   it("rate limits registrations per IP", async () => {
     const ip = "203.0.113.50";
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/register", { ip, body: { username: `user${i}abc`, password: "correct-horse", invite: await mkInvite(), over13: true } })).status).toBe(201);
     expect((await api("POST", "/v1/register", { ip, body: { username: "user_six", password: "correct-horse", invite: await mkInvite(), over13: true } })).status).toBe(429);
   });

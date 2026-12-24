@@ -6,6 +6,8 @@ export interface InstallJob {
   /** A new instance (modpack), as opposed to content added to an existing one. */
   pack: boolean;
   instanceId: string | null;
+  /** The caller shows a failure itself, so no error toast. */
+  quiet?: boolean;
 }
 
 interface Entry {
@@ -51,10 +53,10 @@ export function useInstallQueue(execute: Execute, onDropped: () => Error) {
   }, [publish]);
 
   const enqueue = useCallback(
-    <T,>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>): Promise<T> =>
+    <T,>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean): Promise<T> =>
       new Promise<T>((resolve, reject) => {
         waiting.current.push({
-          job: { id: nextId.current++, title, pack, instanceId },
+          job: { id: nextId.current++, title, pack, instanceId, quiet },
           run,
           // `execute` hands back exactly what `run` resolved to.
           resolve: (value) => resolve(value as T),

@@ -301,3 +301,20 @@ main :where(p, li, h1, h2, h3, small, b, span, a, dd, label) { overflow-wrap: an
   .avatar-sm { height: 44px; }
 }
 .skip { min-height: 44px; }
+
+/* invitación (/i/<código>): la cara de quien invita, su nombre enorme y un pase con el código */
+.inv-head { display: flex; align-items: flex-end; gap: clamp(14px, 3vw, 28px); margin: clamp(8px, 4vh, 40px) 0 20px; }
+.inv-face { width: clamp(72px, 14vw, 148px); height: clamp(72px, 14vw, 148px); border-radius: 18px; }
+.inv-title { font-size: clamp(2.75rem, 10vw, 7.5rem); line-height: .98; overflow-wrap: anywhere; padding-top: .14em; }
+.inv-live { display: inline-block; margin-top: 16px; padding: 8px 16px; border-radius: 99px; border: 1px solid rgba(212,255,0,.4); color: var(--lima); font-weight: 600; }
+.inv-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 360px); gap: clamp(24px, 5vw, 72px); align-items: start; margin-top: clamp(24px, 4vw, 44px); }
+.inv-grid > div { order: 1; }
+.inv-grid .steps { margin-top: 0; }
+.pass { order: 2; display: grid; gap: 10px; padding: clamp(18px, 3vw, 24px); border-radius: 22px; border: 1px solid rgba(212,255,0,.35); background: var(--paper-2); }
+.pass-stub { display: grid; gap: 10px; justify-items: start; margin-top: 8px; padding-top: 18px; border-top: 2px dashed var(--rule); }
+.pass-code { font-weight: 900; font-variation-settings: "wdth" 62; font-size: clamp(1.75rem, 7vw, 2.1rem); line-height: 1; letter-spacing: .02em; font-variant-numeric: tabular-nums; user-select: all; }
+.pass a:not(.btn) { display: inline-block; }
+.inv-account, .inv-accept { margin-top: 24px; }
+.inv-accept { display: grid; gap: 12px; justify-items: start; }
+@media (max-width: 860px) { .inv-grid { grid-template-columns: minmax(0, 1fr); } .pass { order: 0; } }
+@media (max-width: 420px) { .inv-head { flex-direction: column; align-items: flex-start; } .top-end .inv-home { display: inline-flex; } }

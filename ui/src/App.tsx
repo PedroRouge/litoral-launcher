@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { CallBar } from "./components/call/CallBar";
+import { InviteHost } from "./components/invite/InviteHost";
 import { VoiceBar } from "./components/call/VoiceBar";
 import { FeatureOff } from "./components/glass/FeatureOff";
 import { Scene } from "./components/glass/Scene";
@@ -67,6 +68,7 @@ function Shell() {
       <CallBar />
       <VoiceBar />
       <ServerNotices />
+      <InviteHost />
       {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : view === "communities" && litoral && communitiesOn ? <Suspense><CommunityScreen /></Suspense> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>

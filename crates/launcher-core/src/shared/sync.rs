@@ -14,7 +14,6 @@ use super::api::{self, request};
 use super::files::{self, Entry, WORLD_DIRS, WORLD_MAX};
 use super::mods::ModRef;
 use super::{blocking, link_of, save_link, Link};
-use crate::backups::Store;
 use crate::download::{sha1_file, Progress, ProgressTx};
 use crate::error::{Error, Result};
 use crate::hosting::{self, HostedServer};
@@ -345,7 +344,7 @@ impl LauncherCore {
         if ready.iter().map(|r| r.0.as_str()).chain(stale.iter().map(String::as_str)).any(touches_world) {
             let (paths, sid) = (self.paths().clone(), server_id.to_string());
             blocking(move || {
-                let store = Store::server(&paths, &sid)?;
+                let store = crate::server_schedule::store(&paths, &sid)?;
                 for world in store.list_worlds()? {
                     store.backup_world(&world, "before-sync")?;
                 }
@@ -493,6 +492,10 @@ impl LauncherCore {
                 return Err(Error::auth("shared_too_big", format!("the server takes {} MB compressed and the limit is {} MB", size / 1_048_576, WORLD_MAX / 1_048_576)));
             }
             let s: HostedServer = hosting::get(self.paths(), server_id).await?;
+            // The account server only knows loaders: a friend would get a server without plugins.
+            if !s.software.is_vanilla() {
+                return Err(Error::auth("shared_unsupported_software", "Paper and Purpur servers cannot be shared with friends yet"));
+            }
             let body: Value = json!({ "name": s.name, "mcVersion": s.mc_version, "loader": s.loader.to_string().to_ascii_lowercase(), "loaderVersion": s.loader_version });
             let shared_id = api::create(&http, account, body).await?;
             save_link(&dir, &Link { shared_id, dirty: true, ..Link::default() }).await?;
@@ -515,14 +518,9 @@ impl LauncherCore {
         let server = match linked {
             Some(s) => s,
             None => {
-                let loader = match shared.loader.as_str() {
-                    "fabric" => Loader::Fabric,
-                    "forge" => Loader::Forge,
-                    "neoforge" => Loader::NeoForge,
-                    _ => Loader::Vanilla,
-                };
+                let loader = shared.loader.parse::<Loader>().unwrap_or(Loader::Vanilla);
                 let ram_mb = if loader == Loader::Vanilla { 2048 } else { 6144 };
-                let req = hosting::NewServer { name: shared.name.chars().take(40).collect(), mc_version: shared.mc_version.clone(), ram_mb, litoral_only: true, accept_eula, instance_id: None };
+                let req = hosting::NewServer { name: shared.name.chars().take(40).collect(), mc_version: shared.mc_version.clone(), ram_mb, litoral_only: true, accept_eula, instance_id: None, software: Default::default(), allow_experimental: false };
                 let mut s = self.server_create(req, tx.cloned()).await?;
                 s.loader = loader;
                 s.loader_version = shared.loader_version.clone();

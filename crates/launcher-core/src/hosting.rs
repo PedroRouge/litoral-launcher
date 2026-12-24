@@ -12,6 +12,7 @@ use crate::download::{DownloadTask, Downloader, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::instance::Loader;
 use crate::serverfiles;
+use crate::software_kind::Software;
 use crate::jvm_flags::{build_flags, JvmPreset};
 use crate::keeper;
 use crate::launch::{emit, LogStream, LogTx};
@@ -53,6 +54,14 @@ pub struct HostedServer {
     /// Hours between automatic world copies (one more is made on stop); 0 turns them off.
     #[serde(default = "default_backup_hours")]
     pub backup_hours: u32,
+    /// Paper or Purpur for a plugin server; their jar is `server.jar` and `loader` stays vanilla.
+    #[serde(default, skip_serializing_if = "Software::is_vanilla")]
+    pub software: Software,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software_build: Option<u32>,
+    /// Newer Java asked for by a mod or plugin, above what the Minecraft version needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_major: Option<u32>,
 }
 
 pub const DEFAULT_BACKUP_HOURS: u32 = 3;
@@ -82,6 +91,11 @@ pub struct NewServer {
     /// Instance whose loader and mods the server is made from (`None` = plain Minecraft).
     #[serde(default)]
     pub instance_id: Option<String>,
+    #[serde(default)]
+    pub software: Software,
+    /// Install a beta or experimental Paper / Purpur build when there is no stable one.
+    #[serde(default)]
+    pub allow_experimental: bool,
 }
 
 fn servers_dir(paths: &Paths) -> PathBuf {
@@ -219,15 +233,35 @@ fn slug(name: &str) -> String {
 
 /// Creates the folder, downloads `server.jar` (SHA-1 checked) and writes the EULA and properties.
 pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRef, progress: Option<ProgressTx>) -> Result<HostedServer> {
+    if jar.url.is_empty() {
+        return Err(Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)));
+    }
+    create_with(paths, req, |dir, server| async move {
+        let task = DownloadTask {
+            url: jar.url.clone(),
+            path: jar_path(&dir),
+            sha1: (!jar.sha1.is_empty()).then(|| jar.sha1.clone()),
+            size: (jar.size > 0).then_some(jar.size),
+        };
+        dl.download_all(vec![task], Tracker::new("server", progress)).await?;
+        Ok(server)
+    })
+    .await
+}
+
+/// The steps every new server shares. `install` puts its files in the folder and may complete the
+/// record; if anything fails the folder is removed.
+pub(crate) async fn create_with<F, Fut>(paths: &Paths, req: NewServer, install: F) -> Result<HostedServer>
+where
+    F: FnOnce(PathBuf, HostedServer) -> Fut,
+    Fut: std::future::Future<Output = Result<HostedServer>>,
+{
     let name = req.name.trim().to_string();
     if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
         return Err(Error::Invalid(format!("the server name must have 1 to {MAX_NAME} characters")));
     }
     if !req.accept_eula {
         return Err(Error::Invalid("eula_not_accepted: accept the Minecraft EULA to host a server".into()));
-    }
-    if jar.url.is_empty() {
-        return Err(Error::Invalid(format!("Minecraft {} has no server download", req.mc_version)));
     }
     let existing = list_all(paths).await?;
     let port = (DEFAULT_PORT..DEFAULT_PORT + 200)
@@ -236,32 +270,31 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
     let id = format!("{}-{:04x}", slug(&name), now_ms() & 0xffff);
     let dir = server_dir(paths, &id)?;
     tokio::fs::create_dir_all(&dir).await?;
+    // Not listed until the install is over.
+    let _hidden = Installing::hide(dir.clone());
 
+    let server = HostedServer {
+        id,
+        name,
+        mc_version: req.mc_version.clone(),
+        ram_mb: req.ram_mb.clamp(1024, 32768),
+        port,
+        litoral_only: req.litoral_only,
+        max_players: MAX_PLAYERS,
+        created_ms: now_ms(),
+        loader: Loader::Vanilla,
+        loader_version: None,
+        skipped_mods: Vec::new(),
+        source_instance_id: None,
+        auto_restart: true,
+        backup_hours: DEFAULT_BACKUP_HOURS,
+        software: req.software,
+        software_build: None,
+        java_major: None,
+    };
     let made = async {
-        let task = DownloadTask {
-            url: jar.url.clone(),
-            path: jar_path(&dir),
-            sha1: (!jar.sha1.is_empty()).then(|| jar.sha1.clone()),
-            size: (jar.size > 0).then_some(jar.size),
-        };
-        dl.download_all(vec![task], Tracker::new("server", progress)).await?;
-        let server = HostedServer {
-            id: id.clone(),
-            name: name.clone(),
-            mc_version: req.mc_version.clone(),
-            ram_mb: req.ram_mb.clamp(1024, 32768),
-            port,
-            litoral_only: req.litoral_only,
-            max_players: MAX_PLAYERS,
-            created_ms: now_ms(),
-            loader: Loader::Vanilla,
-            loader_version: None,
-            skipped_mods: Vec::new(),
-            source_instance_id: None,
-            auto_restart: true,
-            backup_hours: DEFAULT_BACKUP_HOURS,
-        };
-        write_atomic(&dir.join("eula.txt"), EULA).await?;
+        let server = install(dir.clone(), server).await?;
+        write_eula(&dir).await?;
         write_properties(&dir, &server).await?;
         write_atomic(&dir.join("server.json"), &serde_json::to_vec_pretty(&server)?).await?;
         Ok::<_, Error>(server)
@@ -271,6 +304,22 @@ pub async fn create(dl: &Downloader, paths: &Paths, req: NewServer, jar: &FileRe
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
     made
+}
+
+pub(crate) async fn write_eula(dir: &Path) -> Result<()> {
+    write_atomic(&dir.join("eula.txt"), EULA).await
+}
+
+pub(crate) async fn set_port(paths: &Paths, id: &str, port: u16) -> Result<()> {
+    let mut s = get(paths, id).await?;
+    s.port = port;
+    save(&server_dir(paths, id)?, &s).await
+}
+
+pub(crate) async fn set_java_major(paths: &Paths, id: &str, major: Option<u32>) -> Result<()> {
+    let mut s = get(paths, id).await?;
+    s.java_major = major;
+    save(&server_dir(paths, id)?, &s).await
 }
 
 /// Applies `set` over an existing `server.properties`: known keys are replaced in place, the rest is kept.
@@ -453,6 +502,11 @@ pub fn java_args(s: &HostedServer, java_major: u32, authlib: Option<(&Path, &str
             args.push(format!("-javaagent:{}={}", jar.display(), api_root));
         }
     }
+    // Paper and Purpur would otherwise colour their console, which the launcher reads as text.
+    if !s.software.is_vanilla() {
+        args.push("-Dterminal.jline=false".into());
+        args.push("-Dterminal.ansi=false".into());
+    }
     args.push(marker(&s.id));
     args.extend(target.iter().cloned());
     args.push("nogui".into());
@@ -560,7 +614,7 @@ mod tests {
     }
 
     fn new_req(name: &str, litoral_only: bool, eula: bool) -> NewServer {
-        NewServer { name: name.into(), mc_version: "1.20.1".into(), ram_mb: 2048, litoral_only, accept_eula: eula, instance_id: None }
+        NewServer { name: name.into(), mc_version: "1.20.1".into(), ram_mb: 2048, litoral_only, accept_eula: eula, instance_id: None, software: Software::Vanilla, allow_experimental: false }
     }
 
     fn file_ref(url: String, bytes: &[u8]) -> FileRef {
@@ -580,7 +634,7 @@ mod tests {
 
     #[test]
     fn litoral_only_servers_get_the_agent_and_open_ones_do_not() {
-        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None, auto_restart: true, backup_hours: 3 };
+        let mut s = HostedServer { id: "s".into(), name: "S".into(), mc_version: "1.20.1".into(), ram_mb: 2048, port: 25565, litoral_only: true, max_players: 20, created_ms: 0, loader: Loader::Vanilla, loader_version: None, skipped_mods: Vec::new(), source_instance_id: None, auto_restart: true, backup_hours: 3, software: Software::Vanilla, software_build: None, java_major: None };
         let jar: Vec<String> = vec!["-jar".into(), "server.jar".into()];
         let with = java_args(&s, 17, Some((Path::new("/x/ali.jar"), "https://api.test/yggdrasil/")), &jar);
         assert!(with.iter().any(|a| a == "-javaagent:/x/ali.jar=https://api.test/yggdrasil/"));

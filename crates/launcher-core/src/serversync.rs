@@ -4,15 +4,14 @@
 //! are ever replaced or removed: jars added or changed by hand, worlds and configs are never touched.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::download::sha1_file;
 use crate::error::{Error, Result};
 use crate::hosting::{self, HostedServer};
+use crate::modmeta::mod_ids;
 use crate::instance::{self, Loader};
 use crate::util::write_atomic;
 use crate::LauncherCore;
@@ -66,40 +65,27 @@ async fn jars(dir: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(out)
 }
 
-fn toml_mod_ids(text: &str) -> Vec<String> {
-    let mut in_mods = false;
-    let mut ids = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_mods = line.starts_with("[[mods]]");
-        } else if in_mods {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "modId" {
-                    ids.extend(value.split(['"', '\'']).nth(1).map(str::to_string));
-                }
-            }
-        }
-    }
-    ids
-}
-
-/// The mod ids a jar declares (empty when it cannot be read).
-pub(crate) fn mod_ids(path: &Path) -> Vec<String> {
-    let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
-    let Ok(mut zip) = zip::ZipArchive::new(file) else { return Vec::new() };
-    let mut read = |name: &str| {
-        let mut text = String::new();
-        zip.by_name(name).ok()?.take(1024 * 1024).read_to_string(&mut text).ok()?;
-        Some(text)
-    };
-    if let Some(text) = read("fabric.mod.json") {
-        return serde_json::from_str::<Value>(&text).ok().and_then(|v| v["id"].as_str().map(str::to_string)).into_iter().collect();
-    }
-    read("META-INF/neoforge.mods.toml").or_else(|| read("META-INF/mods.toml")).map(|t| toml_mod_ids(&t)).unwrap_or_default()
-}
-
 async fn save(dir: &Path, m: &Manifest) -> Result<()> {
     write_atomic(&dir.join(MANIFEST), &serde_json::to_vec_pretty(m)?).await
+}
+
+/// Records jars the launcher took out of a server. With `keep_out` a later sync does not bring
+/// them back; without it they are copied again from the instance.
+pub(crate) async fn exclude_mods(dir: &Path, names: &[String], keep_out: bool) -> Result<()> {
+    let _guard = LOCK.lock().await;
+    let mut m = match tokio::fs::read(dir.join(MANIFEST)).await {
+        Ok(bytes) => serde_json::from_slice::<Manifest>(&bytes).map_err(|e| Error::Invalid(format!("{MANIFEST} is damaged: {e}")))?,
+        // A server that does not follow an instance has nothing to bring them back.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for name in names {
+        m.managed.remove(name);
+        if keep_out {
+            m.excluded.insert(name.clone());
+        }
+    }
+    save(dir, &m).await
 }
 
 impl LauncherCore {

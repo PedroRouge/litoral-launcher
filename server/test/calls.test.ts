@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POLLS_PER_MINUTE, RING_SECONDS, STALE_SECONDS } from "../src/calls";
 
 let ip = 0;
@@ -44,7 +44,9 @@ async function pair() {
   return { ana, beto };
 }
 
-describe("voice calls", { timeout: 30_000 }, () => {
+afterEach(() => vi.useRealTimers());
+
+describe("voice calls", () => {
   it("rings, connects, relays one offer and one answer, and ends on hang up", async () => {
     const { ana, beto } = await pair();
     expect((await state(beto)).call).toBeNull();
@@ -131,6 +133,8 @@ describe("voice calls", { timeout: 30_000 }, () => {
 
   it("limits how often it can be asked", async () => {
     const { ana } = await pair();
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     let last = 200;
     for (let i = 0; i <= POLLS_PER_MINUTE; i++) last = (await api("GET", "/v1/calls", { token: ana })).status;
     expect(last).toBe(429);

@@ -34,6 +34,9 @@ pub enum Error {
     Unsupported(String),
     #[error("task: {0}")]
     Task(String),
+    /// Failures bringing an instance from another launcher: stable code (`import_no_space`, ...) then `: detail`.
+    #[error("{0}")]
+    Import(String),
     /// CurseForge failures. The text starts with a stable machine code
     /// (`curseforge_key_missing`, `curseforge_key_invalid`, ...) followed by `: detail`.
     #[error("{0}")]
@@ -50,6 +53,10 @@ pub enum Error {
 impl Error {
     pub fn cf(code: &str, detail: impl std::fmt::Display) -> Self {
         Error::Cf(format!("{code}: {detail}"))
+    }
+
+    pub fn import(code: &str, detail: impl std::fmt::Display) -> Self {
+        Error::Import(format!("{code}: {detail}"))
     }
 
     pub fn auth(code: &str, detail: impl std::fmt::Display) -> Self {

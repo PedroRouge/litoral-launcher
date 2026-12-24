@@ -11,8 +11,11 @@ mod events;
 mod help;
 mod hosting_offer;
 mod ingame;
+mod invite_links;
 mod model;
 mod server_copies;
+mod server_extras;
+mod server_timers;
 mod server_progress;
 mod server_stats;
 mod servers;
@@ -59,6 +62,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
         events::show_window(app);
     }));
+    // After single-instance, which hands it the link of a second launch.
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     let builder = builder
         .on_window_event(background::on_window_event)
         .plugin(tauri_plugin_notification::init())
@@ -81,6 +86,7 @@ pub fn run() {
             // Friends' heads paint from disk on the next start instead of being downloaded again.
             launcher_core::persist_skins_in(core.paths().cache().join("skins"));
             app.manage(core);
+            invite_links::setup(app);
             // Before the window can ask for anything: a server still running is never started twice.
             tauri::async_runtime::block_on(servers::adopt_all(app.handle()));
             // Sign the catalog in early so Mods works as soon as the player opens it.
@@ -179,6 +185,15 @@ pub fn run() {
             commands::cf_import_manual_files,
             commands::import_mrpack,
             commands::export_instance,
+            commands::import_scan,
+            commands::import_preview,
+            commands::import_run,
+            commands::screenshots_list,
+            commands::screenshot_thumbnail,
+            commands::screenshot_image,
+            commands::screenshot_delete,
+            commands::screenshots_open,
+            commands::lan_port,
             commands::litoral_public,
             commands::litoral_status,
             commands::litoral_skin,
@@ -190,6 +205,12 @@ pub fn run() {
             commands::friend_join_check,
             commands::friend_join_address,
             commands::friend_join_prepare,
+            invite_links::friend_invite_take,
+            invite_links::friend_invite_create,
+            invite_links::friend_invites_list,
+            invite_links::friend_invite_revoke,
+            invite_links::friend_invite_lookup,
+            invite_links::friend_invite_redeem,
             commands::world_share,
             commands::server_list,
             commands::server_create,
@@ -225,6 +246,18 @@ pub fn run() {
             commands::server_set_backup_hours,
             commands::server_stats,
             commands::server_player_action,
+            server_extras::server_software_versions,
+            server_extras::server_software_build,
+            server_extras::server_software_update,
+            server_extras::server_plugins_list,
+            server_extras::server_plugin_add,
+            server_extras::server_plugin_set_enabled,
+            server_extras::server_plugin_remove,
+            server_extras::server_plugins_open,
+            server_extras::server_schedule_get,
+            server_extras::server_schedule_set,
+            server_extras::diagnose_fixes,
+            server_extras::apply_fix,
             commands::shared_list,
             commands::shared_preview,
             commands::shared_share,

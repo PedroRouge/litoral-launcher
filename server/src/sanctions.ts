@@ -53,6 +53,7 @@ export async function disconnect(env: Env, userId: number): Promise<void> {
     env.DB.prepare("UPDATE voice_channels SET epoch = epoch + 1 WHERE id = ? AND sfu = 1").bind(room?.id ?? 0),
     env.DB.prepare("DELETE FROM presence_join WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM game_invites WHERE from_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM friend_invites WHERE from_id = ? AND used_by IS NULL").bind(userId),
     env.DB.prepare("DELETE FROM community_members WHERE state = 'invited' AND invited_by = ?").bind(userId),
     env.DB.prepare("DELETE FROM ygg_joins WHERE user_id = ?").bind(userId),
     env.DB.prepare("UPDATE shared_servers SET lock_user = NULL, lock_token = NULL, lock_until = 0 WHERE lock_user = ?").bind(userId),

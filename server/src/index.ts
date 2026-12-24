@@ -8,6 +8,7 @@ import * as signals from "./chat/signals";
 import { communityInbox } from "./communities/inbox";
 import { communityRoute } from "./communities/routes";
 import { download } from "./download";
+import * as friendInvites from "./friendinvites";
 import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
 import * as messages from "./messages";
@@ -65,6 +66,7 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   if (pathname === "/v1/health" && m === "GET") return json({ ok: true });
   if (pathname === "/download" && (req.method === "GET" || req.method === "HEAD")) return download(req, env);
+  if (/^\/i\/[^/]{1,64}\/?$/.test(pathname) && (m === "GET" || m === "HEAD")) return friendInvites.page(req, env);
   const proxyMatch = /^\/cf\/v1(\/.*)$/.exec(pathname);
   if (proxyMatch) return cf.proxy(req, env, proxyMatch[1]!);
   const yg = /^\/yggdrasil(\/.*)?$/.exec(pathname);
@@ -81,7 +83,13 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
+  // Open to anyone holding a code. A token, when sent, only adds how that account relates to the inviter.
+  if (pathname === "/v1/friend-invites/lookup" && m === "POST") {
+    await requireVersion(req, env);
+    const viewer = req.headers.has("authorization") ? await authenticate(req, env, true) : null;
+    return friendInvites.lookup(req, env, viewer);
+  }
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/friend-invites" || pathname.startsWith("/v1/friend-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
   // A required update never stops a server that is on: its keeper may be an older build. It may also
   // renew the tunnel (the relay ticket), or friends would lose a server that is still running.
   const upkeep = turnUpkeep(m, pathname);
@@ -108,6 +116,11 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/game-invites" && m === "GET") return gameInvites.listMine(env, user);
   const gi = /^\/v1\/game-invites\/(\d+)$/.exec(pathname);
   if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
+  if (pathname === "/v1/friend-invites" && m === "POST") return friendInvites.create(req, env, user);
+  if (pathname === "/v1/friend-invites" && m === "GET") return friendInvites.listMine(env, user);
+  if (pathname === "/v1/friend-invites/redeem" && m === "POST") return friendInvites.redeem(req, env, user);
+  const fi = /^\/v1\/friend-invites\/(\d{1,15})$/.exec(pathname);
+  if (fi && m === "DELETE") return friendInvites.revoke(env, user, Number(fi[1]));
   if (pathname === "/v1/messages" && m === "POST") return messages.send(req, env, user);
   if (pathname === "/v1/messages" && m === "GET") return messages.conversation(env, user, url);
   if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, { ...(server!.features.communities ? await communityInbox(env, user) : { communities: [], invites: [] }), server, passwordResetAt: user.passwordResetAt ?? null });
@@ -168,5 +181,6 @@ export default {
     await sharedCleanup(env);
     await audit.cleanup(env);
     await sanctions.cleanup(env);
+    await friendInvites.cleanup(env);
   },
 } satisfies ExportedHandler<Env>;

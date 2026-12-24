@@ -122,7 +122,7 @@ export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project:
             </Field>
           )}
           {vanilla && (
-            <div className="notice notice-warn" role="alert"><AlertIcon width={16} height={16} /><p>{t("This instance is Vanilla; choose Fabric, Forge or NeoForge to install mods.", "Esta instancia es Vanilla; elegí Fabric, Forge o NeoForge para instalar mods.")}</p></div>
+            <div className="notice notice-warn" role="alert"><AlertIcon width={16} height={16} /><p>{t("This instance is Vanilla; choose Fabric, Quilt, Forge or NeoForge to install mods.", "Esta instancia es Vanilla; elegí Fabric, Quilt, Forge o NeoForge para instalar mods.")}</p></div>
           )}
           {busy && (
             <div className="notice notice-warn" role="alert"><AlertIcon width={16} height={16} /><p>{t("The game is running. Stop it before changing its mods.", "El juego está en ejecución. Cerralo antes de cambiar sus mods.")}</p></div>

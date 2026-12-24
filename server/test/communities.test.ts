@@ -1,5 +1,5 @@
 import { env, fetchMock } from "cloudflare:test";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../src/communities/access";
 import worker from "../src/index";
 import type { Env } from "../src/util";
@@ -54,6 +54,8 @@ async function world() {
 const say = (token: string, channel: number, text: string, replyTo?: number) => api("POST", `/v1/channels/${channel}/messages`, { token, body: { text, replyTo } });
 const inbox = async (token: string) => (await api("GET", "/v1/messages/unread", { token })).body;
 const count = async (t: string) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first<{ n: number }>())!.n;
+
+afterEach(() => vi.useRealTimers());
 
 describe("communities", () => {
   it("is created with a general channel, shows invitations and counts unread", async () => {
@@ -184,6 +186,8 @@ describe("communities", () => {
     for (const name of ["", " ", "x".repeat(33)]) expect((await api("PATCH", `/v1/communities/${id}`, { token: ana, body: { name } })).status).toBe(400);
     for (const text of ["", "x".repeat(501)]) expect((await say(beto, general, text)).status).toBe(400);
     let last = 0;
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     for (let i = 0; i < 62; i++) last = (await say(beto, general, `m${i}`)).status;
     expect(last).toBe(429);
   });

@@ -304,3 +304,10 @@ export const NewsIcon = (p: P) => (
     <path d="M4 5h13v14H6a2 2 0 0 1-2-2V5Zm13 4h3v8a2 2 0 0 1-2 2M8 9h5M8 13h5" />
   </svg>
 );
+
+export const CameraIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.4-2h5.8l1.4 2h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z" />
+    <circle cx="12" cy="12.5" r="3.4" />
+  </svg>
+);

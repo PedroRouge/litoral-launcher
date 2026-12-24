@@ -19,6 +19,7 @@ use crate::{java, LauncherCore};
 
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2/versions";
 const FABRIC_JAR: &str = "fabric-server.jar";
+const QUILT_JAR: &str = "quilt-server-launch.jar";
 /// Instance folders a server needs.
 const CONTENT: &[&str] = &["mods", "config", "defaultconfigs", "kubejs", "scripts", "serverconfig"];
 /// Well-known client-only mods that are not (only) on Modrinth, by file name start.
@@ -33,6 +34,7 @@ pub fn launch_target(dir: &Path, s: &HostedServer) -> Option<Vec<String>> {
     match s.loader {
         Loader::Vanilla => jar("server.jar"),
         Loader::Fabric => dir.join(FABRIC_JAR).is_file().then(|| jar(FABRIC_JAR)).flatten(),
+        Loader::Quilt => dir.join(QUILT_JAR).is_file().then(|| jar(QUILT_JAR)).flatten(),
         Loader::Forge | Loader::NeoForge => {
             let v = s.loader_version.as_deref()?;
             let args = if cfg!(windows) { "win_args.txt" } else { "unix_args.txt" };
@@ -60,12 +62,15 @@ pub fn launch_target(dir: &Path, s: &HostedServer) -> Option<Vec<String>> {
 fn fabric_client_only(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else { return false };
     let Ok(mut zip) = zip::ZipArchive::new(file) else { return false };
-    let Ok(entry) = zip.by_name("fabric.mod.json") else { return false };
-    let mut text = Vec::new();
-    if entry.take(1024 * 1024).read_to_end(&mut text).is_err() {
-        return false;
+    let mut read = |name: &str| {
+        let mut text = Vec::new();
+        zip.by_name(name).ok()?.take(1024 * 1024).read_to_end(&mut text).ok()?;
+        serde_json::from_slice::<Value>(&text).ok()
+    };
+    if let Some(v) = read("quilt.mod.json") {
+        return v["minecraft"]["environment"] == "client";
     }
-    serde_json::from_slice::<Value>(&text).is_ok_and(|v| v["environment"] == "client")
+    read("fabric.mod.json").is_some_and(|v| v["environment"] == "client")
 }
 
 fn known_client_only(file_name: &str) -> bool {
@@ -188,6 +193,9 @@ impl LauncherCore {
                 let url = format!("{FABRIC_META}/loader/{}/{lv}/{installer}/server/jar", server.mc_version);
                 let task = DownloadTask { url, path: dir.join(FABRIC_JAR), sha1: None, size: None };
                 self.downloader.download_all(vec![task], Tracker::new("loader", progress)).await?;
+            }
+            Loader::Quilt => {
+                loader::install_quilt_server(&self.downloader, self.paths(), java_path, &server.mc_version, lv, &dir, progress.as_ref()).await?;
             }
             Loader::Forge | Loader::NeoForge => {
                 let jar = loader::fetch_installer(&self.downloader, self.paths(), server.loader, &server.mc_version, lv, progress.as_ref()).await?;

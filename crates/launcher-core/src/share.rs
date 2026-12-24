@@ -58,13 +58,7 @@ fn kind_of_folder(folder: &str) -> &'static str {
 }
 
 fn parse_loader(s: &str) -> Result<Loader> {
-    match s {
-        "vanilla" => Ok(Loader::Vanilla),
-        "fabric" => Ok(Loader::Fabric),
-        "forge" => Ok(Loader::Forge),
-        "neoforge" => Ok(Loader::NeoForge),
-        o => Err(Error::Invalid(format!("unknown loader: {o}"))),
-    }
+    s.parse()
 }
 
 impl LauncherCore {

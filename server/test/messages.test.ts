@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let ip = 0;
 async function api(method: string, path: string, o: { token?: string; body?: unknown } = {}) {
@@ -28,6 +28,8 @@ async function befriend(a: string, b: string, bName: string, aName: string) {
   await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
   await api("POST", "/v1/friends/requests", { token: b, body: { username: aName, over13: true } });
 }
+
+afterEach(() => vi.useRealTimers());
 
 describe("friend chat", () => {
   it("lets friends talk, in order, and tracks what was read", async () => {
@@ -91,10 +93,12 @@ describe("friend chat", () => {
     const ana = await user("ana", true);
     const beto = await user("beto");
     await befriend(ana, beto, "beto", "ana");
+    // Limits count per 60 s window: a slow PC must not open a new one halfway through the loop.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     let last = 0;
     for (let i = 0; i < 62; i++) last = (await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: `m${i}` } })).status;
     expect(last).toBe(429);
-  }, 30_000);
+  });
 });
 
 describe("client ids", () => {

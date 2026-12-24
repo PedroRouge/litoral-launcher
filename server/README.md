@@ -1,14 +1,16 @@
 # Litoral Launcher API and website
 
-Accounts, friends and skins for the launcher, plus a small website (`public/`) served by the same Worker. A single Cloudflare Worker + D1 (SQLite), both on the free plan.
-The launcher still works fully offline without it; this only powers the friends list and, later, invitations.
+Accounts, skins, friends, invitations, chat, voice signalling, communities, shared servers, news, administration and the
+CurseForge proxy for the launcher, plus a small website (`public/`) served by the same Worker. A single Cloudflare
+Worker + D1 (SQLite), both on the free plan. The launcher still works fully offline without it.
 
 ## Run and test locally
 
 ```bash
 cd server
 npm install
-npm test            # 46 tests against a real local D1 (miniflare)
+npm test            # 155 tests (14 files) against a real local D1 (miniflare)
+npm run typecheck
 npm run migrate:local
 npm run dev         # http://localhost:8787/v1/health
 ```
@@ -37,16 +39,24 @@ npx wrangler secret put YGG_PUBLIC_KEY
 Keep the private key somewhere safe and never change it: it signs the skins that Minecraft verifies.
 
 Open the site, choose "Crear cuenta" and use that string as the invitation code. That first account is the admin.
-From then on registration is **invite only**: the admin panel on the site creates single-use codes (valid 1-90 days) to hand to friends.
+After that, `OPEN_REGISTRATION` in `wrangler.toml` (or the switch in the admin panel) decides who can sign up: anyone,
+or only with a single-use registration code (valid 1-90 days) created by an admin. These codes are not the friend
+invitations of [Invite with a link](#invite-with-a-link).
 Locally, put `SETUP_CODE=...` in `server/.dev.vars` (git-ignored).
 
 Sessions are random tokens and only their SHA-256 is stored.
 
-## API (all JSON, `Authorization: Bearer <token>` except register/login/health)
+## API
+
+JSON, with `Authorization: Bearer <token>`. Public: `health`, `register`, `login`, `account/delete`, `status`, `news`,
+`friend-invites/lookup`, skin textures, `/download`, `/i/<code>`, `/cf/v1/*` and `/yggdrasil/*`. The token is a website
+session (`/v1/login`); the launcher's game (Yggdrasil) token also works on presence, relay, skin, friends, invitations,
+messages, files, calls, communities, voice and shared servers. Those routes answer `426 launcher_outdated` to a
+`LitoralLauncher/x.y.z` older than the version the admins require.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| POST | `/v1/register` | `{username, password, invite, email?, over13: true}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). `over13` must be `true` (else `400 age_required`); not stored. Only the website signs up. 5 per hour per IP |
+| POST | `/v1/register` | `{username, password, invite, email?, over13: true}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is needed only for the first account (`SETUP_CODE`) or while registration is closed. `over13` must be `true` (else `400 age_required`); not stored. Only the website signs up. 5 per hour per IP |
 | POST | `/v1/login` | `{username, password}` | 10 per minute per IP. Same error for unknown user and wrong password |
 | POST | `/v1/logout` | | Ends this session |
 | GET | `/v1/me` | | |
@@ -64,6 +74,10 @@ Sessions are random tokens and only their SHA-256 is stored.
 | PUT | `/v1/presence` | `{status?, activity?, join?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat. `join` = `{address, manifest}` while hosting; leaving it out withdraws it. Up to 200 KB / 600 mods |
 | GET | `/v1/friends/:username/join` | | Accepted friends only: `{address, manifest, updatedAt}`, or `not_hosting` |
 | GET | `/v1/friends` | | `{friends, incoming, outgoing}` in one call |
+| POST | `/v1/friend-invites` | `{days?}` (1-14, default 7) | `201 {id, code, url, link, expiresAt}`. 20 per hour, 10 waiting at once |
+| GET / DELETE | `/v1/friend-invites` / `/v1/friend-invites/:id` | | My unexpired invitations; revoke one |
+| POST | `/v1/friend-invites/lookup` | `{code}` | Public, token optional. `{inviter, hosting, relation, used, expiresAt}`. 60 per 10 min per IP |
+| POST | `/v1/friend-invites/redeem` | `{code}` | `{status: "accepted", username, already}`. 20 per hour |
 | POST / GET | `/v1/messages` | `{username, text \| instance, replyTo?}` / `?with=&after=&v=2` | `v=2` adds `reactions`, `typing` and `files` (whether uploads work) |
 | GET | `/v1/messages/unread` | | Unread count per friend |
 | GET | `/v1/calls?after=` | | My voice call, if any, and the WebRTC signals sent to me. 90 per minute per user, counted in memory. One indexed read with no call |
@@ -73,17 +87,37 @@ Sessions are random tokens and only their SHA-256 is stored.
 | POST | `/v1/messages/reactions` | `{username, id, emoji, on}` | One emoji; up to 6 per message and person |
 | POST | `/v1/messages/typing` | `{username}` | Lasts 6 s |
 | POST | `/v1/messages/files?with=&replyTo=&durationMs=` | raw file | Headers `content-type`, `x-file-name`, `x-caption` (percent-encoded). 10 MB; png, jpg, gif, webp, webm, ogg, mp3, m4a, wav, pdf, zip, txt, log, json. 20 per 10 min, 200 MB kept per account |
-| GET | `/v1/files/:id` | | Only the two people of that conversation |
+| GET | `/v1/files/:id` | | Only people of that conversation or channel |
+| POST | `/v1/calls/escalate`, `/v1/calls/token` | `{id}` | Move a call to the LiveKit relay; get the pass for it |
+| GET / POST / DELETE | `/v1/game-invites`, `/v1/game-invites/:id` | `{username, address, world?, version?}` | "Come to my world", friends only, lasts 15 min. 40 per hour |
+| POST | `/v1/relay/ticket` | | `{ticket, relay, expiresAt}` for [the relay](../docs/RELAY.md); `503 relay_unavailable` without `RELAY_SECRET` and `RELAY_ADDR`. 30 per 10 min |
+| | `/v1/communities*`, `/v1/channels/:id*` | | Communities, their text channels and files (`src/communities/routes.ts`) |
+| | `/v1/voice/:id*` | | Voice channels (`src/voice/routes.ts`) |
+| | `/v1/shared*` | | Shared servers: turn, chunks and members (`src/shared/routes.ts`) |
+| GET | `/download` | | Redirects to the latest Windows installer |
+| GET | `/i/:code` | | Invitation page (HTML) |
 | POST | `/v1/friends/requests` | `{username}` | If they already asked you, this accepts |
 | POST | `/v1/friends/requests/:id/accept` or `/decline` | | Only the person who was asked |
 | DELETE | `/v1/friends/:username` | | Unfriend, or cancel a request you sent |
 
 Errors look like `{"error": {"code": "username_taken", "message": "..."}}`.
 
+## Invite with a link
+
+A signed-in player creates a code and shares `https://<site>/i/<code>`. The page shows who invites and whether they are
+hosting, lets the visitor create an account or sign in, offers the download and an "Abrir en Litoral Launcher" button
+(`litoral://invite/<code>`). Redeeming it makes the two friends (or accepts a pending request).
+
+- Codes are 16 symbols (80 bits), shown as `XXXX-XXXX-XXXX-XXXX`; case, spaces and dashes are ignored. Only a SHA-256 is stored.
+- Single use, expires, revocable. Redeeming twice with the same account is harmless.
+- Lookup never returns an address. Once friends, the launcher uses `GET /v1/friends/:username/join` as usual.
+- Sanctions apply: a blocked inviter's codes stop working (and are deleted when an admin blocks them); a blocked account cannot redeem. The 200 friend limit applies to both.
+- Expired codes are removed by the daily cron. Needs migration `0017_friend_invites.sql`.
+
 ## Things to know
 
 - **Presence cost.** Every heartbeat is a D1 write and the free plan allows about 100k writes a day.
-  The client should ping every 120 s and only while the launcher is open (a friend counts as online for 150 s).
+  The client should ping every 120 s and only while the launcher is open (a friend counts as online for 200 s).
   That is roughly 140 users online around the clock before the free quota runs out; most people are online a few hours a day, so it goes much further.
   If this ever matters, move presence to a Durable Object or KV.
 - **Passwords** use PBKDF2-SHA256 at 100,000 iterations, the maximum Workers allows. Use a long password.
@@ -121,15 +155,16 @@ cd server
 npx wrangler secret put SUPABASE_SERVICE_KEY   # sb_secret_... or the legacy service_role key; paste when asked
 ```
 
-A daily cron deletes files and messages older than 30 days. Free Supabase projects pause after a week without use;
+A daily cron deletes files and messages older than 30 days (a second cron, every 5 minutes, frees hung calls and voice places). Free Supabase projects pause after a week without use;
 restore it from the dashboard if uploads start failing.
 
 ## Mod catalog proxy (`/cf/v1/*`)
 
-Players should not have to create a CurseForge key. The Worker holds one as the secret `CURSEFORGE_API_KEY` and
-forwards only the calls the launcher makes (search, project, files, download URL, bulk lookups) after checking the
-caller's Litoral token (sent in `x-api-key`, the header the launcher already uses). Each account is limited to
-600 calls per 10 minutes. The key never leaves the Worker and is never in the repo.
+Players do not need a CurseForge key, a Litoral account or a token. The Worker holds one key as the secret
+`CURSEFORGE_API_KEY` and forwards only the calls the launcher makes (game, search, project, description, files,
+download URL, bulk lookups and fingerprints). Limits: 300 calls per 10 minutes per IP, or 600 per account when a valid
+Litoral token comes in `x-api-key`, and 40,000 per day for everyone together. The key never leaves the Worker and is
+never in the repo.
 
 ```powershell
 cd server
@@ -138,7 +173,7 @@ npx wrangler deploy
 ```
 
 A player's own key (Settings > CurseForge) is still used first; the proxy is the fallback when there is none or
-CurseForge rejects it. Sign-ups are limited to 5 per hour per address and 60 per day overall.
+CurseForge rejects it.
 
 ## Voice relay (optional)
 

@@ -76,3 +76,137 @@ jobs:
       - name: Smoke test
         working-directory: ui
         run: node scripts/smoke.mjs http://127.0.0.1:4173/
+
+  server:
+    name: Server (typecheck and tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      # The suite does real PBKDF2 on every sign-in; the 120 s test timeout is set in server/vitest.config.ts.
+      - run: npm test
+
+  app-check:
+    name: Desktop app compiles (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl wget file patchelf xdg-utils \
+            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # tauri-build needs the built interface (frontendDist) to exist.
+      - name: Build the interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+      - name: cargo check (src-tauri)
+        run: cargo check -p litoral-launcher-app --locked
+
+  linux-packages:
+    name: Linux packages (build)
+    # Forks have no signing secret and need none: a throwaway key signs the updater files here.
+    runs-on: ubuntu-22.04
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl wget file patchelf xdg-utils \
+            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix ui ci --no-audit --no-fund
+      - name: Build deb, rpm and AppImage
+        run: |
+          npx tauri signer generate --ci -p "" -w "$RUNNER_TEMP/throwaway.key" > /dev/null
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" npm run tauri build
+      - name: Collect
+        run: |
+          mkdir -p pkg
+          for ext in deb rpm AppImage; do
+            found=(target/release/bundle/*/*."$ext")
+            if [ "${#found[@]}" -ne 1 ] || [ ! -s "${found[0]}.sig" ]; then echo "Expected one signed .$ext."; exit 1; fi
+            cp "${found[0]}" "pkg/litoral-launcher.$ext"
+          done
+          ls -la pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: pkg/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-smoke:
+    name: Linux packages (${{ matrix.kind }} starts and keeps a server)
+    needs: linux-packages
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: deb
+            image: ubuntu:22.04
+            prepare: >-
+              export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null;
+              apt-get install -y -qq --no-install-recommends xvfb xauth dbus xdg-utils desktop-file-utils procps >/dev/null;
+              apt-get install -y -qq --no-install-recommends /pkg/litoral-launcher.deb >/dev/null;
+            run: bash /scripts/linux-smoke.sh deb /usr/bin/litoral-launcher
+          - kind: rpm
+            image: fedora:latest
+            prepare: >-
+              dnf install -y -q xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon xdg-utils desktop-file-utils procps-ng file >/dev/null &&
+              dnf install -y -q /pkg/litoral-launcher.rpm >/dev/null;
+            run: bash /scripts/linux-smoke.sh rpm /usr/bin/litoral-launcher
+          - kind: appimage
+            image: ubuntu:22.04
+            # Nothing of WebKit is installed: the AppImage must carry it.
+            prepare: >-
+              export DEBIAN_FRONTEND=noninteractive APPIMAGE_EXTRACT_AND_RUN=1; apt-get update -qq >/dev/null;
+              apt-get install -y -qq --no-install-recommends xvfb xauth dbus xdg-utils desktop-file-utils procps file
+              libgl1 libegl1 libgles2 libfontconfig1 libharfbuzz0b libfribidi0 libgbm1 libwayland-client0 libx11-xcb1 >/dev/null;
+              cp /pkg/litoral-launcher.AppImage /tmp/Litoral.AppImage;
+            run: bash /scripts/linux-smoke.sh appimage /tmp/Litoral.AppImage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: pkg
+      - name: Install and run in a clean ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/scripts:/scripts:ro" "${{ matrix.image }}" \
+            bash -c '${{ matrix.prepare }} ${{ matrix.run }}'

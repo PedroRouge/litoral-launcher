@@ -280,10 +280,16 @@ function SkinSection() {
   if (!litoral) return null;
 
   const choose = async () => {
-    const path = await ipc.pick("file", "", ["png"]);
+    setNote(null);
+    let path: string | null;
+    try {
+      path = await ipc.pick("file", "", ["png"]);
+    } catch (e) {
+      setNote({ tone: "err", text: toAppError(e).message });
+      return;
+    }
     if (!path) return;
     setBusy(true);
-    setNote(null);
     try {
       await ipc.skinSet(path, model);
       setSkin(await ipc.skinGet());

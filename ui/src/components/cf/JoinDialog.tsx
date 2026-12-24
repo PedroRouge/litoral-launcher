@@ -98,7 +98,7 @@ export function JoinDialog({ friend, onClose }: { friend: string; onClose: () =>
   if (byHand) return <BlockedDialog instanceId={byHand} onClose={() => setByHand(null)} />;
 
   const busyGame = launch.phase !== "idle";
-  const loaderName = (l: string) => ({ vanilla: "Vanilla", fabric: "Fabric", forge: "Forge", neoforge: "NeoForge" })[l] ?? l;
+  const loaderName = (l: string) => ({ vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" })[l] ?? l;
   const candidate = step.at === "plan" ? step.check.candidate : null;
   // The instance may have been deleted while the dialog was open.
   const usable = candidate && instances.some((i) => i.id === candidate.instanceId) ? candidate : null;

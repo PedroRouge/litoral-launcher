@@ -17,7 +17,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   const [helping, setHelping] = useState(false);
   const name = instances.find((i) => i.id === instanceId)?.name ?? "";
 
-  let label = "PLAY";
+  let label = tx(language, "PLAY", "JUGAR");
   let status = tx(language, "Ready to launch", "Listo para iniciar");
   // Forge/NeoForge first run: show what the installer is doing, one truncated line.
   let detail = "";
