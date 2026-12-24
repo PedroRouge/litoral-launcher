@@ -85,6 +85,22 @@ zip hash. Shared game data: `<root>/rust/<client>/{assets,versions}`.
 * Exit codes become `ExitIssue`: `rust_no_vulkan`, `rust_missing_library` (0xC0000135), `rust_early_exit`
   (< 10 s), `rust_crashed`.
 
+## Launch progress stages
+
+`launch-progress.stage` for a Rust instance (the message is English fallback text; translate by stage).
+The Java stages (`loader`, `libraries`, `assets`, `java`) are never emitted for Rust:
+
+| stage | phase | when |
+|---|---|---|
+| `rust-account` | verifying | checking and refreshing the Litoral session |
+| `rust-client` | verifying | checking the installed client (installs it if missing) |
+| `rust-download` / `rust-verify` / `rust-extract` | downloading | installing the client (0..0.85 / 0.9 / 0.99) |
+| `rust-first-start` | launching | first start: the client downloads the game resources, can take minutes |
+| `rust-start` | launching, running | starting the client / it is running |
+
+The game log of a Rust instance only has `[launcher]` lines of this module and the client's own output;
+the launcher never writes Java command lines or mod counts for it.
+
 ## Error codes
 
 `rust_hash_mismatch`, `rust_unsupported_platform`, `rust_not_published`, `rust_not_installed`,

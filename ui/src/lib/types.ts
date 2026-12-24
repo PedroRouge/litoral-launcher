@@ -77,7 +77,10 @@ export interface LaunchProgress {
   /** 0..1 */
   progress: number;
   message: string;
-  /** Backend stage while downloading: loader, libraries, assets, java. */
+  /**
+   * Backend stage. Java: loader, libraries, assets, java. Rust client (stable codes to translate):
+   * rust-account, rust-client, rust-download, rust-verify, rust-extract, rust-first-start, rust-start.
+   */
   stage?: string;
 }
 

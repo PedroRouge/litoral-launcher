@@ -588,6 +588,42 @@ const mockBackend = {
     const prog = (phase: LaunchProgress["phase"], progress: number, message: string) =>
       mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message });
 
+    if (inst.runtime === "rust") {
+      // The Rust client has its own phases and log: no Java, no loader, no mods.
+      const stage = (phase: LaunchProgress["phase"], progress: number, message: string, st: string) =>
+        mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message, stage: st });
+      pushLog(`[launcher] Preparing ${inst.name} (${inst.mcVersion}) with the Rust client`);
+      stage("verifying", 0, "Signing in", "rust-account");
+      at(300, () => pushLog(`[launcher] Signed in as ${username} (Litoral account)`));
+      at(500, () => stage("verifying", 0, "Verifying the Rust client", "rust-client"));
+      at(1200, () => {
+        const note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
+        pushLog(`[launcher] ${note}`);
+        stage("launching", 1, note, "rust-first-start");
+      });
+      at(1800, () => {
+        pushLog(`[launcher] Launching ${inst.name} (${inst.mcVersion}) with Litoral Rust Client`);
+        stage("running", 1, "Running", "rust-start");
+        const lan = Number(window.sessionStorage.getItem("mockLan"));
+        if (lan) at(1500, () => setMockLanPort(lan));
+        const lines: Array<[string, GameLog["level"]]> = [
+          ["wgpu: using adapter Vulkan (discrete GPU)", "info"],
+          ["Assets: 3112 files checked, 0 to download", "info"],
+          [`Connecting to ${server ?? "no server (main menu)"} as ${username}`, "info"],
+          ["Authenticated with the Litoral account server", "info"],
+          ["Joined the world", "info"],
+        ];
+        lines.forEach(([l, lv], idx) => at(idx * 450, () => pushLog(l, lv)));
+      });
+      at(1800 + 5 * 450 + 20_000, () => {
+        pushLog("[launcher] Game exited with code 0");
+        mockRunning = null;
+        setMockLanPort(null);
+        const reason = mockRust.exitReason();
+        mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason } : { instanceId, code: 0 });
+      });
+      return;
+    }
     pushLog(`[launcher] Launching ${inst.name} (${inst.mcVersion}, ${inst.loader}) as ${username}`);
     prog("verifying", 0, "Verifying files");
     const installer = inst.loader === "forge" || inst.loader === "neoforge";

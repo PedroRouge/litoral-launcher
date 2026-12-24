@@ -543,7 +543,7 @@ async fn run_rust(
     }
     let client = inst.rust_client.clone().ok_or_else(|| "rust_unknown_client: the instance names no client".to_string())?;
     events::emit_log(app, format!("[launcher] Preparing {} ({}) with the Rust client", inst.name, inst.mc_version), LogLevel::Info);
-    progress(app, &id, LaunchPhase::Verifying, 0.0, "Signing in");
+    progress_in(app, &id, LaunchPhase::Verifying, 0.0, "Signing in", "rust-account");
     let (account, _) = fresh_account(core).await?;
     let creds = launcher_core::rust_client::launch::Credentials {
         username: account.name.clone(),
@@ -554,7 +554,7 @@ async fn run_rust(
     events::emit_log(app, format!("[launcher] Signed in as {} (Litoral account)", account.name), LogLevel::Info);
 
     // Download the client first if it is not on disk (it checks its own hash; nothing runs unverified).
-    progress(app, &id, LaunchPhase::Verifying, 0.0, "Verifying the Rust client");
+    progress_in(app, &id, LaunchPhase::Verifying, 0.0, "Verifying the Rust client", "rust-client");
     let (ptx, prx) = mpsc::unbounded_channel::<Progress>();
     let forward = tauri::async_runtime::spawn(forward_rust_progress(app.clone(), Some(id.clone()), client.clone(), prx));
     let installed = controlled_core(app).rust_install(&client, Some(ptx)).await;
@@ -566,9 +566,9 @@ async fn run_rust(
     if launcher_core::rust_client::first_start(core.paths(), &client) {
         let note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
         events::emit_log(app, format!("[launcher] {note}"), LogLevel::Info);
-        progress(app, &id, LaunchPhase::Launching, 1.0, note);
+        progress_in(app, &id, LaunchPhase::Launching, 1.0, note, "rust-first-start");
     } else {
-        progress(app, &id, LaunchPhase::Launching, 1.0, "Starting the Rust client");
+        progress_in(app, &id, LaunchPhase::Launching, 1.0, "Starting the Rust client", "rust-start");
     }
     let (ltx, lrx) = mpsc::unbounded_channel::<LogLine>();
     let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
@@ -579,7 +579,7 @@ async fn run_rust(
     if app.state::<AppState>().killed.load(Ordering::SeqCst) {
         let _ = game.kill();
     }
-    progress(app, &id, LaunchPhase::Running, 1.0, "Running");
+    progress_in(app, &id, LaunchPhase::Running, 1.0, "Running", "rust-start");
 
     let finished = rust.finish().await.map_err(err);
     let _ = tokio::time::timeout(Duration::from_secs(3), pump).await;
@@ -613,7 +613,7 @@ pub(crate) async fn forward_rust_progress(
         best = best.max(lo + (hi - lo) * frac);
         let message = label.to_string();
         if let Some(id) = &launching {
-            progress_in(&app, id, LaunchPhase::Downloading, best, message.clone(), "rust");
+            progress_in(&app, id, LaunchPhase::Downloading, best, message.clone(), &format!("rust-{}", p.stage));
         }
         let _ = app.emit(
             "rust-install-progress",
