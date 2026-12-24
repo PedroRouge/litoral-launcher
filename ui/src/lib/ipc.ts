@@ -302,6 +302,15 @@ const clearMockTimers = () => {
   mockTimers = [];
 };
 
+/** The Litoral account the mock is signed in with (the Play call carries no username for it). */
+const mockLitoralName = (): string => {
+  try {
+    const raw = window.sessionStorage.getItem("mockLitoral");
+    return raw ? (JSON.parse(raw) as { name?: string }).name ?? "" : "";
+  } catch {
+    return "";
+  }
+};
 const pushLog = (line: string, level: GameLog["level"] = "info") => {
   const entry: GameLog = { line, level, ts: Date.now() };
   mockLogs = [...mockLogs.slice(-1999), entry];
@@ -582,6 +591,13 @@ const mockBackend = {
     const inst = mockInstances.find((i) => i.id === instanceId);
     if (!inst) throw new Error(`Instance ${instanceId} not found`);
     if (inst.runtime === "rust" && !online) throw new Error("rust_needs_litoral_account: Rust instances require a Litoral account");
+    if (inst.runtime === "rust") {
+      const refusal = mockRust.startError();
+      if (refusal) {
+        await new Promise((r) => window.setTimeout(r, 600));
+        throw new Error(refusal);
+      }
+    }
     mockRunning = instanceId;
     if (server) pushLog(`[launcher] Joining ${server}`, "info");
     const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
@@ -594,7 +610,9 @@ const mockBackend = {
         mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message, stage: st });
       pushLog(`[launcher] Preparing ${inst.name} (${inst.mcVersion}) with the Rust client`);
       stage("verifying", 0, "Signing in", "rust-account");
-      at(300, () => pushLog(`[launcher] Signed in as ${username} (Litoral account)`));
+      const who = mockLitoralName() || username || "Player";
+      const failure = mockRust.exitReason();
+      at(300, () => pushLog(`[launcher] Signed in as ${who} (Litoral account)`));
       at(500, () => stage("verifying", 0, "Verifying the Rust client", "rust-client"));
       at(1200, () => {
         const note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
@@ -606,21 +624,32 @@ const mockBackend = {
         stage("running", 1, "Running", "rust-start");
         const lan = Number(window.sessionStorage.getItem("mockLan"));
         if (lan) at(1500, () => setMockLanPort(lan));
+        if (failure) {
+          // A client that dies: its own error lines, then the exit with a non-zero code.
+          const fail = mockRust.failureLines(failure);
+          fail.forEach((l, idx) => at(idx * 450, () => pushLog(l, "error")));
+          at(fail.length * 450 + 2000, () => {
+            pushLog("[launcher] Game exited with code 1", "error");
+            mockRunning = null;
+            setMockLanPort(null);
+            mockBus.emit<GameExit>("game-exit", { instanceId, code: 1, reason: failure });
+          });
+          return;
+        }
         const lines: Array<[string, GameLog["level"]]> = [
           ["wgpu: using adapter Vulkan (discrete GPU)", "info"],
           ["Assets: 3112 files checked, 0 to download", "info"],
-          [`Connecting to ${server ?? "no server (main menu)"} as ${username}`, "info"],
+          [`Connecting to ${server ?? "no server (main menu)"} as ${who}`, "info"],
           ["Authenticated with the Litoral account server", "info"],
           ["Joined the world", "info"],
         ];
         lines.forEach(([l, lv], idx) => at(idx * 450, () => pushLog(l, lv)));
-      });
-      at(1800 + 5 * 450 + 20_000, () => {
-        pushLog("[launcher] Game exited with code 0");
-        mockRunning = null;
-        setMockLanPort(null);
-        const reason = mockRust.exitReason();
-        mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason } : { instanceId, code: 0 });
+        at(5 * 450 + 20_000, () => {
+          pushLog("[launcher] Game exited with code 0");
+          mockRunning = null;
+          setMockLanPort(null);
+          mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
+        });
       });
       return;
     }

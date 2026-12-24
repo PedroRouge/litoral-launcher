@@ -1149,4 +1149,10 @@ export interface RustInstallProgress {
 }
 
 /** `GameExit.reason` values of the Rust client. Texts are in `errorText.ts` under the same codes. */
-export type RustExitReason = "rust_no_vulkan" | "rust_missing_library" | "rust_early_exit" | "rust_crashed";
+export type RustExitReason =
+  | "rust_no_vulkan"
+  | "rust_missing_library"
+  | "rust_early_exit"
+  | "rust_crashed"
+  | "rust_spawn_failed"
+  | "rust_assets_download_failed";

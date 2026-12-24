@@ -9,7 +9,8 @@
  *   fail         the catalog request fails (`rust_catalog_unreachable`)
  *   hash         the install ends with `rust_hash_mismatch`
  *   slow         the download takes about 12 s instead of 3 s
- * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `early`, `crashed`.
+ * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `early`, `crashed` (game exits) and
+ * `binary`, `hash`, `zip`, `spawn` (Play refuses before the game starts).
  * Without a Litoral account (`online` false) a Rust instance refuses to start with `rust_needs_litoral_account`.
  */
 import type { RustCatalog, RustClientInfo, RustInstallProgress, RustInstallStatus, RustVersion } from "./types";
@@ -134,8 +135,26 @@ export function createMockRust(host: Host) {
     /** The reason of the game exit the mock should report (Rust instances only). */
     exitReason: (): string | undefined => {
       const code = window.sessionStorage.getItem("mockRustExit");
-      return code ? { vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", crashed: "rust_crashed" }[code] : undefined;
+      return code ? ({ vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", crashed: "rust_crashed" } as Record<string, string>)[code] : undefined;
     },
+    /** The error `play` rejects with before launching, when the flag asks for one of the start-up failures. */
+    startError: (): string | undefined => {
+      const code = window.sessionStorage.getItem("mockRustExit");
+      const all: Record<string, string> = {
+        binary: "rust_missing_binary: the Rust client binary is missing",
+        hash: "rust_hash_mismatch: the downloaded client does not match its hash",
+        zip: "rust_zip_unsafe: the client archive has unsafe paths",
+        spawn: "rust_spawn_failed: the client could not be started",
+      };
+      return code ? all[code] : undefined;
+    },
+    /** Log lines of a client that ends badly (what the real one prints before it dies). */
+    failureLines: (reason: string): string[] => ({
+      rust_no_vulkan: ["wgpu: no suitable Vulkan adapter found", "Error: this device does not support Vulkan"],
+      rust_missing_library: ["error: could not load VCRUNTIME140_1.dll (the specified module was not found)"],
+      rust_early_exit: ["Reading the client config"],
+      rust_crashed: ["thread 'main' panicked at 'index out of bounds'", "note: run with RUST_BACKTRACE=1"],
+    } as Record<string, string[]>)[reason] ?? [],
     reset: (): void => {
       installed = null;
     },

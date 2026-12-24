@@ -22,7 +22,7 @@ test("every code the Rust side can report has a text in both languages", () => {
     "rust_hash_mismatch", "rust_catalog_invalid", "rust_catalog_unreachable", "rust_unknown_client", "rust_version_unavailable",
     "rust_not_installed", "rust_install_busy", "rust_zip_unsafe", "rust_download_too_large", "rust_missing_binary",
     "rust_spawn_failed", "rust_auth_server_invalid", "rust_account_invalid", "rust_no_vulkan", "rust_missing_library",
-    "rust_early_exit", "rust_crashed", "rust_client_in_use", "rust_unsafe_path",
+    "rust_early_exit", "rust_crashed", "rust_client_in_use", "rust_unsafe_path", "rust_assets_download_failed",
   ];
   for (const code of codes) {
     for (const es of [true, false]) assert.ok(codeText(code, "detail", es), `${code} ${es ? "es" : "en"}`);

@@ -73,6 +73,8 @@ interface LauncherCtx {
   deleteInstance: (id: string) => Promise<void>;
   launch: LaunchState;
   launchError: LaunchError | null;
+  /** The Rust client was fixed (reinstalled): its start-up or exit error no longer applies. */
+  clearRustError: () => void;
   /** `server` opens the game straight into it (joining a friend), signed in with the Litoral account. */
   play: (id: string, server?: string) => Promise<void>;
   kill: () => Promise<void>;
@@ -529,6 +531,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     flash(tx(languageRef.current, "Instance deleted", "Instancia eliminada"));
   }, [flash, setPending, setFailures, isInstalling, dropQueued]);
 
+  const clearRustError = useCallback(() => {
+    setLaunchError((cur) => (cur?.code?.startsWith("rust_") && cur.code !== "rust_needs_litoral_account" ? null : cur));
+  }, []);
+
   const play = useCallback(async (id: string, server?: string) => {
     if (isInstalling(id)) {
       flash(tx(languageRef.current, "This instance is still downloading.", "Esta instancia todavía se está descargando."), "err");
@@ -780,12 +786,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LauncherCtx>(
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
-      createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
+      createInstance, updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs,
       settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
-      updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
+      updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs, settings, updateSettings,
       accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );

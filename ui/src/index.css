@@ -231,9 +231,12 @@ html.tauri .window { width: 100%; height: 100%; }
 .play-status[data-tone="busy"] i { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
 
 .play-fail { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 250px; text-align: center; }
-.play-reinstall { width: 100%; margin-top: 4px; text-align: center; }
-.play-reinstall .rt-actions { justify-content: center; }
+.rt-reinstall { outline: none; }
+.play-reinstall { width: 100%; margin: 8px 0 4px; text-align: center; }
+.play-reinstall .rt-actions { justify-content: center; margin-top: 0; }
 .play-reinstall .notice { text-align: left; }
+.play-busy-note { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); text-align: center; }
+.play-fail-links { margin-top: 4px; }
 .play-status-err { align-items: flex-start; text-align: left; color: var(--err); }
 .play-status-err i { margin-top: 5px; flex: none; background: var(--err); box-shadow: 0 0 8px rgba(255, 138, 128, 0.8); }
 .link-err { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, 0.4); }
@@ -484,6 +487,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 @keyframes update-slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 .update-notes { margin: 6px 0 0; padding: 10px 12px; max-height: 120px; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; border-radius: 10px; background: rgba(6, 7, 8, 0.4); border: 1px solid var(--line-soft); font: 12.5px/1.5 var(--font-sans); color: var(--ink-2); scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
 .mono-chip { font-family: var(--font-mono); letter-spacing: 0; font-weight: 600; }
+
+/* A dialog is open: toasts go to the top so they never sit over its actions. */
+body:has([role="dialog"]) .corner { top: 8px; bottom: auto; align-items: center; }
 
 .toast[data-tone="err"] { border-color: rgba(255, 138, 128, 0.5); color: #ffd9d5; background: rgba(70, 30, 28, 0.88); }
 .toast { padding: 9px 16px; border-radius: 99px; font-size: 13.5px; font-weight: 550; background: rgba(40, 38, 36, 0.85); animation: toast 0.4s var(--ease) both; max-width: min(420px, 100%); border-radius: 18px; overflow-wrap: anywhere; }

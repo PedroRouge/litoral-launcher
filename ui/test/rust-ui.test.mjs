@@ -103,6 +103,8 @@ test("exit advice only for Rust codes, with an action each", () => {
   assert.ok(rustExitAdvice("rust_missing_library").fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_missing_binary").fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_hash_mismatch").fixes.includes("reinstall"));
+  assert.ok(rustExitAdvice("rust_zip_unsafe").fixes.includes("reinstall"));
+  assert.ok(rustExitAdvice("rust_spawn_failed").fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_no_vulkan").fixes.includes("retry"));
   assert.ok(rustExitAdvice("rust_no_vulkan").fixes.includes("vulkan"));
 });

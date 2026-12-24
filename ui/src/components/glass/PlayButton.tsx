@@ -5,13 +5,13 @@ import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
 import { codeText } from "../../lib/errorText";
-import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
+import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { RustReinstall } from "../instances/RustReinstall";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
 export function PlayButton({ instanceId }: { instanceId: string }) {
-  const { launch, play, kill, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
+  const { launch, play, kill, job, queued, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
   const { language } = useLanguage();
   const staleAccount = needsLitoralAccount(launchError?.code) && useLitoral;
   const failed = launch.phase === "idle" && launchError?.instanceId === instanceId && !staleAccount ? launchError : null;
@@ -25,6 +25,14 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // A Rust instance plays only with the Litoral account in use: the Play screen says so and offers the way out.
   const rustNoAccount = !!inst && isRust(inst) && !useLitoral;
   const advice = rustExitAdvice(failed?.code);
+  // The Rust client is being downloaded or reinstalled: playing now would race with it.
+  const clientTitle = rustJobTitle(language === "es");
+  const clientBusy = !!inst && isRust(inst) && (job?.title === clientTitle || queued.some((q) => q.title === clientTitle));
+  const busyNote = clientBusy
+    ? failed?.code?.startsWith("rust_")
+      ? tx(language, "Reinstalling the Rust client\u2026", "Reinstalando el cliente Rust\u2026")
+      : tx(language, "Installing the Rust client\u2026", "Instalando el cliente Rust\u2026")
+    : null;
 
   let label = tx(language, "PLAY", "JUGAR");
   let status = tx(language, "Ready to launch", "Listo para iniciar");
@@ -52,7 +60,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
 
   const onClick = () => {
     if (tone === "run") void kill();
-    else if (tone === "ready" && !busyElsewhere) void play(instanceId);
+    else if (tone === "ready" && !busyElsewhere && !clientBusy) void play(instanceId);
   };
   const openUrl = (url: string) => ipc.openExternal(url).catch((e) => notify(toAppError(e).message, "err"));
 
@@ -62,7 +70,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
         type="button"
         className="play-btn"
         data-tone={tone}
-        disabled={busyElsewhere || tone === "busy"}
+        disabled={busyElsewhere || tone === "busy" || clientBusy}
         aria-busy={tone === "busy"}
         onClick={onClick}
         style={{ "--p": `${pct}%` } as CSSProperties}
@@ -93,6 +101,9 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp4" title={status}>{status}</span>
           </p>
+          {advice.fixes.includes("reinstall") && inst?.rustClient && (
+            <RustReinstall client={inst.rustClient} primary className="play-reinstall" />
+          )}
           <div className="play-fail-links">
             {advice.fixes.filter((f) => f !== "reinstall").map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
@@ -102,9 +113,6 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
               <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
             ))}
           </div>
-          {advice.fixes.includes("reinstall") && inst?.rustClient && (
-            <RustReinstall client={inst.rustClient} className="play-reinstall" asLink />
-          )}
         </div>
       ) : failed ? (
         <div className="play-fail" role="alert">
@@ -129,6 +137,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </span>
         </p>
       )}
+      {busyNote && <p className="play-busy-note" role="status">{busyNote}</p>}
       {helping && <HelpDialog target={{ kind: "instance", id: instanceId, name }} onClose={() => setHelping(false)} />}
     </div>
   );

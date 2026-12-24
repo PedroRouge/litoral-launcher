@@ -153,7 +153,7 @@ function InstanceDialog({
     <Dialog
       title={mode === "create" ? tx(language, "New instance", "Nueva instancia") : tx(language, "Edit instance", "Editar instancia")}
       onClose={onClose}
-      wide={rust}
+      wide
       className="dialog-rt"
       footer={
         <>
@@ -204,7 +204,7 @@ function InstanceDialog({
           <>
             <Field label={tx(language, "Loader", "Cargador de mods")}>
               <Segmented
-                label="Loader"
+                label={tx(language, "Loader", "Cargador de mods")}
                 value={d.loader}
                 options={LOADER_OPTIONS}
                 onChange={(loader) => setD({ ...d, loader, loaderVersion: "" })}
@@ -221,20 +221,20 @@ function InstanceDialog({
               </select>
             </Field>
             {d.loader !== "vanilla" && (
-              <Field label="Loader version">
+              <Field label={tx(language, "Loader version", "Versión del cargador")}>
                 <select
                   className="input"
                   value={lv.state.status === "ready" ? d.loaderVersion : ""}
-                  aria-label="Loader version"
+                  aria-label={tx(language, "Loader version", "Versión del cargador")}
                   aria-busy={lv.state.status === "loading"}
                   disabled={lv.state.status !== "ready" || noBuilds}
                   onChange={(e) => setD({ ...d, loaderVersion: e.target.value })}
                 >
-                  {lv.state.status === "loading" && <option value="">Loading&hellip;</option>}
-                  {lv.state.status === "error" && <option value="">Couldn&apos;t load versions</option>}
+                  {lv.state.status === "loading" && <option value="">{tx(language, "Loading\u2026", "Cargando\u2026")}</option>}
+                  {lv.state.status === "error" && <option value="">{tx(language, "Couldn't load versions", "No se pudieron cargar las versiones")}</option>}
                   {lv.state.status === "ready" && (
                     <>
-                      <option value="">Latest stable</option>
+                      <option value="">{tx(language, "Latest stable", "Última estable")}</option>
                       {pinOptions.map((v) => (
                         <option key={v.version} value={v.version}>{v.stable ? v.version : `${v.version} (beta)`}</option>
                       ))}
