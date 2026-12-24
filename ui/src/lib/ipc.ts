@@ -382,7 +382,13 @@ let mockFriends: FriendsState = {
   outgoing: [{ id: 42, username: "Mateo", createdAt: Math.floor(Date.now() / 1000) - 3600 }],
 };
 
-let mockServers: ServerInfo[] = [];
+/** Browser review: `sessionStorage.mockServer = "resumed" | "lost"` starts with a server that kept running. */
+function seedMockServers(): ServerInfo[] {
+  const seed = import.meta.env.DEV && typeof window !== "undefined" ? window.sessionStorage.getItem("mockServer") : null;
+  if (seed !== "resumed" && seed !== "lost") return [];
+  return [{ id: "srv-kept", name: "Amigos", mcVersion: "1.21.1", ramMb: 4096, port: 25565, litoralOnly: true, maxPlayers: 20, status: "running", address: null, backupHours: 3, loader: "vanilla", skippedMods: [], sourceInstanceId: null, pendingMods: [], autoRestart: true, resumed: true, consoleLost: seed === "lost" }];
+}
+let mockServers: ServerInfo[] = seedMockServers();
 let mockSpanish = false;
 const mockBackups: WorldBackup[] = [
   { id: "1700000000000", world: "Mi mundo", reason: "auto", created: 1700000000, size: 21_300_000 },
@@ -558,7 +564,10 @@ const mockBackend = {
   setBackgroundPrefs: async (_closeToTray: boolean, _notify: boolean, language: string): Promise<void> => {
     mockSpanish = language === "es";
   },
-  serversPrepareUpdate: async (): Promise<number> => mockServers.filter((x) => x.status !== "stopped").length,
+  serversPrepareUpdate: async (): Promise<number> => {
+    devFail("serversPrepareUpdate");
+    return mockServers.filter((x) => x.status !== "stopped").length;
+  },
   serverStats: async (id: string): Promise<ServerStats> => {
     devFail("server_stats");
     return mockPanel.stats(id);

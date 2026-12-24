@@ -262,3 +262,81 @@ async fn a_server_outlives_the_launcher_and_is_controlled_by_the_next_one() {
     ended(&orphan.server).await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The same with a real vanilla server. Run with `--ignored`, `LITORAL_E2E_JAR` (a server.jar) and
+/// `LITORAL_E2E_JAVA` (its java). It listens on 127.0.0.1:25643 only.
+#[tokio::test]
+#[ignore = "needs a Minecraft server jar"]
+async fn a_vanilla_server_outlives_the_launcher_and_stops_cleanly() {
+    const PORT: u16 = 25643;
+    const NAME: &str = "a_vanilla_server_outlives_the_launcher_and_stops_cleanly";
+    if let Ok(spec) = std::env::var(LAUNCHER) {
+        let (root, java) = spec.split_once('|').unwrap();
+        let paths = Paths::new(PathBuf::from(root));
+        let s = hosting::get(&paths, ID).await.unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        hosting::start(&paths, &s, Path::new(KEEPER), Path::new(java), 21, None, tx).await.unwrap();
+        wait_up(&mut rx).await;
+        std::process::exit(0);
+    }
+    let (jar, java) = (std::env::var("LITORAL_E2E_JAR").unwrap(), std::env::var("LITORAL_E2E_JAVA").unwrap());
+    let root = std::env::temp_dir().join(format!("litoral-vanilla-{}", std::process::id()));
+    let paths = Paths::new(root.clone());
+    let dir = hosting::server_dir(&paths, ID).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let _reap = Reap(dir.clone());
+    std::fs::write(dir.join("server.json"), serde_json::to_vec(&server(PORT)).unwrap()).unwrap();
+    std::fs::copy(jar, dir.join("server.jar")).unwrap();
+    std::fs::write(dir.join("server.properties"), "server-ip=127.0.0.1\nlevel-type=minecraft\\:flat\nview-distance=4\nsimulation-distance=4\n").unwrap();
+
+    let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--ignored", "--nocapture"])
+        .env(LAUNCHER, format!("{}|{java}", root.display()))
+        .stdout(std::process::Stdio::null())
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success());
+
+    assert!(launcher_core::keeper::is_ready(&dir));
+    ping(PORT).await;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let found = hosting::attach(&paths, ID, tx).expect("the server is found again");
+    assert!(found.alive && found.server.controllable());
+    found.server.command("say still here").unwrap();
+    wait_for(&mut rx, "still here").await;
+    ping(PORT).await;
+    found.server.stop();
+    assert_eq!(ended(&found.server).await, Some(0), "saved and closed");
+    assert!(dir.join("world/level.dat").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn wait_up(rx: &mut mpsc::UnboundedReceiver<LogLine>) {
+    let up = async {
+        while let Some(l) = rx.recv().await {
+            if l.line.contains("Done (") {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(tokio::time::timeout(Duration::from_secs(240), up).await.unwrap_or(false), "the server never finished loading");
+}
+
+/// The server list ping of the game: a handshake asking for the status, then the request.
+async fn ping(port: u16) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let host = b"127.0.0.1";
+    let mut hello = vec![0x00, 0xff, 0x05, host.len() as u8];
+    hello.extend_from_slice(host);
+    hello.extend_from_slice(&port.to_be_bytes());
+    hello.push(1);
+    let mut out = vec![hello.len() as u8];
+    out.extend(hello);
+    out.extend([1, 0]);
+    s.write_all(&out).await.unwrap();
+    let mut answer = [0u8; 512];
+    let n = tokio::time::timeout(Duration::from_secs(10), s.read(&mut answer)).await.expect("no status answer").unwrap();
+    assert!(String::from_utf8_lossy(&answer[..n]).contains("1.21"), "not a Minecraft status answer");
+}

@@ -70,6 +70,10 @@ pub struct ServerInfo {
     pub backup_hours: u32,
     /// Set when this server is shared with friends.
     pub shared_id: Option<String>,
+    /// It was already running when this launcher opened.
+    pub resumed: bool,
+    /// It is up but no command reaches it: it can only be force stopped.
+    pub console_lost: bool,
 }
 
 #[derive(Default)]
@@ -101,6 +105,8 @@ pub(crate) struct Entry {
     pub(crate) lease: Option<crate::shared::Lease>,
     pub(crate) last_copy_ms: Option<u64>,
     pub(crate) copy_error: Option<String>,
+    /// Found running when the launcher opened.
+    resumed: bool,
 }
 
 /// Everything about running servers, keyed by server id.
@@ -173,14 +179,15 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         None => Vec::new(),
     };
     let pending_mods = pending_mods.into_iter().filter(|f| f.folder == "mods").map(|f| f.name).collect();
-    let (status, address) = {
+    let (status, address, resumed, console_lost) = {
         let sv = servers(app);
         let m = lock(&sv.inner);
         match m.get(&s.id) {
             Some(e) if active(&e.status) => {
-                (e.status.clone(), e.address.clone())
+                let lost = e.handle.as_ref().is_some_and(|h| h.is_running() && !h.controllable());
+                (e.status.clone(), e.address.clone(), e.resumed, lost)
             }
-            _ => ("stopped".to_string(), None),
+            _ => ("stopped".to_string(), None, false, false),
         }
     };
     let shared_id = crate::shared::link(app, &s.id).map(|l| l.shared_id);
@@ -201,6 +208,8 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         auto_restart: s.auto_restart,
         backup_hours: s.backup_hours,
         shared_id,
+        resumed,
+        console_lost,
     }
 }
 
@@ -351,6 +360,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     with_entry(app, id, |e| {
         e.handle = None;
         e.fatal = None;
+        e.resumed = false;
         e.name = server.name.clone();
         e.health = Health::default();
         e.saved = None;
@@ -474,6 +484,7 @@ fn adopt(app: &AppHandle, server: HostedServer, found: Attached, rx: mpsc::Unbou
         e.ready = was_ready;
         e.name = server.name.clone();
         e.started_ms = found.started_ms;
+        e.resumed = found.alive;
         // One that ended with no launcher open is not restarted now: it may be days old.
         e.requested = !found.alive;
         e.handle = Some(found.server.clone());
