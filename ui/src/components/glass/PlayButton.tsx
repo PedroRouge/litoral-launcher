@@ -97,7 +97,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </div>
         </div>
       ) : failed && advice ? (
-        <div className="play-fail" role="alert">
+        <div className="play-fail" role="alert" data-stale={clientBusy || undefined}>
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp4" title={status}>{status}</span>
           </p>

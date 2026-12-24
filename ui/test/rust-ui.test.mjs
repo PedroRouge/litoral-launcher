@@ -114,3 +114,18 @@ test("account refusal code", () => {
   assert.equal(needsLitoralAccount("rust_crashed"), false);
   assert.equal(needsLitoralAccount(null), false);
 });
+
+test("every Rust exit reason has its own actions (none falls to the Java help block)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/lib/types.ts", import.meta.url), "utf8");
+  const block = src.slice(src.indexOf("export type RustExitReason"));
+  const reasons = [...block.slice(0, block.indexOf(";")).matchAll(/"(rust_[a-z_]+)"/g)].map((m) => m[1]);
+  assert.ok(reasons.length >= 6);
+  for (const r of reasons) assert.ok(rustExitAdvice(r), `${r} has no advice`);
+});
+
+test("a backend detail joins the sentence without doubling it", async () => {
+  const { codeText } = await import("../src/lib/errorText.ts");
+  assert.equal(codeText("rust_spawn_failed", "", false), "The Rust client could not start.");
+  assert.equal(codeText("rust_spawn_failed", "os error 193.", false), "The Rust client could not start (os error 193).");
+});

@@ -146,6 +146,7 @@ const EXITS: Record<string, ExitFix[]> = {
   rust_spawn_failed: ["reinstall", "log"],
   rust_early_exit: ["log", "retry"],
   rust_crashed: ["log", "retry"],
+  rust_assets_download_failed: ["retry", "log"],
 };
 
 /** `GameExit.reason` -> advice; null for anything that is not a Rust client failure. */
@@ -155,7 +156,7 @@ export function rustExitAdvice(reason: string | undefined | null): RustExitAdvic
 }
 
 export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
-  log: ["Game log", "Registro"],
+  log: ["View console", "Ver consola"],
   reinstall: ["Reinstall client", "Reinstalar cliente"],
   vulkan: ["Update the graphics driver", "Actualizar el driver de video"],
   vcredist: ["Get the Visual C++ runtime", "Obtener el runtime de Visual C++"],

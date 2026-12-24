@@ -294,7 +294,7 @@ let mockInstances: Instance[] = [
 let mockTimers: number[] = [];
 let mockRunning: string | null = null;
 let mockLogs: GameLog[] = [
-  { line: "[launcher] Core ready. Offline profile active.", level: "info", ts: Date.now() },
+  { line: "[launcher] Core ready.", level: "info", ts: Date.now() },
 ];
 
 const clearMockTimers = () => {
@@ -629,10 +629,11 @@ const mockBackend = {
           const fail = mockRust.failureLines(failure);
           fail.forEach((l, idx) => at(idx * 450, () => pushLog(l, "error")));
           at(fail.length * 450 + 2000, () => {
-            pushLog("[launcher] Game exited with code 1", "error");
+            const code = mockRust.exitCode(failure);
+            pushLog(`[launcher] Game exited with code ${code > 255 ? `0x${code.toString(16).toUpperCase()}` : code}`, "error");
             mockRunning = null;
             setMockLanPort(null);
-            mockBus.emit<GameExit>("game-exit", { instanceId, code: 1, reason: failure });
+            mockBus.emit<GameExit>("game-exit", { instanceId, code, reason: failure });
           });
           return;
         }

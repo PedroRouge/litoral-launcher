@@ -188,6 +188,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => prefs.loadSettings());
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
+  const litoralRef = useRef<LitoralAccount | null>(null);
+  litoralRef.current = litoral;
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
   const [unreadBy, setUnreadBy] = useState<Record<string, number>>({});
   const chatUnread = Object.values(unreadBy).reduce((n, c) => n + c, 0);
@@ -543,7 +545,11 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const online = server !== undefined || useLitoralRef.current;
     // Rust instances play only with a Litoral account: say so here, with the way out on the Play screen.
     if (!online && instancesRef.current.find((i) => i.id === id)?.runtime === "rust") {
-      const text = codeText("rust_needs_litoral_account", "", languageRef.current === "es") ?? "";
+      const es = languageRef.current === "es";
+      // Signed in but playing as an offline user: say to switch, not to sign in again.
+      const text = litoralRef.current
+        ? tx(languageRef.current, "Switch to your Litoral account to play Rust instances.", "Cambiá a tu cuenta Litoral para jugar instancias Rust.")
+        : codeText("rust_needs_litoral_account", "", es) ?? "";
       setView("play");
       setSelectedId(id);
       setLaunchError({ instanceId: id, message: text, code: "rust_needs_litoral_account" });

@@ -2,6 +2,12 @@
 
 type Text = (detail: string) => [en: string, es: string];
 
+/** A backend detail as a trailing parenthesis, without doubled or lowercase sentences: "" when there is none. */
+const paren = (d: string): string => {
+  const t = d.trim().replace(/[.\s]+$/, "");
+  return t ? ` (${t})` : "";
+};
+
 const COPY: Record<string, Text> = {
   experimental_build: () => [
     "There is no stable build for that version yet. Allow experimental builds to continue.",
@@ -48,7 +54,7 @@ const COPY: Record<string, Text> = {
   rust_catalog_invalid: () => ["The Rust client list is not valid. Update the launcher and try again.", "La lista de clientes Rust no es válida. Actualizá el launcher y probá de nuevo."],
   rust_catalog_unreachable: () => ["The Rust client list could not be refreshed. Check your connection and try again.", "No se pudo actualizar la lista de clientes Rust. Revisá tu conexión y probá de nuevo."],
   rust_unknown_client: () => ["That Rust client does not exist. Pick one from the list.", "Ese cliente Rust no existe. Elegí uno de la lista."],
-  rust_version_unavailable: (d) => [`The Rust client cannot play that Minecraft version. ${d}`, `El cliente Rust no puede jugar esa versión de Minecraft. ${d}`],
+  rust_version_unavailable: (d) => [`The Rust client cannot play that Minecraft version${paren(d)}.`, `El cliente Rust no puede jugar esa versión de Minecraft${paren(d)}.`],
   rust_not_installed: () => ["The Rust client is not installed yet. Install it and try again.", "El cliente Rust todavía no está instalado. Instalalo y probá de nuevo."],
   rust_client_in_use: () => ["A game is running with this Rust client. Close it and try again.", "Hay un juego abierto con este cliente Rust. Cerralo y probá de nuevo."],
   rust_unsafe_path: () => ["The Rust client folder is not where it should be, so it was not touched. Tell us if it keeps happening.", "La carpeta del cliente Rust no está donde debería, así que no se tocó. Avisanos si sigue pasando."],
@@ -57,13 +63,13 @@ const COPY: Record<string, Text> = {
   rust_zip_unsafe: () => ["The downloaded file has an unsafe layout and was discarded.", "El archivo descargado tiene una estructura insegura y se descartó."],
   rust_download_too_large: () => ["The download is bigger than expected and was stopped.", "La descarga es más grande de lo esperado y se detuvo."],
   rust_missing_binary: () => ["The Rust client program is missing. Reinstall it (an antivirus may have removed it).", "Falta el programa del cliente Rust. Reinstalalo (puede que un antivirus lo haya quitado)."],
-  rust_spawn_failed: (d) => [`The Rust client could not start. ${d}`, `El cliente Rust no pudo iniciarse. ${d}`],
+  rust_spawn_failed: (d) => [`The Rust client could not start${paren(d)}.`, `El cliente Rust no pudo iniciarse${paren(d)}.`],
   rust_auth_server_invalid: () => ["The account server of your Litoral account is not safe to use with the Rust client.", "El servidor de tu cuenta Litoral no es seguro para usar con el cliente Rust."],
-  rust_account_invalid: (d) => [`Your Litoral session has an invalid value. Sign out and in again. ${d}`, `Tu sesión Litoral tiene un valor inválido. Cerrá sesión y volvé a entrar. ${d}`],
+  rust_account_invalid: (d) => [`Your Litoral session has an invalid value${paren(d)}. Sign out and in again.`, `Tu sesión Litoral tiene un valor inválido${paren(d)}. Cerrá sesión y volvé a entrar.`],
   rust_no_vulkan: () => ["Your graphics card or its driver does not offer Vulkan, which the Rust client needs. Update the graphics driver and try again.", "Tu placa de video o su driver no ofrece Vulkan, que el cliente Rust necesita. Actualizá el driver de video y probá de nuevo."],
   rust_missing_library: () => ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."],
-  rust_early_exit: () => ["The Rust client closed right after starting. Open the game log to see why.", "El cliente Rust se cerró apenas arrancó. Abrí el registro del juego para ver el motivo."],
-  rust_crashed: () => ["The Rust client stopped with an error. Open the game log to see why.", "El cliente Rust se detuvo con un error. Abrí el registro del juego para ver el motivo."],
+  rust_early_exit: () => ["The Rust client closed right after starting. Open the Console to see why.", "El cliente Rust se cerró apenas arrancó. Abrí la Consola para ver el motivo."],
+  rust_crashed: () => ["The Rust client stopped with an error. Open the Console to see why.", "El cliente Rust se detuvo con un error. Abrí la Consola para ver el motivo."],
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };
 
