@@ -29,14 +29,14 @@ beforeEach(async () => {
 let admin = "";
 async function user(name: string): Promise<string> {
   const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   admin ||= r.body.token;
   return r.body.token;
 }
 async function befriend(a: string, b: string, bName: string, aName: string) {
-  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName } });
-  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName } });
+  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
+  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName, over13: true } });
 }
 
 /** ana owns a community with beto in it; eve has an account and nothing to do with it. */
@@ -46,7 +46,7 @@ async function world() {
   const eve = await user("eve");
   await befriend(ana, beto, "beto", "ana");
   const made = (await api("POST", "/v1/communities", { token: ana, body: { name: "  Los   pibes " } })).body;
-  expect((await api("POST", `/v1/communities/${made.id}/invites`, { token: ana, body: { username: "beto" } })).status).toBe(201);
+  expect((await api("POST", `/v1/communities/${made.id}/invites`, { token: ana, body: { username: "beto", over13: true } })).status).toBe(201);
   expect((await api("POST", `/v1/communities/${made.id}/accept`, { token: beto })).status).toBe(200);
   return { ana, beto, eve, id: made.id as number, general: made.channelId as number };
 }
@@ -62,7 +62,7 @@ describe("communities", () => {
     await befriend(ana, beto, "beto", "ana");
     const made = (await api("POST", "/v1/communities", { token: ana, body: { name: "Los pibes" } })).body;
     await say(ana, made.channelId, "before beto");
-    await api("POST", `/v1/communities/${made.id}/invites`, { token: ana, body: { username: "beto" } });
+    await api("POST", `/v1/communities/${made.id}/invites`, { token: ana, body: { username: "beto", over13: true } });
     expect((await inbox(beto)).invites).toEqual([{ id: made.id, name: "Los pibes", from: "ana" }]);
     // invited is not inside yet
     expect((await api("GET", `/v1/communities/${made.id}`, { token: beto })).status).toBe(404);
@@ -121,7 +121,7 @@ describe("communities", () => {
     expect((await say(ana, general, "x", theirs)).body.error.code).toBe("bad_reply");
     expect((await api("POST", `/v1/channels/${general}/reactions`, { token: ana, body: { id: theirs, emoji: "👍" } })).status).toBe(404);
     // only accepted friends can be invited
-    expect((await api("POST", `/v1/communities/${other.id}/invites`, { token: eve, body: { username: "ana" } })).body.error.code).toBe("not_friends");
+    expect((await api("POST", `/v1/communities/${other.id}/invites`, { token: eve, body: { username: "ana", over13: true } })).body.error.code).toBe("not_friends");
   });
 
   it("creates, renames and deletes channels, keeping one", async () => {
@@ -141,7 +141,7 @@ describe("communities", () => {
   it("lets members leave and the owner expel, cutting access at once", async () => {
     const { ana, beto, eve, id, general } = await world();
     await befriend(beto, eve, "eve", "beto");
-    await api("POST", `/v1/communities/${id}/invites`, { token: beto, body: { username: "eve" } });
+    await api("POST", `/v1/communities/${id}/invites`, { token: beto, body: { username: "eve", over13: true } });
     expect((await api("POST", `/v1/communities/${id}/leave`, { token: ana })).body.error.code).toBe("owner_cannot_leave");
     expect((await api("DELETE", `/v1/communities/${id}/members/ana`, { token: ana })).body.error.code).toBe("self");
     expect((await api("DELETE", `/v1/communities/${id}/members/beto`, { token: ana })).status).toBe(200);
@@ -149,7 +149,7 @@ describe("communities", () => {
     expect((await say(beto, general, "sigo")).status).toBe(404);
     // the invitation beto had sent goes with him
     expect((await inbox(eve)).invites).toEqual([]);
-    await api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: "beto" } });
+    await api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: "beto", over13: true } });
     expect((await api("POST", `/v1/communities/${id}/decline`, { token: beto })).status).toBe(200);
     expect((await api("POST", `/v1/communities/${id}/accept`, { token: beto })).status).toBe(404);
   });
@@ -212,7 +212,7 @@ describe("communities", () => {
       const u = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at) VALUES (?1, ?1, 'x', 0)").bind(`p${i}`).run();
       await env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) VALUES (?, ?, 'member', 0, 0)").bind(id, u.meta.last_row_id).run();
     }
-    expect(ok(await burst(2, (i) => api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: ["eve", "cara"][i] } })))).toBe(1);
+    expect(ok(await burst(2, (i) => api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: ["eve", "cara"][i], over13: true } })))).toBe(1);
     expect(await n(`SELECT COUNT(*) AS n FROM community_members WHERE community_id = ${id}`)).toBe(LIMITS.members);
 
     // one membership left: of several invitations accepted at once, only one goes through

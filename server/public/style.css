@@ -285,3 +285,19 @@ progress::-moz-progress-bar { background: var(--lima); }
 @media (max-width: 420px) { .top-end:has(.menu-wrap) > .btn { display: none; } }
 .doc p + p, .doc ul { margin-top: 12px; }
 main [hidden] { display: none !important; }
+
+/* narrow screens and long unbroken text */
+main, main * { min-width: 0; }
+main :where(p, li, h1, h2, h3, small, b, span, a, dd, label) { overflow-wrap: anywhere; }
+.agree { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); cursor: pointer; }
+.agree input { width: 22px; height: 22px; flex: none; accent-color: var(--lima); }
+@media (max-width: 760px) {
+  .acct-nav { display: flex; flex-wrap: wrap; overflow: visible; }
+  .btn, .btn-sm, .t-tab, .navlink, .menu a, .menu button, .sub-nav a, .band button, .acct-nav a, .radio label, .brand, footer a, .linkish,
+  :where(main button:not(.t-tab):not(.btn)), :where(.ask) button { min-height: 44px; }
+  .navlink, .brand, footer a, .linkish, .acct-nav a { display: inline-flex; align-items: center; }
+  .t-tab { height: 44px; }
+  .brand, .avatar-sm { min-width: 44px; }
+  .avatar-sm { height: 44px; }
+}
+.skip { min-height: 44px; }

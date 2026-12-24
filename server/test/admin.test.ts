@@ -21,13 +21,13 @@ beforeEach(async () => {
 
 async function user(name: string): Promise<string> {
   const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   admin ||= r.body.token;
   return r.body.token;
 }
 const gameToken = async (name: string) =>
-  (await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: name, password: "correct-horse" } })).body.accessToken as string;
+  (await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: name, password: "correct-horse", over13: true } })).body.accessToken as string;
 const set = (body: unknown) => api("PATCH", "/v1/admin/settings", { token: admin, body });
 
 describe("admin only", () => {
@@ -63,10 +63,10 @@ describe("sanctions", () => {
     for (const [method, path] of [["GET", "/v1/calls"], ["GET", "/v1/shared"], ["GET", "/v1/messages/unread"], ["POST", "/v1/relay/ticket"], ["PUT", "/v1/presence"], ["POST", "/v1/voice/1/token"], ["POST", "/v1/game-invites"]] as const) {
       expect((await api(method, path, { token: game })).status, path).toBe(403);
     }
-    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "correct-horse" } })).body.error.code).toBe("account_suspended");
+    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "correct-horse", over13: true } })).body.error.code).toBe("account_suspended");
     // A wrong password says nothing about the sanction.
-    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "wrong-wrong-1" } })).body.error.code).toBe("bad_credentials");
-    const ygg = await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "troll", password: "correct-horse" } });
+    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "wrong-wrong-1", over13: true } })).body.error.code).toBe("bad_credentials");
+    const ygg = await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "troll", password: "correct-horse", over13: true } });
     expect(ygg.status).toBe(403);
     expect(ygg.body.errorMessage).toContain("Insultos");
     expect((await api("POST", "/yggdrasil/authserver/refresh", { body: { accessToken: game } })).status).toBe(403);
@@ -83,8 +83,8 @@ describe("sanctions", () => {
     expect((await api("POST", "/v1/admin/users/root/block", { token: admin, body: { reason: "x" } })).body.error.code).toBe("self");
     await api("PUT", "/v1/admin/users/other/role", { token: admin, body: { admin: false } });
     await api("POST", "/v1/admin/users/other/block", { token: admin, body: { reason: "x" } });
-    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "nope-nope-1" } })).status).toBe(401);
-    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "correct-horse" } })).status).toBe(200);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "nope-nope-1", over13: true } })).status).toBe(401);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "correct-horse", over13: true } })).status).toBe(200);
   });
 
   it("keeps a sanctioned name and email taken after the account is deleted", async () => {
@@ -92,9 +92,9 @@ describe("sanctions", () => {
     await user("troll");
     await env.DB.prepare("UPDATE users SET email = 'troll@example.com' WHERE username_lower = 'troll'").run();
     await api("POST", "/v1/admin/users/troll/block", { token: admin, body: { reason: "x", days: 2 } });
-    expect((await api("POST", "/v1/account/delete", { body: { username: "troll", password: "correct-horse" } })).status).toBe(200);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "troll", password: "correct-horse", over13: true } })).status).toBe(200);
     const invite = (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0];
-    const join = (username: string, email?: string) => api("POST", "/v1/register", { body: { username, password: "correct-horse", email, invite } });
+    const join = (username: string, email?: string) => api("POST", "/v1/register", { body: { username, password: "correct-horse", email, invite, over13: true } });
     expect((await join("Troll")).body.error.code).toBe("identity_blocked");
     expect((await join("another", "TROLL@example.com")).body.error.code).toBe("identity_blocked");
     await env.DB.prepare("UPDATE banned_identities SET until = 1").run();
@@ -120,7 +120,7 @@ describe("sanctions", () => {
 
 describe("password reset by an admin", () => {
   const reset = (name: string) => api("POST", `/v1/admin/users/${name}/reset-password`, { token: admin });
-  const login = (username: string, password: string) => api("POST", "/v1/login", { body: { username, password } });
+  const login = (username: string, password: string) => api("POST", "/v1/login", { body: { username, password, over13: true } });
 
   it("only lets the temporary password be changed, and keeps telling the owner", async () => {
     await user("root");
@@ -134,8 +134,8 @@ describe("password reset by an admin", () => {
     for (const [method, path] of [["GET", "/v1/friends"], ["GET", "/v1/messages/unread"], ["GET", "/v1/messages?with=root"], ["GET", "/v1/files/1"], ["GET", "/v1/shared"], ["PATCH", "/v1/me"], ["DELETE", "/v1/me"], ["GET", "/v1/skin"]] as const) {
       expect((await api(method, path, { token: entered.token })).body.error?.code, path).toBe("password_change_required");
     }
-    expect((await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "maria", password: temp } })).status).toBe(403);
-    expect((await api("POST", "/v1/account/delete", { body: { username: "maria", password: temp } })).status).toBe(403);
+    expect((await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "maria", password: temp, over13: true } })).status).toBe(403);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "maria", password: temp, over13: true } })).status).toBe(403);
     const change = (newPassword: string) => api("POST", "/v1/me/password", { token: entered.token, body: { password: temp, newPassword } });
     expect((await change(temp)).body.error.code).toBe("bad_password");
     const fresh = (await change("my-own-password")).body.token;
@@ -168,11 +168,11 @@ describe("password reset by an admin", () => {
   it("hides earlier private messages and files from the reset account only", async () => {
     const root = await user("root");
     const maria = await user("maria");
-    await api("POST", "/v1/friends/requests", { token: root, body: { username: "maria" } });
+    await api("POST", "/v1/friends/requests", { token: root, body: { username: "maria", over13: true } });
     const request = (await api("GET", "/v1/friends", { token: maria })).body.incoming[0].id;
     await api("POST", `/v1/friends/requests/${request}/accept`, { token: maria });
-    const old = (await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "secreto" } })).body.id;
-    await api("POST", "/v1/messages/reactions", { token: root, body: { username: "maria", id: old, emoji: "👍" } });
+    const old = (await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "secreto", over13: true } })).body.id;
+    await api("POST", "/v1/messages/reactions", { token: root, body: { username: "maria", id: old, emoji: "👍", over13: true } });
     const ids = await env.DB.prepare("SELECT a.id AS root, b.id AS maria FROM users a, users b WHERE a.username_lower = 'root' AND b.username_lower = 'maria'").first<{ root: number; maria: number }>();
     await env.DB.prepare("INSERT INTO attachments (id, owner_id, peer_id, path, name, mime, size, created_at) VALUES (1, ?, ?, 'p', 'f.png', 'image/png', 1, ?)").bind(ids!.root, ids!.maria, Math.floor(Date.now() / 1000)).run();
     const temp = (await reset("maria")).body.temporaryPassword as string;
@@ -182,13 +182,13 @@ describe("password reset by an admin", () => {
     expect([seen.messages, seen.reactions]).toEqual([[], []]);
     expect((await api("GET", "/v1/messages/unread", { token: fresh })).body.unread).toEqual([]);
     expect((await api("GET", "/v1/files/1", { token: fresh })).body.error.code).toBe("file_gone");
-    expect((await api("POST", "/v1/messages/reactions", { token: fresh, body: { username: "root", id: old, emoji: "👍" } })).status).toBe(404);
-    expect((await api("POST", "/v1/messages", { token: fresh, body: { username: "root", text: "x", replyTo: old } })).body.error.code).toBe("bad_reply");
+    expect((await api("POST", "/v1/messages/reactions", { token: fresh, body: { username: "root", id: old, emoji: "👍", over13: true } })).status).toBe(404);
+    expect((await api("POST", "/v1/messages", { token: fresh, body: { username: "root", text: "x", replyTo: old, over13: true } })).body.error.code).toBe("bad_reply");
     expect((await api("GET", "/v1/messages?with=maria", { token: root })).body.messages.map((m: any) => m.text)).toEqual(["secreto"]);
     // Sent afterwards: visible. The reset is moved back so both are not in the same second.
     await env.DB.prepare("UPDATE messages SET created_at = created_at - 20").run();
     await env.DB.prepare("UPDATE users SET password_reset_at = password_reset_at - 10 WHERE username_lower = 'maria'").run();
-    await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "nuevo" } });
+    await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "nuevo", over13: true } });
     expect((await api("GET", "/v1/messages?with=root", { token: fresh })).body.messages.map((m: any) => m.text)).toEqual(["nuevo"]);
   });
 
@@ -205,7 +205,7 @@ describe("password reset by an admin", () => {
 describe("settings", () => {
   it("opens and closes registration without a deploy", async () => {
     await user("root");
-    const join = (name: string) => api("POST", "/v1/register", { body: { username: name, password: "correct-horse" } });
+    const join = (name: string) => api("POST", "/v1/register", { body: { username: name, password: "correct-horse", over13: true } });
     expect((await join("free1")).status).toBe(403);
     await set({ registrationOpen: true });
     expect((await join("free2")).status).toBe(201);

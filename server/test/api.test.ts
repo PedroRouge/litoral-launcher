@@ -20,7 +20,7 @@ export async function mkInvite(): Promise<string> {
 }
 
 async function signup(username: string, password = "correct-horse") {
-  const r = await api("POST", "/v1/register", { body: { username, password, invite: await mkInvite() } });
+  const r = await api("POST", "/v1/register", { body: { username, password, invite: await mkInvite(), over13: true } });
   expect(r.status).toBe(201);
   return r.body.token as string;
 }
@@ -40,7 +40,7 @@ beforeEach(async () => {
 
 describe("accounts", () => {
   it("registers, returns a token and never exposes the hash", async () => {
-    const r = await api("POST", "/v1/register", { body: { username: "Steve_01", password: "correct-horse", invite: await mkInvite() } });
+    const r = await api("POST", "/v1/register", { body: { username: "Steve_01", password: "correct-horse", invite: await mkInvite(), over13: true } });
     expect(r.status).toBe(201);
     expect(r.body.user.username).toBe("Steve_01");
     expect(JSON.stringify(r.body)).not.toContain("pbkdf2");
@@ -58,23 +58,23 @@ describe("accounts", () => {
 
   it("rejects bad usernames and short passwords", async () => {
     for (const username of ["ab", "has space", "waytoolongusername1", "emoji😀", "a-b"]) {
-      expect((await api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: await mkInvite() } })).body.error.code).toBe("bad_username");
+      expect((await api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: await mkInvite(), over13: true } })).body.error.code).toBe("bad_username");
     }
-    expect((await api("POST", "/v1/register", { body: { username: "okname", password: "short", invite: await mkInvite() } })).body.error.code).toBe("bad_password");
+    expect((await api("POST", "/v1/register", { body: { username: "okname", password: "short", invite: await mkInvite(), over13: true } })).body.error.code).toBe("bad_password");
   });
 
   it("treats usernames as case-insensitive and unique", async () => {
     await signup("Alice");
-    const r = await api("POST", "/v1/register", { body: { username: "aLiCe", password: "correct-horse", invite: await mkInvite() } });
+    const r = await api("POST", "/v1/register", { body: { username: "aLiCe", password: "correct-horse", invite: await mkInvite(), over13: true } });
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe("username_taken");
   });
 
   it("logs in case-insensitively and refuses a wrong password with the same error as an unknown user", async () => {
     await signup("Alice");
-    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "correct-horse" } })).status).toBe(200);
-    const wrong = await api("POST", "/v1/login", { body: { username: "alice", password: "nope-nope-nope" } });
-    const ghost = await api("POST", "/v1/login", { body: { username: "nobody", password: "nope-nope-nope" } });
+    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "correct-horse", over13: true } })).status).toBe(200);
+    const wrong = await api("POST", "/v1/login", { body: { username: "alice", password: "nope-nope-nope", over13: true } });
+    const ghost = await api("POST", "/v1/login", { body: { username: "nobody", password: "nope-nope-nope", over13: true } });
     expect(wrong.status).toBe(401);
     expect(ghost.status).toBe(401);
     expect(wrong.body).toEqual(ghost.body);
@@ -83,14 +83,14 @@ describe("accounts", () => {
   it("rate limits login attempts per IP", async () => {
     await signup("alice");
     const ip = "203.0.113.9";
-    for (let i = 0; i < 10; i++) await api("POST", "/v1/login", { ip, body: { username: "alice", password: "wrong-wrong" } });
-    expect((await api("POST", "/v1/login", { ip, body: { username: "alice", password: "correct-horse" } })).status).toBe(429);
+    for (let i = 0; i < 10; i++) await api("POST", "/v1/login", { ip, body: { username: "alice", password: "wrong-wrong", over13: true } });
+    expect((await api("POST", "/v1/login", { ip, body: { username: "alice", password: "correct-horse", over13: true } })).status).toBe(429);
   });
 
   it("rate limits registrations per IP", async () => {
     const ip = "203.0.113.50";
-    for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/register", { ip, body: { username: `user${i}abc`, password: "correct-horse", invite: await mkInvite() } })).status).toBe(201);
-    expect((await api("POST", "/v1/register", { ip, body: { username: "user_six", password: "correct-horse", invite: await mkInvite() } })).status).toBe(429);
+    for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/register", { ip, body: { username: `user${i}abc`, password: "correct-horse", invite: await mkInvite(), over13: true } })).status).toBe(201);
+    expect((await api("POST", "/v1/register", { ip, body: { username: "user_six", password: "correct-horse", invite: await mkInvite(), over13: true } })).status).toBe(429);
   });
 
   it("requires a valid, unexpired token", async () => {
@@ -113,8 +113,8 @@ describe("accounts", () => {
     expect(r.status).toBe(200);
     expect((await api("GET", "/v1/me", { token: old })).status).toBe(401);
     expect((await api("GET", "/v1/me", { token: r.body.token })).status).toBe(200);
-    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "battery-staple" } })).status).toBe(200);
-    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "correct-horse" } })).status).toBe(401);
+    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "battery-staple", over13: true } })).status).toBe(200);
+    expect((await api("POST", "/v1/login", { body: { username: "alice", password: "correct-horse", over13: true } })).status).toBe(401);
   });
 
   it("refuses a password change with the wrong current password", async () => {
@@ -125,12 +125,12 @@ describe("accounts", () => {
   it("deletes an account together with its sessions and friendships", async () => {
     const a = await signup("alice");
     const b = await signup("bobby");
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } });
     expect((await api("DELETE", "/v1/me", { token: a, body: { password: "wrong-wrong" } })).status).toBe(401);
     expect((await api("DELETE", "/v1/me", { token: a, body: { password: "correct-horse" } })).status).toBe(200);
     expect((await api("GET", "/v1/me", { token: a })).status).toBe(401);
     expect((await api("GET", "/v1/friends", { token: b })).body.incoming).toEqual([]);
-    expect((await api("POST", "/v1/register", { body: { username: "alice", password: "correct-horse", invite: await mkInvite() } })).status).toBe(201);
+    expect((await api("POST", "/v1/register", { body: { username: "alice", password: "correct-horse", invite: await mkInvite(), over13: true } })).status).toBe(201);
   });
 
   it("rejects malformed JSON and unknown routes", async () => {
@@ -145,7 +145,7 @@ describe("friends", () => {
   it("runs the full request -> accept flow", async () => {
     const a = await signup("alice");
     const b = await signup("bobby");
-    const req = await api("POST", "/v1/friends/requests", { token: a, body: { username: "BOBBY" } });
+    const req = await api("POST", "/v1/friends/requests", { token: a, body: { username: "BOBBY", over13: true } });
     expect(req.status).toBe(201);
     expect(req.body.status).toBe("pending");
 
@@ -169,7 +169,7 @@ describe("friends", () => {
     const a = await signup("alice");
     const b = await signup("bobby");
     const c = await signup("carol");
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } });
     const id = (await api("GET", "/v1/friends", { token: b })).body.incoming[0].id;
     expect((await api("POST", `/v1/friends/requests/${id}/accept`, { token: a })).status).toBe(404);
     expect((await api("POST", `/v1/friends/requests/${id}/accept`, { token: c })).status).toBe(404);
@@ -181,8 +181,8 @@ describe("friends", () => {
   it("accepts automatically when both sides ask each other", async () => {
     const a = await signup("alice");
     const b = await signup("bobby");
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } });
-    const back = await api("POST", "/v1/friends/requests", { token: b, body: { username: "alice" } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } });
+    const back = await api("POST", "/v1/friends/requests", { token: b, body: { username: "alice", over13: true } });
     expect(back.body.status).toBe("accepted");
     expect((await api("GET", "/v1/friends", { token: a })).body.friends).toHaveLength(1);
   });
@@ -190,33 +190,33 @@ describe("friends", () => {
   it("refuses duplicates, self-requests and unknown users", async () => {
     const a = await signup("alice");
     const b = await signup("bobby");
-    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "alice" } })).body.error.code).toBe("self");
-    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "ghost" } })).status).toBe(404);
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } });
-    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } })).body.error.code).toBe("already_requested");
+    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "alice", over13: true } })).body.error.code).toBe("self");
+    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "ghost", over13: true } })).status).toBe(404);
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } });
+    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } })).body.error.code).toBe("already_requested");
     const id = (await api("GET", "/v1/friends", { token: b })).body.incoming[0].id;
     await api("POST", `/v1/friends/requests/${id}/accept`, { token: b });
-    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } })).body.error.code).toBe("already_friends");
+    expect((await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } })).body.error.code).toBe("already_friends");
   });
 
   it("removes a friend for both sides and cancels a pending request", async () => {
     const a = await signup("alice");
     const b = await signup("bobby");
     const c = await signup("carol");
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby" } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "bobby", over13: true } });
     const id = (await api("GET", "/v1/friends", { token: b })).body.incoming[0].id;
     await api("POST", `/v1/friends/requests/${id}/accept`, { token: b });
     expect((await api("DELETE", "/v1/friends/alice", { token: b })).status).toBe(200);
     expect((await api("GET", "/v1/friends", { token: a })).body.friends).toEqual([]);
     expect((await api("DELETE", "/v1/friends/alice", { token: b })).status).toBe(404);
 
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: "carol" } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: "carol", over13: true } });
     expect((await api("DELETE", "/v1/friends/carol", { token: a })).status).toBe(200);
     expect((await api("GET", "/v1/friends", { token: c })).body.incoming).toEqual([]);
   });
 
   async function befriend(a: string, b: string, bName: string) {
-    await api("POST", "/v1/friends/requests", { token: a, body: { username: bName } });
+    await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
     const id = (await api("GET", "/v1/friends", { token: b })).body.incoming[0].id;
     await api("POST", `/v1/friends/requests/${id}/accept`, { token: b });
   }
@@ -251,5 +251,14 @@ describe("friends", () => {
     expect((await api("PUT", "/v1/presence", { token: a, body: { activity: "hi\u0007there" } })).status).toBe(200);
     const row = await env.DB.prepare("SELECT activity FROM users WHERE username = 'alice'").first<{ activity: string }>();
     expect(row!.activity).toBe("hithere");
+  });
+});
+
+describe("age confirmation", () => {
+  it("refuses a sign-up that does not confirm being over 13", async () => {
+    for (const over13 of [undefined, false, "true"]) {
+      const r = await api("POST", "/v1/register", { body: { username: "tooyoung", password: "correct-horse", invite: await mkInvite(), over13 } });
+      expect(r.body.error.code).toBe("age_required");
+    }
   });
 });

@@ -22,7 +22,7 @@ async function signup(name: string): Promise<{ token: string; id: number }> {
     new Request("https://api.test/v1/register", {
       method: "POST",
       headers: { "content-type": "application/json", "cf-connecting-ip": `10.8.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` },
-      body: JSON.stringify({ username: name, password: "correct-horse", invite: await mkInvite() }),
+      body: JSON.stringify({ username: name, password: "correct-horse", invite: await mkInvite(), over13: true }),
     }),
     env,
   );

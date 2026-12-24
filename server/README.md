@@ -46,7 +46,7 @@ Sessions are random tokens and only their SHA-256 is stored.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| POST | `/v1/register` | `{username, password, invite, email?}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). 5 per hour per IP |
+| POST | `/v1/register` | `{username, password, invite, email?, over13: true}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). `over13` must be `true` (else `400 age_required`); not stored. Only the website signs up. 5 per hour per IP |
 | POST | `/v1/login` | `{username, password}` | 10 per minute per IP. Same error for unknown user and wrong password |
 | POST | `/v1/logout` | | Ends this session |
 | GET | `/v1/me` | | |

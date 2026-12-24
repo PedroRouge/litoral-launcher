@@ -42,7 +42,7 @@ async function api(method, path, { body, raw } = {}) {
   if (!res.ok) {
     if (res.status === 401 && token && path !== "/v1/login") { setToken(null); skinInfo = undefined; render(); }
     const e = data?.error ?? {};
-    const failure = new Error(explain(e) || e.message || `Error ${res.status}`);
+    const failure = new Error(explain(e) || `No se pudo completar la acción (error ${res.status}).`);
     failure.code = e.code;
     throw failure;
   }
@@ -55,8 +55,57 @@ function explain(e) {
   if (e.code === "account_suspended") return `Tu cuenta está suspendida hasta el ${new Date(e.until * 1000).toLocaleString("es", { dateStyle: "long", timeStyle: "short" })}. Motivo: ${e.reason ?? "no se indicó"}.`;
   if (e.code === "temp_password_expired") return "La contraseña temporal venció. Pedile una nueva a un administrador.";
   if (e.code === "password_change_required") return "Primero cambiá tu contraseña temporal.";
-  return "";
+  if (e.code === "bad_setting") {
+    if (/minVersion/.test(e.message)) return "La versión mínima se escribe así: 1.2.3.";
+    if (/notice|level|hours/.test(e.message)) return "El aviso es texto simple de 1 a 200 caracteres y dura de 1 a 720 horas.";
+    return "Ese valor está fuera del rango permitido.";
+  }
+  return ERRORS[e.code] ?? "";
 }
+
+/** The server answers in English; this is what people read, by error code. */
+const ERRORS = {
+  age_required: "Para crear la cuenta tenés que confirmar que sos mayor de 13 años.",
+  bad_address: "Esa dirección de servidor no es válida.",
+  bad_count: "Podés crear de 1 a 20 invitaciones por vez.",
+  bad_days: "Los días están fuera del rango permitido.",
+  bad_credentials: "Usuario o contraseña incorrectos.",
+  bad_email: "Ese email no parece correcto.",
+  bad_invite: "El código de invitación no es válido, ya se usó o venció.",
+  bad_json: "El pedido llegó mal formado. Recargá la página y probá de nuevo.",
+  bad_link: "El enlace tiene que empezar con https:// y tener hasta 300 caracteres.",
+  bad_name: "Ese nombre no es válido.",
+  bad_news: "El título y el texto son obligatorios, sin HTML y sin pasarse del largo.",
+  bad_password: "La contraseña tiene que tener de 8 a 128 caracteres.",
+  bad_reason: "Escribí un motivo de 1 a 200 caracteres: la persona lo va a leer.",
+  bad_request: "El pedido no es válido.",
+  bad_skin: "Ese archivo no es una skin válida.",
+  bad_skin_size: "La skin tiene que ser de 64×64 o 64×32 píxeles.",
+  bad_username: "El usuario lleva de 3 a 16 letras, números o guion bajo.",
+  cf_unavailable: "El catálogo no está disponible ahora.",
+  feature_disabled: "Un administrador apagó esta función por ahora.",
+  files_unavailable: "El almacenamiento de archivos no está configurado.",
+  forbidden: "Solo administradores.",
+  identity_blocked: "Ese usuario o email no se puede usar.",
+  is_owner: "No se puede sacar al dueño. Borrá la comunidad.",
+  last_admin: "Sos el único administrador. Antes de borrar la cuenta, nombrá a otro.",
+  not_blocked: "Esa cuenta no está sancionada.",
+  not_found: "Eso ya no existe.",
+  not_member: "Esa persona no está en la comunidad.",
+  rate_limited: "Demasiados intentos. Esperá un momento y probá de nuevo.",
+  self: "No podés hacer eso sobre tu propia cuenta.",
+  setup_code: "El código de instalación es incorrecto o no está configurado.",
+  storage_failed: "Falló el almacenamiento. Probá de nuevo.",
+  storage_full: "El almacenamiento está lleno.",
+  target_blocked: "Esa cuenta está sancionada.",
+  target_is_admin: "Esa cuenta es o fue administradora: primero hay que quitarle el rol, y su contraseña no se puede restablecer.",
+  too_large: "El contenido es demasiado grande.",
+  unauthorized: "Tu sesión venció. Entrá de nuevo.",
+  user_not_found: "No hay ningún usuario con ese nombre.",
+  username_taken: "Ese usuario ya está en uso.",
+  name_taken: "Ese nombre ya está en uso.",
+  update_required: "Actualizá el launcher para continuar.",
+};
 
 function setToken(t) {
   token = t;
@@ -184,6 +233,7 @@ function authView(initial) {
     const pass = h("input", { type: "password", name: "password", autocomplete: mode === "login" ? "current-password" : "new-password", required: true, minlength: mode === "login" ? 1 : 8, maxlength: 128 });
     const invite = h("input", { type: "text", name: "invite", autocomplete: "off", placeholder: "Si no tenés uno, dejalo vacío" });
     const email = h("input", { type: "email", name: "email", autocomplete: "email", placeholder: "opcional" });
+    const over13 = h("input", { type: "checkbox", name: "over13", required: true });
     const submit = h("button", { class: "btn btn-lime", type: "submit" }, mode === "login" ? "Entrar" : "Crear cuenta");
     const extra = h("div", {});
     const form = h("form", {
@@ -192,7 +242,7 @@ function authView(initial) {
         err.textContent = ""; extra.replaceChildren(); submit.disabled = true;
         try {
           const body = { username: user.value, password: pass.value };
-          if (mode === "register") { body.invite = invite.value; if (email.value) body.email = email.value; }
+          if (mode === "register") { body.over13 = over13.checked; body.invite = invite.value; if (email.value) body.email = email.value; }
           const r = await api("POST", mode === "login" ? "/v1/login" : "/v1/register", { body });
           setToken(r.token); skinInfo = undefined; location.hash = "#/cuenta"; await render();
         } catch (ex) {
@@ -203,7 +253,7 @@ function authView(initial) {
     },
       h("label", {}, "Usuario", user),
       h("label", {}, "Contraseña", pass),
-      mode === "register" ? [h("label", {}, status?.registrationOpen === false ? "Código de invitación (el registro está cerrado)" : "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
+      mode === "register" ? [h("label", {}, status?.registrationOpen === false ? "Código de invitación (el registro está cerrado)" : "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email), h("label", { class: "agree" }, over13, "Soy mayor de 13 años")] : null,
       err, submit, extra,
       mode === "register" ? h("p", { class: "muted small" }, "Al crear la cuenta aceptás las ", h("a", { href: "/terms" }, "reglas de uso"), " y la ", h("a", { href: "/privacy" }, "política de privacidad"), ".") : null);
     const tab = (m, label) => h("button", { type: "button", role: "tab", class: "t-tab", "aria-selected": String(mode === m), onclick: () => { mode = m; draw(); } }, label);

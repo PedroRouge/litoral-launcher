@@ -15,6 +15,30 @@ const ACTIONS = {
   "news.create": "Publicó una novedad", "news.update": "Editó una novedad", "news.delete": "Borró una novedad", "storage.cleanup": "Limpió el almacenamiento",
 };
 
+const NOT_MEASURED = {
+  "Workers requests per day (Cloudflare dashboard)": "Pedidos diarios al servidor (se ven en el panel de Cloudflare)",
+  "D1 rows read and written per day (Cloudflare dashboard)": "Filas leídas y escritas por día en la base (panel de Cloudflare)",
+  "Download traffic of chat files and skins (Supabase dashboard)": "Tráfico de descarga de archivos y skins (panel de Supabase)",
+  "Voice relay minutes (LiveKit dashboard)": "Minutos de voz retransmitida (panel de LiveKit)",
+  "Players without an account and offline play": "Jugadores sin cuenta y partidas sin conexión",
+};
+const bytes = (n) => (Number(n) ? size(Number(n)) : "0 KB");
+const onOff = (v) => (v === "true" ? "encendido" : "apagado");
+const DETAIL = {
+  count: (v) => `invitaciones: ${v}`, days: (v) => `días: ${v}`, ban: () => "bloqueo permanente",
+  registrationOpen: (v) => `registro ${v === "true" ? "abierto" : "cerrado"}`,
+  voice: (v) => `voz: ${onOff(v)}`, sharing: (v) => `servidores compartidos: ${onOff(v)}`, uploads: (v) => `archivos en el chat: ${onOff(v)}`, communities: (v) => `comunidades: ${onOff(v)}`,
+  maxFileBytes: (v) => `archivo de chat más grande: ${bytes(v)}`, maxWorldBytes: (v) => `mundo compartido más grande: ${bytes(v)}`,
+  communitiesOwned: (v) => `comunidades propias por cuenta: ${v}`, communitiesJoined: (v) => `comunidades por cuenta: ${v}`,
+  minVersion: (v) => (v === "null" ? "sin versión mínima" : `versión mínima: ${v}`),
+  notice: (v) => (v === "cleared" ? "aviso quitado" : "aviso publicado"),
+  userId: (v) => `miembro n.º ${v}`, chat: (v) => `chat liberado: ${bytes(v)}`, worlds: (v) => `mundos liberados: ${bytes(v)}`,
+};
+/** The record stores compact English pairs; show them as words. */
+const readable = (detail) => detail.split(" ").map((part) => {
+  const [key, value] = part.split("=");
+  return DETAIL[key]?.(value) ?? part;
+}).join(" · ");
 const day = (s) => (s ? new Date(s * 1000).toLocaleDateString("es") : "nunca");
 const when = (s) => new Date(s * 1000).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
 const size = (b) => (b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`);
@@ -198,7 +222,7 @@ const usoView = () => loader(() => api("GET", "/v1/admin/usage"), (u, reload) =>
       h("div", { class: "row" }, btn("Actualizar", () => reload()))),
     card("Cuotas", quota("Base de datos", u.quotas.databaseBytes, true), quota("Archivos de chat", u.quotas.chatFileBytes, true), quota("Mundos compartidos", u.quotas.worldFileBytes, true),
       quota("Descarga de mundos este mes", u.quotas.worldDownloadBytesMonth, true), quota("Búsquedas en el catálogo hoy", u.quotas.catalogRequestsDay, false)),
-    card("No se mide", h("ul", { class: "plain" }, u.notMeasured.map((t) => h("li", { class: "muted small" }, t)))),
+    card("No se mide", h("ul", { class: "plain" }, u.notMeasured.map((t) => h("li", { class: "muted small" }, NOT_MEASURED[t] ?? "Otra métrica fuera de este panel")))),
   ];
 });
 
@@ -288,7 +312,7 @@ const accionesView = () => {
     if (!before) list.replaceChildren();
     list.append(...entries.map((a) => h("li", {},
       h("div", { class: "line" }, h("span", { class: "grow" }, h("b", {}, a.actor ?? "Cuenta borrada"), ` ${(ACTIONS[a.action] ?? a.action).toLowerCase()}`, a.targetType === "user" ? `: ${a.targetUser ?? "cuenta borrada"}` : ""), h("small", { class: "muted" }, when(a.at))),
-      a.detail ? h("small", { class: "muted" }, a.detail) : null)));
+      a.detail ? h("small", { class: "muted" }, readable(a.detail)) : null)));
     if (!before && !entries.length) list.append(h("li", {}, empty("Sin acciones todavía")));
     before = entries.at(-1)?.id ?? before;
     more.hidden = entries.length < 100;

@@ -921,3 +921,18 @@ html[data-idle] .nav-dot, html[data-idle] .play-status i { animation: none; }
 .srv-gate .srv-gate-hold { color: var(--warn); }
 .srv-gate-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .comm-off { font-size: 12px; color: var(--warn); padding: 0 8px 4px; }
+
+/* The account stays whole when notices take height: the list of views gives way, never the profile. */
+.sidebar { min-height: 0; }
+.sidebar .nav { min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.sidebar-logo, .sidebar .profile-wrap, .sidebar .dl-side { flex: none; }
+.sidebar .nav-item { flex: none; }
+@media (max-height: 640px) {
+  .sidebar { padding-top: 6px; padding-bottom: 8px; }
+  .sidebar .sidebar-logo { padding: 0 6px 6px 14px; }
+  .sidebar .sidebar-logo img { width: 22px; height: 25px; }
+  .sidebar .nav { gap: 1px; }
+  .sidebar .nav-item { height: 30px; }
+  .sidebar .profile { padding: 5px 8px; }
+  .srv-band { padding-top: 4px; padding-bottom: 4px; }
+}

@@ -52,6 +52,8 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const password = parsePassword(body.password);
   const email = parseEmail(body.email);
   const invite = typeof body.invite === "string" ? body.invite.trim().toUpperCase() : "";
+  // A yes or no only: no birth date is asked for or stored. Accounts are created on the website, never by the launcher.
+  if (body.over13 !== true) throw new ApiError(400, "age_required", "You have to confirm that you are over 13.");
   const lower = username.toLowerCase();
   await requireIdentityFree(env, lower, email);
   const open = (await settings(env)).registrationOpen;

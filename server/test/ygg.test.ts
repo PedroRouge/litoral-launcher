@@ -27,13 +27,13 @@ async function newUser(name = "steve", password = "correct-horse") {
     invite = `INV${name}`.toUpperCase();
     await env.DB.prepare("INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?, 0, 1, 9999999999)").bind(invite).run();
   }
-  const r = await call("POST", "/v1/register", { body: { username: name, password, invite } });
+  const r = await call("POST", "/v1/register", { body: { username: name, password, invite, over13: true } });
   expect(r.status).toBe(201);
   return r.body.token as string;
 }
 
 const login = async (username = "steve", password = "correct-horse", extra: object = {}) =>
-  ygg("POST", "/authserver/authenticate", { body: { username, password, agent: { name: "Minecraft", version: 1 }, ...extra } });
+  ygg("POST", "/authserver/authenticate", { body: { username, password, agent: { name: "Minecraft", version: 1, over13: true }, ...extra } });
 
 function decodeTextures(prop: { value: string }) {
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(prop.value), (c) => c.charCodeAt(0))));
@@ -136,8 +136,8 @@ describe("authserver", () => {
     expect((await ygg("POST", "/authserver/validate", { body: { accessToken: tokens[10] } })).status).toBe(403);
     await env.DB.prepare("DELETE FROM rate_limits").run();
     const fresh = (await login()).body.accessToken;
-    expect((await ygg("POST", "/authserver/signout", { body: { username: "steve", password: "wrong-pass-1" } })).status).toBe(403);
-    expect((await ygg("POST", "/authserver/signout", { body: { username: "steve", password: "correct-horse" } })).status).toBe(204);
+    expect((await ygg("POST", "/authserver/signout", { body: { username: "steve", password: "wrong-pass-1", over13: true } })).status).toBe(403);
+    expect((await ygg("POST", "/authserver/signout", { body: { username: "steve", password: "correct-horse", over13: true } })).status).toBe(204);
     expect((await ygg("POST", "/authserver/validate", { body: { accessToken: fresh } })).status).toBe(403);
   });
 });
