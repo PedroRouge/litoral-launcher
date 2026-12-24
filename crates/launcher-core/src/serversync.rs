@@ -102,6 +102,25 @@ async fn save(dir: &Path, m: &Manifest) -> Result<()> {
     write_atomic(&dir.join(MANIFEST), &serde_json::to_vec_pretty(m)?).await
 }
 
+/// Records jars the launcher took out of a server. With `keep_out` a later sync does not bring
+/// them back; without it they are copied again from the instance.
+pub(crate) async fn exclude_mods(dir: &Path, names: &[String], keep_out: bool) -> Result<()> {
+    let _guard = LOCK.lock().await;
+    let mut m = match tokio::fs::read(dir.join(MANIFEST)).await {
+        Ok(bytes) => serde_json::from_slice::<Manifest>(&bytes).map_err(|e| Error::Invalid(format!("{MANIFEST} is damaged: {e}")))?,
+        // A server that does not follow an instance has nothing to bring them back.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for name in names {
+        m.managed.remove(name);
+        if keep_out {
+            m.excluded.insert(name.clone());
+        }
+    }
+    save(dir, &m).await
+}
+
 impl LauncherCore {
     /// Writes down what creating a server from an instance just put in it. `skipped` are jars
     /// left out on purpose; with a server pack, so is everything of the instance it did not bring.

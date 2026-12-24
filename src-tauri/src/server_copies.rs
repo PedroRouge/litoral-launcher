@@ -155,12 +155,31 @@ pub async fn after_stop(app: &AppHandle, id: &str) {
     if hours_of(app, id).await == 0 {
         return;
     }
+    copy_stopped(app, id).await;
+}
+
+async fn copy_stopped(app: &AppHandle, id: &str) {
     set_status(app, id, "saving", None);
     let world = world_lock(app, id);
     let _world = world.lock().await;
     let made = zip(app, id, Worlds::All, "auto").await;
     if record(app, id, made).is_err() {
         notify_failure(app, id);
+    }
+}
+
+/// A daily copy at its planned time.
+pub async fn scheduled(app: &AppHandle, id: &str) {
+    if copy(app, id, Worlds::All, "auto").await.is_err() {
+        notify_failure(app, id);
+    }
+}
+
+/// The copy made between the stop and the start of a planned restart, unless turned off.
+pub async fn before_restart(app: &AppHandle, id: &str) {
+    let Ok(dir) = launcher_core::hosting::server_dir(core(app).paths(), id) else { return };
+    if launcher_core::server_schedule::read(&dir).backup_before_restart {
+        copy_stopped(app, id).await;
     }
 }
 

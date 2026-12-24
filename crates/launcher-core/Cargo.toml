@@ -23,6 +23,8 @@ sysinfo.workspace = true
 zip.workspace = true
 flate2 = "1"
 regex = "1"
+# Local time of day for planned restarts and copies.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 async-trait.workspace = true
 litoral-relay = { path = "../litoral-relay", default-features = false }
 

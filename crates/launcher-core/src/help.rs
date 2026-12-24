@@ -153,7 +153,7 @@ fn diagnose_dir(dir: &Path, side: Side, console: &str) -> Report {
 }
 
 /// `modid version` of a jar, from the metadata of its loader.
-fn jar_info(path: &Path) -> Option<String> {
+pub(crate) fn jar_info(path: &Path) -> Option<String> {
     let mut zip = zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
     let mut entry = |name: &str| -> Option<String> {
         let mut text = String::new();
@@ -182,7 +182,7 @@ fn jar_info(path: &Path) -> Option<String> {
     Some(format!("{id} {version}"))
 }
 
-fn jar_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn jar_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = fs::read_dir(dir.join("mods")) else { return Vec::new() };
     let mut out: Vec<PathBuf> =
         rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).collect();

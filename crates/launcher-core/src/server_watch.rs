@@ -52,12 +52,19 @@ pub fn left_player(line: &str) -> Option<&str> {
 /// A message the server itself printed (not chat, which starts with `<name>`).
 pub(crate) fn server_message(line: &str) -> Option<&str> {
     let (head, msg) = message(line.trim_end())?;
-    head.contains("Server thread/").then_some(msg)
+    (head.contains("Server thread/") || short_level(head).is_some()).then_some(msg)
+}
+
+/// The level in the `[12:00:00 INFO` header Paper and Purpur print on their console.
+fn short_level(head: &str) -> Option<&str> {
+    let (time, level) = head.strip_prefix('[')?.split_once(' ')?;
+    let clock = time.len() == 8 && time.bytes().enumerate().all(|(i, b)| if i == 2 || i == 5 { b == b':' } else { b.is_ascii_digit() });
+    (clock && matches!(level, "INFO" | "WARN" | "ERROR")).then_some(level)
 }
 
 fn announced<'a>(line: &'a str, suffix: &str) -> Option<&'a str> {
     let (head, msg) = message(line.trim_end())?;
-    if !head.contains("Server thread/INFO") {
+    if !head.contains("Server thread/INFO") && short_level(head) != Some("INFO") {
         return None;
     }
     let who = msg.strip_suffix(suffix)?;
@@ -178,6 +185,17 @@ mod tests {
         assert_eq!(joined_player("[12:00:00] [Server thread/INFO]: Steve joined the game"), Some("Steve"));
         assert_eq!(joined_player("[23Dec2026 12:00:00.000] [Server thread/INFO] [minecraft/MinecraftServer]: Alex_1 joined the game\r"), Some("Alex_1"));
         assert_eq!(joined_player("[12:00:00] [Server thread/INFO]: New (formerly known as Old) joined the game"), Some("New"));
+    }
+
+    #[test]
+    fn the_paper_console_is_read_too() {
+        assert_eq!(joined_player("[12:00:00 INFO]: Steve joined the game"), Some("Steve"));
+        assert_eq!(left_player("[12:00:00 INFO]: Steve left the game"), Some("Steve"));
+        assert_eq!(server_message("[12:00:00 INFO]: Saved the game"), Some("Saved the game"));
+        assert!(server_message("[12:00:00 WARN]: Can't keep up!").is_some());
+        for line in ["[12:00:00 INFO]: <Bob> Steve joined the game", "[12:00:00 INFO]: [Essentials] Steve joined the game", "[nope INFO]: Steve joined the game"] {
+            assert_eq!(joined_player(line), None, "{line}");
+        }
     }
 
     #[test]

@@ -431,8 +431,12 @@ pub async fn server_create(
     litoral_only: bool,
     accept_eula: bool,
     instance_id: Option<String>,
+    software: Option<launcher_core::software::Software>,
+    allow_experimental: Option<bool>,
 ) -> CmdResult<crate::servers::ServerInfo> {
-    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula, instance_id }).await
+    let software = software.unwrap_or_default();
+    let allow_experimental = allow_experimental.unwrap_or(false);
+    crate::servers::create(&app, launcher_core::hosting::NewServer { name, mc_version, ram_mb, litoral_only, accept_eula, instance_id, software, allow_experimental }).await
 }
 
 #[tauri::command]

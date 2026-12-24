@@ -13,6 +13,8 @@ mod hosting_offer;
 mod ingame;
 mod model;
 mod server_copies;
+mod server_extras;
+mod server_timers;
 mod server_progress;
 mod server_stats;
 mod servers;
@@ -225,6 +227,18 @@ pub fn run() {
             commands::server_set_backup_hours,
             commands::server_stats,
             commands::server_player_action,
+            server_extras::server_software_versions,
+            server_extras::server_software_build,
+            server_extras::server_software_update,
+            server_extras::server_plugins_list,
+            server_extras::server_plugin_add,
+            server_extras::server_plugin_set_enabled,
+            server_extras::server_plugin_remove,
+            server_extras::server_plugins_open,
+            server_extras::server_schedule_get,
+            server_extras::server_schedule_set,
+            server_extras::diagnose_fixes,
+            server_extras::apply_fix,
             commands::shared_list,
             commands::shared_preview,
             commands::shared_share,
