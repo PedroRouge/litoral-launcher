@@ -18,6 +18,7 @@ pub mod download;
 pub mod error;
 pub mod forward;
 mod friend_skins;
+pub use friend_skins::persist_in as persist_skins_in;
 pub mod friends;
 pub mod hosting;
 pub mod tunnel;

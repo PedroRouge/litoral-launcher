@@ -265,8 +265,9 @@ function AboutGroup() {
 function SkinSection() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { litoral, refreshSkin } = useLauncher();
-  const [skin, setSkin] = useState<SkinInfo | null>(null);
+  const { litoral, litoralSkin, refreshSkin } = useLauncher();
+  /** `undefined` until the server answers: the head already known shows meanwhile. */
+  const [skin, setSkin] = useState<SkinInfo | null | undefined>(undefined);
   const [model, setModel] = useState<"classic" | "slim">("classic");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
@@ -313,7 +314,7 @@ function SkinSection() {
     <section className="group enter" style={{ "--i": 1 } as CSSProperties} aria-labelledby="g-skin">
       <h2 id="g-skin">{t("Skin", "Skin")}</h2>
       <div className="row">
-        <SkinHead name={litoral.name} size={48} skin={skin?.dataUrl ?? null} />
+        <SkinHead name={litoral.name} size={48} skin={skin === undefined ? litoralSkin : skin?.dataUrl ?? null} />
         <div className="row-main">
           <p className="friend-sub">{t("A 64x64 PNG of up to 16 KB. Other players see it in game.", "Un PNG de 64x64 de hasta 16 KB. Los demás jugadores la ven en el juego.")}</p>
           <div className="row">

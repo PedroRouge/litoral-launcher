@@ -25,7 +25,7 @@ interface Row {
 export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDialog: (d: OpenDialog) => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { voice, talking, joinVoice } = useCall();
+  const { voice, talking, joinVoice, joining } = useCall();
   const { litoral } = useLauncher();
   /** When the list arrived, to count from there. */
   const asked = useMemo(() => Date.now(), [detail]);
@@ -35,9 +35,11 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
   /** My channel is shown live; the others as the server last said. */
   const rows = (channel: (typeof channels)[number]): Row[] => {
     if (voice.phase === "idle" || voice.id !== channel.id) {
-      return channel.members
+      const others = channel.members
         .filter((m) => m.username !== me)
         .map((m) => ({ name: m.username, since: asked - m.seconds * 1000, talking: false, muted: false, deafened: false, status: "", pending: false }));
+      // I show up with the click, dimmed until the server answers.
+      return joining === channel.id ? [{ name: me, talking: false, muted: false, deafened: false, status: t("Connecting…", "Conectando…"), pending: true }, ...others] : others;
     }
     const mine: Row = { name: me, since: voice.since, talking: talking.has(ME), muted: voice.muted || voice.deafened, deafened: voice.deafened, status: "", pending: false };
     return [
@@ -59,12 +61,12 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
       <p className="comm-kind">{t("Voice", "Voz")}</p>
       <ul>
         {channels.map((channel) => {
-          const on = voice.phase !== "idle" && voice.id === channel.id;
+          const on = joining ? joining === channel.id : voice.phase !== "idle" && voice.id === channel.id;
           const inside = rows(channel);
           return (
             <li key={channel.id}>
               <div className="comm-voice">
-                <button type="button" className="comm-channel" data-on={on} aria-current={on ? "true" : undefined} disabled={voice.busy}
+                <button type="button" className="comm-channel" data-on={on} aria-current={on ? "true" : undefined} disabled={voice.busy || joining !== 0}
                   title={on ? undefined : t(`Join ${channel.name}`, `Entrar a ${channel.name}`)}
                   onClick={() => joinVoice({ channelId: channel.id, channelName: channel.name, communityId: detail.id, communityName: detail.name })}>
                   <SpeakerIcon width={15} height={15} />

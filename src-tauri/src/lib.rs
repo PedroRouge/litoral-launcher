@@ -74,6 +74,8 @@ pub fn run() {
         .manage(state::AppState::default())
         .setup(|app| {
             let core = tauri::async_runtime::block_on(launcher_core::LauncherCore::new(None))?;
+            // Friends' heads paint from disk on the next start instead of being downloaded again.
+            launcher_core::persist_skins_in(core.paths().cache().join("skins"));
             app.manage(core);
             // Sign the catalog in early so Mods works as soon as the player opens it.
             let handle = app.handle().clone();

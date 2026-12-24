@@ -29,9 +29,16 @@ interface Row {
   inviter: string | null;
 }
 
-/** Unread messages per channel for one person, optionally in a single community. */
-export async function unreadByChannel(env: Env, userId: number, communityId: number | null = null) {
-  const { results } = await env.DB.prepare(
+export interface ChannelUnread {
+  communityId: number;
+  channelId: number;
+  unread: number;
+  lastId: number;
+}
+
+/** Unread messages per channel for one person, optionally in a single community. A statement, so it can go in a batch. */
+export function unreadStatement(env: Env, userId: number, communityId: number | null = null) {
+  return env.DB.prepare(
     `SELECT m.community_id AS communityId, h.id AS channelId,
             (SELECT COUNT(*) FROM (
                SELECT 1 FROM channel_messages x
@@ -42,10 +49,7 @@ export async function unreadByChannel(env: Env, userId: number, communityId: num
        JOIN channels h ON h.community_id = m.community_id
        LEFT JOIN channel_reads r ON r.user_id = m.user_id AND r.channel_id = h.id
       WHERE m.user_id = ?1 AND m.state = 'member' AND (?2 IS NULL OR m.community_id = ?2)`,
-  )
-    .bind(userId, communityId)
-    .all<{ communityId: number; channelId: number; unread: number; lastId: number }>();
-  return results;
+  ).bind(userId, communityId);
 }
 
 export async function communityInbox(env: Env, user: AuthUser): Promise<{ communities: CommunitySummary[]; invites: CommunityInvite[] }> {
@@ -57,7 +61,7 @@ export async function communityInbox(env: Env, user: AuthUser): Promise<{ commun
     .bind(user.id)
     .all<Row>();
   if (!results.length) return { communities: [], invites: [] };
-  const channels = await unreadByChannel(env, user.id);
+  const channels = (await unreadStatement(env, user.id).all<ChannelUnread>()).results;
   return {
     communities: results
       .filter((r) => r.state === "member")

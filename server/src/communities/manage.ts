@@ -1,12 +1,12 @@
 /** Creating and running communities: membership, invitations and channels. */
 import type { AuthUser } from "../auth";
-import { occupancy } from "../voice/channels";
+import { occupancy, occupancyStatements } from "../voice/channels";
 import { emptyCommunity, expulsion, STALE_SECONDS } from "../voice/rooms";
 import { friendOf } from "../chat/common";
 import { ONLINE_WINDOW } from "../friends";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "../util";
 import { LIMITS, memberOf, ownedChannel, ownerOf } from "./access";
-import { unreadByChannel } from "./inbox";
+import { type ChannelUnread, unreadStatement } from "./inbox";
 import { purgeChannelFiles } from "./files";
 import { channelName, communityName } from "./names";
 
@@ -50,24 +50,29 @@ interface MemberRow {
 /** One community with its channels (and what is unread in each) and its members. */
 export async function detail(env: Env, user: AuthUser, id: number): Promise<Response> {
   const community = await memberOf(env, user, id);
-  const channels = await env.DB.prepare("SELECT id, name FROM channels WHERE community_id = ? ORDER BY id").bind(id).all<{ id: number; name: string }>();
-  const members = await env.DB.prepare(
-    `SELECT u.username AS username, u.id AS userId, m.state AS state, u.last_seen AS lastSeen, u.status AS status, s.hash AS skinHash
-       FROM community_members m JOIN users u ON u.id = m.user_id LEFT JOIN skins s ON s.user_id = u.id
-      WHERE m.community_id = ? ORDER BY u.username_lower`,
-  )
-    .bind(id)
-    .all<MemberRow>();
-  const unread = await unreadByChannel(env, user.id, id);
+  // Everything else in one round trip to the database.
+  const [channelRows, memberRows, unreadRows, voiceRows, insideRows] = await env.DB.batch([
+    env.DB.prepare("SELECT id, name FROM channels WHERE community_id = ? ORDER BY id").bind(id),
+    env.DB.prepare(
+      `SELECT u.username AS username, u.id AS userId, m.state AS state, u.last_seen AS lastSeen, u.status AS status, s.hash AS skinHash
+         FROM community_members m JOIN users u ON u.id = m.user_id LEFT JOIN skins s ON s.user_id = u.id
+        WHERE m.community_id = ? ORDER BY u.username_lower`,
+    ).bind(id),
+    unreadStatement(env, user.id, id),
+    ...occupancyStatements(env, id, STALE_SECONDS),
+  ]);
+  const channels = channelRows!.results as unknown as { id: number; name: string }[];
+  const members = memberRows!.results as unknown as MemberRow[];
+  const unread = unreadRows!.results as unknown as ChannelUnread[];
   const t = now();
   return json({
     id,
     name: community.name,
     owner: community.ownerId === user.id,
     muted: !!community.muted,
-    voice: await occupancy(env, user, id, STALE_SECONDS),
-    channels: channels.results.map((c) => ({ id: c.id, name: c.name, unread: unread.find((u) => u.channelId === c.id)?.unread ?? 0 })),
-    members: members.results.map((m) => ({
+    voice: occupancy(voiceRows, insideRows),
+    channels: channels.map((c) => ({ id: c.id, name: c.name, unread: unread.find((u) => u.channelId === c.id)?.unread ?? 0 })),
+    members: members.map((m) => ({
       username: m.username,
       owner: m.userId === community.ownerId,
       me: m.userId === user.id,

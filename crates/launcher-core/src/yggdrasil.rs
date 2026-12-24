@@ -235,6 +235,10 @@ pub async fn fetch_skin(http: &Client, account: &Account) -> Result<Option<Vec<u
     let root = Url::parse(&account.api_root).map_err(|_| Error::Invalid("the account server address is invalid".into()))?;
     let url = root.join(&format!("sessionserver/session/minecraft/profile/{}", account.uuid)).map_err(|_| Error::Invalid("bad profile address".into()))?;
     let resp = http.get(url).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
+    // A server that is struggling is not "no skin": the caller keeps the one it already had.
+    if resp.status().is_server_error() || resp.status().as_u16() == 429 {
+        return Err(Error::auth("auth_server", "the server could not send the profile"));
+    }
     if !resp.status().is_success() {
         return Ok(None);
     }

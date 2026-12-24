@@ -45,15 +45,21 @@ interface Row extends MessageRow {
 export async function page(env: Env, user: AuthUser, channelId: number, url: URL): Promise<Response> {
   await channelFor(env, user, channelId);
   const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
-  const { results } = await env.DB.prepare(
-    `SELECT m.id AS id, m.from_id AS fromId, u.username AS "from", m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo, m.client_id AS clientId,
-            a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
-       FROM channel_messages m JOIN users u ON u.id = m.from_id LEFT JOIN attachments a ON a.id = m.file_id
-      WHERE m.channel_id = ?1 AND m.id > ?2 AND m.created_at >= ?3
-      ORDER BY m.id ${after ? "ASC" : "DESC"} LIMIT ${PAGE}`,
-  )
-    .bind(channelId, after, now() - KEEP_SECONDS)
-    .all<Row>();
+  // The three reads in one round trip to the database.
+  const [messageRows, reactionRows, typingRows] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT m.id AS id, m.from_id AS fromId, u.username AS "from", m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo, m.client_id AS clientId,
+              a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
+         FROM channel_messages m JOIN users u ON u.id = m.from_id LEFT JOIN attachments a ON a.id = m.file_id
+        WHERE m.channel_id = ?1 AND m.id > ?2 AND m.created_at >= ?3
+        ORDER BY m.id ${after ? "ASC" : "DESC"} LIMIT ${PAGE}`,
+    ).bind(channelId, after, now() - KEEP_SECONDS),
+    env.DB.prepare("SELECT message_id AS messageId, emoji, user_id AS userId FROM channel_reactions WHERE channel_id = ? ORDER BY created_at DESC LIMIT 500").bind(channelId),
+    env.DB.prepare("SELECT u.username AS username FROM channel_typing t JOIN users u ON u.id = t.user_id WHERE t.channel_id = ? AND t.until > ? AND t.user_id != ?").bind(channelId, now(), user.id),
+  ]);
+  const results = messageRows!.results as unknown as Row[];
+  const reactions = reactionRows!.results as unknown as { messageId: number; emoji: string; userId: number }[];
+  const typing = typingRows!.results as unknown as { username: string }[];
   if (!after) results.reverse();
   const newest = results.at(-1)?.id;
   if (newest) {
@@ -63,16 +69,10 @@ export async function page(env: Env, user: AuthUser, channelId: number, url: URL
       .bind(user.id, channelId, newest)
       .run();
   }
-  const reactions = await env.DB.prepare("SELECT message_id AS messageId, emoji, user_id AS userId FROM channel_reactions WHERE channel_id = ? ORDER BY created_at DESC LIMIT 500")
-    .bind(channelId)
-    .all<{ messageId: number; emoji: string; userId: number }>();
-  const typing = await env.DB.prepare("SELECT u.username AS username FROM channel_typing t JOIN users u ON u.id = t.user_id WHERE t.channel_id = ? AND t.until > ? AND t.user_id != ?")
-    .bind(channelId, now(), user.id)
-    .all<{ username: string }>();
   return json({
     messages: results.map((m) => ({ ...toMessage(m, user.id), from: m.from })),
-    reactions: reactions.results.reverse().map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
-    typing: typing.results.map((t) => t.username),
+    reactions: reactions.reverse().map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
+    typing: typing.map((t) => t.username),
     files: filesEnabled(env),
   });
 }

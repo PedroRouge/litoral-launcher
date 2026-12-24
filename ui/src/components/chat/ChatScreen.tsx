@@ -4,7 +4,7 @@ import { useLauncher } from "../../hooks/useLauncher";
 import { sortPeers } from "../../lib/chat";
 import { tx, useLanguage } from "../../lib/language";
 import { clearAttachments } from "./attachmentStore";
-import { BackIcon } from "../glass/Icons";
+import { BackIcon, CommunityIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { ConversationPane } from "./ConversationPane";
 import "./chat.css";
@@ -59,6 +59,11 @@ export function ChatScreen() {
             </button>
           ))}
         </nav>
+        {/* Communities (and their voice channels) are one click away, without going back first. */}
+        <button type="button" className="chat-back" aria-label={t("Communities", "Comunidades")} onClick={() => setView("communities")}>
+          <CommunityIcon width={16} height={16} />
+          <span>{t("Communities", "Comunidades")}</span>
+        </button>
       </aside>
       {chatPeer ? (
         <ConversationPane key={chatPeer} peer={chatPeer} />

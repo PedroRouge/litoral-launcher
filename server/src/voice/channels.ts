@@ -67,20 +67,32 @@ export async function remove(env: Env, user: AuthUser, channelId: number): Promi
   return json({ ok: true });
 }
 
-/** The voice channels of a community with who is in each right now. */
-export async function occupancy(env: Env, user: AuthUser, communityId: number, staleSeconds: number) {
-  await memberOf(env, user, communityId);
-  const channels = await env.DB.prepare("SELECT id, name FROM voice_channels WHERE community_id = ? ORDER BY id").bind(communityId).all<{ id: number; name: string }>();
+interface Inside {
+  channelId: number;
+  username: string;
+  joinedAt: number;
+}
+
+/**
+ * The two reads behind the voice channel list, for a batch. The caller has already checked membership.
+ * `occupancy` turns their rows into the channels with who is in each right now.
+ */
+export function occupancyStatements(env: Env, communityId: number, staleSeconds: number) {
+  return [
+    env.DB.prepare("SELECT id, name FROM voice_channels WHERE community_id = ? ORDER BY id").bind(communityId),
+    env.DB.prepare(
+      `SELECT m.channel_id AS channelId, u.username AS username, m.joined_at AS joinedAt
+         FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id JOIN users u ON u.id = m.user_id
+        WHERE v.community_id = ? AND m.seen_at >= ? ORDER BY m.joined_at, u.username_lower`,
+    ).bind(communityId, now() - staleSeconds),
+  ] as const;
+}
+
+export function occupancy(channels: D1Result | undefined, inside: D1Result | undefined) {
   const t = now();
-  const inside = await env.DB.prepare(
-    `SELECT m.channel_id AS channelId, u.username AS username, m.joined_at AS joinedAt
-       FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id JOIN users u ON u.id = m.user_id
-      WHERE v.community_id = ? AND m.seen_at >= ? ORDER BY m.joined_at, u.username_lower`,
-  )
-    .bind(communityId, t - staleSeconds)
-    .all<{ channelId: number; username: string; joinedAt: number }>();
-  return channels.results.map((c) => ({
+  const members = (inside?.results ?? []) as unknown as Inside[];
+  return ((channels?.results ?? []) as unknown as { id: number; name: string }[]).map((c) => ({
     ...c,
-    members: inside.results.filter((m) => m.channelId === c.id).map((m) => ({ username: m.username, seconds: Math.max(0, t - m.joinedAt) })),
+    members: members.filter((m) => m.channelId === c.id).map((m) => ({ username: m.username, seconds: Math.max(0, t - m.joinedAt) })),
   }));
 }

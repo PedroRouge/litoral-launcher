@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
@@ -8,6 +8,7 @@ import { DownloadsDialog, DownloadStatus } from "./DownloadStatus";
 import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 import { communityBadge } from "../../lib/community";
+import { skinImage, skinReady } from "../../lib/skinImage";
 
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
 export function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
@@ -52,28 +53,29 @@ const PALETTES = [
   { skin: "#f0c8a0", hair: "#b8742b", eye: "#3a3a3a" },
 ];
 
-/** The real head (face plus hat layer) from a 64px skin sheet; falls back to the generated head if it cannot be read. */
+/** The real head (face plus hat layer) from a 64px skin sheet; the generated head stands in until it can be drawn. */
 function SkinImageHead({ src, name, size, fallback }: { src: string; name: string; size: number; fallback: ReactNode }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [ok, setOk] = useState(true);
+  const img = skinImage(src);
+  const [ready, setReady] = useState(() => skinReady(img));
   useEffect(() => {
-    let alive = true;
-    const img = new Image();
-    img.onload = () => {
-      const c = ref.current;
-      const ctx = c?.getContext("2d");
-      if (!alive || !c || !ctx || img.width < 64 || img.height < 32) return setOk(false);
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, 8, 8);
-      ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
-      ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
-      setOk(true);
-    };
-    img.onerror = () => alive && setOk(false);
-    img.src = src;
-    return () => { alive = false; };
-  }, [src]);
-  if (!ok) return <>{fallback}</>;
+    if (ready) return;
+    const done = () => setReady(skinReady(img));
+    // It may have finished between the render and here.
+    if (img.complete) return done();
+    img.addEventListener("load", done);
+    return () => img.removeEventListener("load", done);
+  }, [img, ready]);
+  // Before the paint: a decoded skin never shows an empty square.
+  useLayoutEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ready || !ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, 8, 8);
+    ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
+    ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
+  }, [img, ready]);
+  if (!ready) return <>{fallback}</>;
   return <canvas ref={ref} className="skin skin-real" width={8} height={8} style={{ width: size, height: size }} role="img" aria-label={`${name} skin`} />;
 }
 

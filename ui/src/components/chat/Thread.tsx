@@ -112,7 +112,7 @@ export function Thread({ conversation: chat, target, typingText, authorOf, skinO
   useLayoutEffect(() => { if (stick.current) toBottom(); }, [typingText, failed, chat.reactions, ops]);
 
   // The badges clear as soon as the conversation is read.
-  useEffect(() => { if (chat.loaded) refreshUnread(); }, [chat.loaded, refreshUnread]);
+  useEffect(() => { if (chat.synced) refreshUnread(); }, [chat.synced, refreshUnread]);
 
   const toggle = (m: ChatMessage, emoji: string, on: boolean) => outbox.react(key, m.id, emoji, on, () => react(m.id, emoji, on));
 

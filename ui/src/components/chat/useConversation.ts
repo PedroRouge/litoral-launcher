@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cache } from "../../lib/cache";
 import { mergeMessages, pollDelay } from "../../lib/chat";
 import { toAppError } from "../../lib/ipc";
 import type { AppError } from "../../lib/ipc";
@@ -19,8 +20,10 @@ export interface Conversation<T = unknown> {
   files: boolean;
   /** `performance.now()` when the last applied request left. */
   polledAt: number;
-  /** False until the first answer. */
+  /** True once there is something to show: the last answer seen, or the first one. */
   loaded: boolean;
+  /** True after the server answered this time, which is what marks the messages read. */
+  synced: boolean;
   error: AppError | null;
   /** Ask now (after sending or a retry). */
   refresh: () => void;
@@ -30,12 +33,14 @@ export interface Conversation<T = unknown> {
 export function useConversation<T extends boolean | string[]>(key: string, load: (after: number) => Promise<Page<T>>, nobody: T): Conversation<T> {
   const loader = useRef(load);
   loader.current = load;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [reactions, setReactions] = useState<ChatReaction[]>([]);
+  // Callers remount per conversation, so the cache is read once.
+  const [seen] = useState(() => cache.conversation(key));
+  const [messages, setMessages] = useState<ChatMessage[]>(seen?.messages ?? []);
+  const [reactions, setReactions] = useState<ChatReaction[]>(seen?.reactions ?? []);
   const [typing, setTyping] = useState<T>(nobody);
-  const [files, setFiles] = useState(true);
+  const [files, setFiles] = useState(seen?.files ?? true);
   const [polledAt, setPolledAt] = useState(0);
-  const [loaded, setLoaded] = useState(false);
+  const [synced, setSynced] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const kick = useRef<() => void>(() => undefined);
 
@@ -46,6 +51,7 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
     let again = false;
     let after = 0;
     let lastActivity = Date.now();
+    let first = true;
 
     const poll = async () => {
       window.clearTimeout(timer);
@@ -63,15 +69,18 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
         if (page.messages.length) {
           after = Math.max(after, ...page.messages.map((m) => m.id));
           lastActivity = Date.now();
-          setMessages((cur) => mergeMessages(cur, page.messages));
         }
+        // The first answer is the newest page and replaces what the cache showed; later ones add to it.
+        if (first) setMessages(mergeMessages([], page.messages));
+        else if (page.messages.length) setMessages((cur) => mergeMessages(cur, page.messages));
+        first = false;
         if (Array.isArray(page.typing) ? page.typing.length : page.typing) lastActivity = Date.now();
         more = page.messages.length >= 100;
         setReactions(page.reactions);
         setTyping(page.typing);
         setFiles(page.files);
         setPolledAt(sentAt);
-        setLoaded(true);
+        setSynced(true);
         setError(null);
       } catch (e) {
         if (alive) setError(toAppError(e));
@@ -98,6 +107,10 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
     };
   }, [key]);
 
+  useEffect(() => {
+    if (synced) cache.putConversation(key, { messages, reactions, files });
+  }, [synced, key, messages, reactions, files]);
+
   const refresh = useCallback(() => kick.current(), []);
-  return { messages, reactions, typing, files, polledAt, loaded, error, refresh };
+  return { messages, reactions, typing, files, polledAt, loaded: synced || !!seen, synced, error, refresh };
 }
