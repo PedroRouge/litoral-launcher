@@ -100,15 +100,7 @@ export const mockChat = {
     if (!typingUntil.has(username)) typingUntil.set(username, now() + 9);
   },
   chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<void> => {
-    if (!filesOn()) throw new Error("files_unavailable: Sending files is not available yet.");
-    const check = checkFile(file.name, bytes.length);
-    if ("problem" in check) throw new Error(`${check.problem}: that file cannot be sent`);
-    for (let i = 1; i <= 8; i++) {
-      await wait(110);
-      onProgress(Math.round((bytes.length * i) / 8), bytes.length);
-    }
-    if (file.name.startsWith("fail")) throw new Error("storage_failed: The file service did not answer.");
-    const attachment = store(new Blob([bytes.slice()], { type: file.mime }), file.name, file.durationMs ?? undefined);
+    const attachment = await mockAttach(file, bytes, onProgress);
     push(file.to, { mine: true, kind: "file", caption: file.caption, text: file.caption, replyTo: file.replyTo, attachment });
   },
   chatFile: async (id: number): Promise<ArrayBuffer> => {
@@ -122,3 +114,16 @@ export const mockChat = {
     push(username, { mine: true, kind: "instance", instance: recipe });
   },
 };
+
+/** Takes an upload in: progress, the same refusals as the server, and the stored file. */
+export async function mockAttach(file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void) {
+    if (!filesOn()) throw new Error("files_unavailable: Sending files is not available yet.");
+    const check = checkFile(file.name, bytes.length);
+    if ("problem" in check) throw new Error(`${check.problem}: that file cannot be sent`);
+    for (let i = 1; i <= 8; i++) {
+      await wait(110);
+      onProgress(Math.round((bytes.length * i) / 8), bytes.length);
+    }
+    if (file.name.startsWith("fail")) throw new Error("storage_failed: The file service did not answer.");
+    return store(new Blob([bytes.slice()], { type: file.mime }), file.name, file.durationMs ?? undefined);
+}

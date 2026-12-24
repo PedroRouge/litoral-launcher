@@ -5,7 +5,13 @@ import { friendOf, pairKey } from "./common";
 
 /** A single emoji, with skin tone, variation selector or ZWJ parts. */
 const EMOJI_RE = /^\p{Extended_Pictographic}(\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*$/u;
-const PER_MESSAGE = 6;
+export const REACTIONS_PER_MESSAGE = 6;
+
+export function parseEmoji(v: unknown): string {
+  const emoji = typeof v === "string" ? v : "";
+  if (emoji.length > 16 || !EMOJI_RE.test(emoji)) throw new ApiError(400, "bad_emoji", "Reactions are a single emoji.");
+  return emoji;
+}
 export const TYPING_SECONDS = 6;
 
 export async function react(req: Request, env: Env, user: AuthUser): Promise<Response> {
@@ -13,15 +19,14 @@ export async function react(req: Request, env: Env, user: AuthUser): Promise<Res
   const body = await readJson(req);
   const other = await friendOf(env, user, parseUsername(body.username));
   const id = Number(body.id);
-  const emoji = typeof body.emoji === "string" ? body.emoji : "";
-  if (emoji.length > 16 || !EMOJI_RE.test(emoji)) throw new ApiError(400, "bad_emoji", "Reactions are a single emoji.");
+  const emoji = parseEmoji(body.emoji);
   const msg = await env.DB.prepare("SELECT 1 AS ok FROM messages WHERE id = ?1 AND ((from_id = ?2 AND to_id = ?3) OR (from_id = ?3 AND to_id = ?2))").bind(id, user.id, other.id).first();
   if (!msg) throw new ApiError(404, "not_found", "That message is gone.");
   if (body.on === false) {
     await env.DB.prepare("DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?").bind(id, user.id, emoji).run();
   } else {
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM reactions WHERE message_id = ? AND user_id = ?").bind(id, user.id).first<{ n: number }>();
-    if ((n?.n ?? 0) >= PER_MESSAGE) throw new ApiError(409, "reaction_limit", `Up to ${PER_MESSAGE} reactions per message.`);
+    if ((n?.n ?? 0) >= REACTIONS_PER_MESSAGE) throw new ApiError(409, "reaction_limit", `Up to ${REACTIONS_PER_MESSAGE} reactions per message.`);
     await env.DB.prepare("INSERT OR IGNORE INTO reactions (message_id, user_id, emoji, pair_key, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, user.id, emoji, pairKey(user.id, other.id), now()).run();
   }
   return json({ ok: true });

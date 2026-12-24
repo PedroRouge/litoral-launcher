@@ -6,6 +6,7 @@
  */
 import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
+import { mockCommunities } from "./mockCommunities";
 import { mockCalls } from "./mockCalls";
 import { mockControl } from "./mockControl";
 import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
@@ -61,7 +62,12 @@ import type {
   NewInstance,
   PerfProfile,
   PerfRec,
+  ChannelPage,
   ChatPage,
+  CommunityAction,
+  CommunityDetail,
+  CommunityResult,
+  Inbox,
   ChatUpload,
   MrInstallOut,
   MrInstalledMod,
@@ -73,7 +79,6 @@ import type {
   RecipeInstall,
   SharedInstance,
   SkinInfo,
-  Unread,
   WorldBackup,
   JavaPrefetch,
   CrashReport,
@@ -834,6 +839,7 @@ const mockBackend = {
   serverBackupRestore: mockUpdates.serverBackupRestore,
   serverBackupDelete: mockUpdates.serverBackupDelete,
   ...mockChat,
+  ...mockCommunities,
   sharePreview: async (_instanceId: string): Promise<RecipeBuild> => ({
     recipe: { name: "Mi pack", mcVersion: "1.21.1", loader: "fabric", loaderVersion: null, mods: [{ source: "modrinth", kind: "mods", id: "AANobbMI", file: "v1", name: "Sodium" }] },
     untracked: 1,
@@ -1032,7 +1038,10 @@ const real = {
   },
   chatFile: (id: number) => tauriInvoke<ArrayBuffer>("chat_file", { id }),
   chatFileSave: (id: number, name: string) => tauriInvoke<boolean>("chat_file_save", { id, name }),
-  chatUnread: () => tauriInvoke<Unread[]>("chat_unread"),
+  chatInbox: () => tauriInvoke<Inbox>("chat_inbox"),
+  communityDetail: (id: number) => tauriInvoke<CommunityDetail>("community_detail", { id }),
+  communityMessages: (channelId: number, after: number) => tauriInvoke<ChannelPage>("community_messages", { channelId, after }),
+  communityAction: (action: CommunityAction) => tauriInvoke<CommunityResult>("community_action", { action }),
   sharePreview: (instanceId: string) => tauriInvoke<RecipeBuild>("share_preview", { instanceId }),
   shareSend: (instanceId: string, username: string) => tauriInvoke<RecipeBuild>("share_send", { instanceId, username }),
   shareInstall: (recipe: SharedInstance) => tauriInvoke<RecipeInstall>("share_install", { recipe }),
@@ -1228,7 +1237,10 @@ export const ipc = {
   chatFile: wrap((id: number) => backend().chatFile(id)),
   /** Saves an attachment through the system dialog; false when cancelled. */
   chatFileSave: wrap((id: number, name: string) => backend().chatFileSave(id, name)),
-  chatUnread: wrap(() => backend().chatUnread()),
+  chatInbox: wrap(() => backend().chatInbox()),
+  communityDetail: wrap((id: number) => backend().communityDetail(id)),
+  communityMessages: wrap((channelId: number, after: number) => backend().communityMessages(channelId, after)),
+  communityAction: wrap((action: CommunityAction) => backend().communityAction(action)),
   sharePreview: wrap((instanceId: string) => backend().sharePreview(instanceId)),
   shareSend: wrap((instanceId: string, username: string) => backend().shareSend(instanceId, username)),
   shareInstall: wrap((recipe: SharedInstance) => backend().shareInstall(recipe)),

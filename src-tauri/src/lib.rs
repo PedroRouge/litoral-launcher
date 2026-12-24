@@ -5,6 +5,7 @@ mod background;
 mod bridge;
 mod calls;
 mod chat;
+mod communities;
 mod commands;
 mod events;
 mod help;
@@ -113,7 +114,10 @@ pub fn run() {
             commands::mr_install_modpack,
             chat::chat_send,
             chat::chat_conversation,
-            chat::chat_unread,
+            communities::chat_inbox,
+            communities::community_detail,
+            communities::community_messages,
+            communities::community_action,
             chat::chat_react,
             chat::chat_typing,
             chat::chat_upload,

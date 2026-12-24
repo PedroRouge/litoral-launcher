@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
-import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
+import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, CommunityIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 import { DownloadsDialog, DownloadStatus } from "./DownloadStatus";
 import { ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
+import { communityBadge } from "../../lib/community";
 
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
 export function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
@@ -37,6 +38,7 @@ const NAV: Array<{ id: View; label: string; Icon: ComponentType<SVGProps<SVGSVGE
   { id: "instances", label: "Instances", Icon: InstancesIcon },
   { id: "mods", label: "Mods", Icon: ModsIcon },
   { id: "friends", label: "Friends", Icon: FriendsIcon },
+  { id: "communities", label: "Communities", Icon: CommunityIcon },
   { id: "servers", label: "Servers", Icon: ServerIcon },
   { id: "settings", label: "Settings", Icon: SettingsIcon },
   { id: "console", label: "Console", Icon: ConsoleIcon },
@@ -251,12 +253,13 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
 }
 
 export function Sidebar() {
-  const { view, setView, job, accounts, launch, litoral, litoralSkin, friends, chatUnread, useLitoral } = useLauncher();
+  const { view, setView, job, accounts, launch, litoral, litoralSkin, friends, chatUnread, communities, communityInvites, useLitoral } = useLauncher();
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
   const [downloads, setDownloads] = useState(false);
   const who = useLitoral && litoral ? litoral.name : accounts.active;
   const profileBtn = useRef<HTMLButtonElement>(null);
+  const communityNews = communityBadge(communities ?? [], communityInvites);
   const close = useCallback((refocus = true) => {
     setOpen(false);
     if (refocus) profileBtn.current?.focus();
@@ -277,11 +280,13 @@ export function Sidebar() {
             className="nav-item"
             data-active={view === id}
             aria-current={view === id ? "page" : undefined}
+            data-nav={id}
             onClick={() => setView(id)}
           >
             <Icon width={19} height={19} />
-            <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "servers" ? tx(language, label, "Servidores") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
+            <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "communities" ? tx(language, label, "Comunidades") : id === "servers" ? tx(language, label, "Servidores") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
             {id === "friends" && !!litoral && (friends?.incoming.length ?? 0) + chatUnread > 0 && <b className="nav-badge" aria-label={tx(language, "Friend requests and unread messages", "Solicitudes de amistad y mensajes sin leer")}>{(friends?.incoming.length ?? 0) + chatUnread}</b>}
+            {id === "communities" && !!litoral && communityNews > 0 && <b className="nav-badge" aria-label={tx(language, "Community invitations and unread messages", "Invitaciones y mensajes sin leer de comunidades")}>{communityNews}</b>}
             {id === "console" && running && <i className="nav-dot" aria-label={tx(language, "Game running", "Juego en ejecución")} />}
           </button>
         ))}

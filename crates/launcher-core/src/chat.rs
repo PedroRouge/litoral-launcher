@@ -117,6 +117,9 @@ pub struct Upload {
     pub reply_to: Option<i64>,
     #[serde(default)]
     pub duration_ms: Option<u32>,
+    /// A community channel instead of a friend; `to` is then ignored.
+    #[serde(default)]
+    pub channel: Option<i64>,
 }
 
 pub async fn send_text(http: &Client, account: &Account, to: &str, text: &str, reply_to: Option<i64>) -> Result<()> {
@@ -158,20 +161,24 @@ fn header_text(s: &str) -> String {
 /// Sends one file. `progress` gets `(bytes handed to the connection, total)`.
 /// Never retried: a second attempt could post the same file twice.
 pub async fn upload(http: &Client, account: &Account, file: &Upload, bytes: Vec<u8>, progress: impl Fn(u64, u64) + Send + Sync + 'static) -> Result<()> {
-    let to = name_ok(&file.to)?;
+    let target = match file.channel {
+        Some(id) => format!("/v1/channels/{id}/files?"),
+        None => format!("/v1/messages/files?with={}&", name_ok(&file.to)?),
+    };
     if bytes.is_empty() {
         return Err(Error::auth("empty_file", "that file is empty"));
     }
     if bytes.len() > MAX_FILE_BYTES {
         return Err(Error::auth("too_large", "files can be up to 10 MB"));
     }
-    let mut url = format!("{}/v1/messages/files?with={to}", site(account)?);
+    let mut url = format!("{}{target}", site(account)?);
     if let Some(id) = file.reply_to {
-        url.push_str(&format!("&replyTo={id}"));
+        url.push_str(&format!("replyTo={id}&"));
     }
     if let Some(ms) = file.duration_ms {
-        url.push_str(&format!("&durationMs={ms}"));
+        url.push_str(&format!("durationMs={ms}&"));
     }
+    url.truncate(url.len() - 1);
     let total = bytes.len() as u64;
     let chunks: Vec<Vec<u8>> = bytes.chunks(CHUNK).map(<[u8]>::to_vec).collect();
     let mut sent = 0u64;
@@ -312,12 +319,15 @@ mod tests {
 
         let seen = Arc::new(AtomicU64::new(0));
         let s = seen.clone();
-        let file = Upload { to: "alex".into(), name: "nota ñ.webm".into(), mime: "audio/webm".into(), caption: None, reply_to: Some(1), duration_ms: Some(1500) };
+        let file = Upload { to: "alex".into(), name: "nota ñ.webm".into(), mime: "audio/webm".into(), caption: None, reply_to: Some(1), duration_ms: Some(1500), channel: None };
         upload(&http, &a, &file, vec![7; 150_000], move |sent, _| s.store(sent, Ordering::SeqCst)).await.unwrap();
         assert_eq!(seen.load(Ordering::SeqCst), 150_000);
         let plain = Upload { reply_to: None, duration_ms: None, ..file };
         assert!(upload(&http, &a, &plain, vec![1], |_, _| {}).await.unwrap_err().is_auth("files_unavailable"));
         assert!(upload(&http, &a, &plain, vec![0; MAX_FILE_BYTES + 1], |_, _| {}).await.unwrap_err().is_auth("too_large"));
+
+        let channel = Upload { channel: Some(4), ..plain };
+        assert!(upload(&http, &a, &channel, vec![1], |_, _| {}).await.unwrap_err().is_auth("file_gone"));
 
         assert_eq!(download(&http, &a, 9).await.unwrap(), vec![1, 2, 3]);
         assert!(download(&http, &a, 10).await.unwrap_err().is_auth("file_gone"));

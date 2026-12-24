@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mergeMessages, pollDelay } from "../../lib/chat";
-import { ipc, toAppError } from "../../lib/ipc";
+import { toAppError } from "../../lib/ipc";
 import type { AppError } from "../../lib/ipc";
 import type { ChatMessage, ChatReaction } from "../../lib/types";
 
-export interface Conversation {
+/** One answer of the server; `T` is how it says who is typing. */
+export interface Page<T> {
   messages: ChatMessage[];
   reactions: ChatReaction[];
-  typing: boolean;
+  typing: T;
+  files: boolean;
+}
+
+export interface Conversation<T = unknown> {
+  messages: ChatMessage[];
+  reactions: ChatReaction[];
+  typing: T;
   files: boolean;
   /** False until the first answer. */
   loaded: boolean;
@@ -18,10 +26,12 @@ export interface Conversation {
 }
 
 /** One conversation, polled only while the window is visible and more slowly the longer nothing happens. */
-export function useConversation(peer: string): Conversation {
+export function useConversation<T extends boolean | string[]>(key: string, load: (after: number) => Promise<Page<T>>, nobody: T): Conversation<T> {
+  const loader = useRef(load);
+  loader.current = load;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactions, setReactions] = useState<ChatReaction[]>([]);
-  const [typing, setTyping] = useState(false);
+  const [typing, setTyping] = useState<T>(nobody);
   const [files, setFiles] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
@@ -45,14 +55,14 @@ export function useConversation(peer: string): Conversation {
       running = true;
       let more = false;
       try {
-        const page = await ipc.chatConversation(peer, after);
+        const page = await loader.current(after);
         if (!alive) return;
         if (page.messages.length) {
           after = Math.max(after, ...page.messages.map((m) => m.id));
           lastActivity = Date.now();
           setMessages((cur) => mergeMessages(cur, page.messages));
         }
-        if (page.typing) lastActivity = Date.now();
+        if (Array.isArray(page.typing) ? page.typing.length : page.typing) lastActivity = Date.now();
         more = page.messages.length >= 100;
         setReactions(page.reactions);
         setTyping(page.typing);
@@ -82,7 +92,7 @@ export function useConversation(peer: string): Conversation {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [peer]);
+  }, [key]);
 
   const refresh = useCallback(() => kick.current(), []);
   const setReaction = useCallback((messageId: number, emoji: string, on: boolean) => {

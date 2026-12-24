@@ -511,6 +511,8 @@ export interface ChatMessage {
   /** Text sent along with a file. */
   caption?: string | null;
   attachment?: ChatAttachment | null;
+  /** Who wrote it; only community channels say it. */
+  from?: string;
 }
 
 export interface ChatReaction {
@@ -529,6 +531,8 @@ export interface ChatPage {
 
 export interface ChatUpload {
   to: string;
+  /** A community channel instead of a friend; `to` is then ignored. */
+  channel?: number | null;
   name: string;
   mime: string;
   caption?: string | null;
@@ -540,6 +544,82 @@ export interface Unread {
   username: string;
   count: number;
   lastId: number;
+}
+
+export interface CommunitySummary {
+  id: number;
+  name: string;
+  owner: boolean;
+  muted: boolean;
+  unread: number;
+  lastId: number;
+}
+
+export interface CommunityInvite {
+  id: number;
+  name: string;
+  from: string;
+}
+
+/** Everything new, asked in one request. */
+export interface Inbox {
+  unread: Unread[];
+  communities: CommunitySummary[];
+  invites: CommunityInvite[];
+}
+
+export interface CommunityChannel {
+  id: number;
+  name: string;
+  unread: number;
+}
+
+export interface CommunityMember {
+  username: string;
+  owner: boolean;
+  me: boolean;
+  invited: boolean;
+  online: boolean;
+  skin?: string | null;
+}
+
+export interface CommunityDetail {
+  id: number;
+  name: string;
+  owner: boolean;
+  muted: boolean;
+  channels: CommunityChannel[];
+  members: CommunityMember[];
+}
+
+export interface ChannelPage {
+  messages: ChatMessage[];
+  reactions: ChatReaction[];
+  /** Who is typing. */
+  typing: string[];
+  files: boolean;
+}
+
+export type CommunityAction =
+  | { kind: "create"; name: string }
+  | { kind: "rename"; id: number; name: string }
+  | { kind: "delete"; id: number }
+  | { kind: "invite"; id: number; username: string }
+  | { kind: "respond"; id: number; accept: boolean }
+  | { kind: "leave"; id: number }
+  | { kind: "kick"; id: number; username: string }
+  | { kind: "mute"; id: number; on: boolean }
+  | { kind: "createChannel"; id: number; name: string }
+  | { kind: "renameChannel"; channelId: number; name: string }
+  | { kind: "deleteChannel"; channelId: number }
+  | { kind: "send"; channelId: number; text: string; replyTo: number | null }
+  | { kind: "react"; channelId: number; messageId: number; emoji: string; on: boolean }
+  | { kind: "typing"; channelId: number };
+
+/** The new ids when something was created. */
+export interface CommunityResult {
+  id?: number;
+  channelId?: number;
 }
 
 export interface RecipeBuild {

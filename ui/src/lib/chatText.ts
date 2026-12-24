@@ -12,6 +12,7 @@ export function chatError(language: Language, code: string | null, fallback: str
     case "quota_exceeded": return t("Your file space is full. Old files free up after 30 days.", "Se llenó tu espacio de archivos. Los viejos se liberan a los 30 días.");
     case "storage_full": return t("The file space is full. Try again another day.", "El espacio de archivos está lleno. Probá otro día.");
     case "storage_failed": return t("The file service did not answer. Try again in a moment.", "El servicio de archivos no respondió. Probá en un momento.");
+    case "channel_gone": return t("That channel is not available anymore.", "Ese canal ya no está disponible.");
     case "file_gone": return t("That file is no longer available.", "Ese archivo ya no está disponible.");
     case "not_friends": return t("You can only message your friends.", "Solo podés escribirles a tus amigos.");
     case "reaction_limit": return t("That message already has all your reactions.", "Ya usaste todas tus reacciones en ese mensaje.");

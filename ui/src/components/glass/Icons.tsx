@@ -199,6 +199,14 @@ export const CloseIcon = (p: P) => (
   </svg>
 );
 
+/** Two speech bubbles: a place where a group talks. */
+export const CommunityIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 5.5h12v9H8l-5 3.5z" />
+    <path d="M18 9h3v10l-3.6-2.6H11v-1.9" />
+  </svg>
+);
+
 export const BackIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M19 12H5M11 6l-6 6 6 6" />
