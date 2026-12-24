@@ -13,6 +13,7 @@ use super::catalog::{self, Build, Client, Policy, MAX_ARTIFACT_BYTES};
 use crate::control::Control;
 use crate::download::{Downloader, Progress, ProgressTx, Tracker};
 use crate::error::{Error, Result};
+use crate::instance::Instance;
 use crate::paths::Paths;
 use crate::util::now_ms;
 
@@ -124,7 +125,66 @@ pub async fn install(env: &Env<'_>, client: &Client, tx: Option<ProgressTx>) -> 
     install_for(env, client, (os, arch), tx).await
 }
 
-pub(crate) async fn install_for(env: &Env<'_>, client: &Client, (os, arch): (&str, &str), tx: Option<ProgressTx>) -> Result<()> {
+pub(crate) async fn install_for(env: &Env<'_>, client: &Client, host: (&str, &str), tx: Option<ProgressTx>) -> Result<()> {
+    install_inner(env, client, host, tx, false).await
+}
+
+/// Installs again even if the folder says it is installed (it may be damaged): the new copy is
+/// downloaded, verified and unpacked beside the old one and only then swapped in, so a failure at any
+/// point leaves what was there untouched. Refuses when `running` is an instance that uses this client.
+pub async fn reinstall(env: &Env<'_>, client: &Client, running: Option<&Instance>, tx: Option<ProgressTx>) -> Result<()> {
+    let (os, arch) = host();
+    reinstall_for(env, client, (os, arch), running, tx).await
+}
+
+pub(crate) async fn reinstall_for(
+    env: &Env<'_>,
+    client: &Client,
+    host: (&str, &str),
+    running: Option<&Instance>,
+    tx: Option<ProgressTx>,
+) -> Result<()> {
+    if running.is_some_and(|i| i.rust_client.as_deref() == Some(client.id.as_str())) {
+        return Err(Error::rust("rust_client_in_use", "a game is running with this client; close it first"));
+    }
+    if !catalog::valid_id(&client.id) || crate::loader::validate_token(&client.tag).is_err() {
+        return Err(Error::rust("rust_catalog_invalid", "bad client id or tag"));
+    }
+    ensure_inside_root(env.paths, client)?;
+    install_inner(env, client, host, tx, true).await
+}
+
+/// The folder that gets replaced must be the one under `runtimes/rust/<client>/<tag>` of this launcher:
+/// no link on the way (it could point anywhere) and, once resolved, still under the launcher's root.
+fn ensure_inside_root(paths: &Paths, client: &Client) -> Result<()> {
+    let unsafe_path = |why: &str| Error::rust("rust_unsafe_path", format!("refusing to touch the client folder: {why}"));
+    let dir = install_dir(paths, client);
+    let mut cur = paths.root().to_path_buf();
+    let rel = dir.strip_prefix(paths.root()).map_err(|_| unsafe_path("outside the launcher folder"))?;
+    for part in rel.components() {
+        cur.push(part);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(m) if m.file_type().is_symlink() => return Err(unsafe_path("a link on the way")),
+            #[cfg(windows)]
+            Ok(m) if std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0 => {
+                return Err(unsafe_path("a link on the way"))
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if dir.exists() {
+        let real = dir.canonicalize()?;
+        let root = paths.root().canonicalize()?;
+        if !real.starts_with(&root) {
+            return Err(unsafe_path("it resolves outside the launcher folder"));
+        }
+    }
+    Ok(())
+}
+
+async fn install_inner(env: &Env<'_>, client: &Client, (os, arch): (&str, &str), tx: Option<ProgressTx>, force: bool) -> Result<()> {
     let Env { paths, downloader, control, policy } = *env;
     if client.builds.is_empty() {
         return Err(Error::rust("rust_not_published", format!("{} has no build published yet", client.name)));
@@ -137,7 +197,7 @@ pub(crate) async fn install_for(env: &Env<'_>, client: &Client, (os, arch): (&st
     if !catalog::valid_id(&client.id) || crate::loader::validate_token(&client.tag).is_err() {
         return Err(Error::rust("rust_catalog_invalid", "bad client id or tag"));
     }
-    if status_for(paths, client, os, arch) == (InstallStatus::Installed { tag: client.tag.clone() }) {
+    if !force && status_for(paths, client, os, arch) == (InstallStatus::Installed { tag: client.tag.clone() }) {
         send(&tx, Phase::Done, 1, 1);
         return Ok(());
     }
@@ -545,6 +605,130 @@ mod tests {
         let (r, dir) = extract(&[("client.exe", b"a"), ("lib/openal.dll", b"b"), ("lib/deep/x.bin", b"c")]);
         r.unwrap();
         assert_eq!(std::fs::read(dir.join("out/lib/deep/x.bin")).unwrap(), b"c");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn reinstalling_replaces_a_damaged_install() {
+        let dir = tmp("reinstall");
+        let bytes = zip_of(&[("client.exe", b"MZ good"), ("openal.dll", b"dll")]);
+        let (out, client, paths) = install_from_http(&dir, bytes.clone(), &bytes).await;
+        out.expect("installs");
+        let exe = exe_path(&paths, &client, &client.builds[0]).unwrap();
+        std::fs::write(&exe, b"corrupt").unwrap();
+        std::fs::remove_file(install_dir(&paths, &client).join("openal.dll")).unwrap();
+        // A plain install says "already installed" and leaves the damage.
+        let file = dir.join("c.zip");
+        std::fs::write(&file, &bytes).unwrap();
+        let client = client_with(reqwest::Url::from_file_path(&file).unwrap().as_str(), &bytes, "v1");
+        let dl = Downloader::new(reqwest::Client::new());
+        let policy = dev();
+        let control = Control::default();
+        let env = Env { paths: &paths, downloader: &dl, control: &control, policy: &policy };
+        install_for(&env, &client, ("windows", "x86_64"), None).await.unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"corrupt");
+        reinstall_for(&env, &client, ("windows", "x86_64"), None, None).await.expect("reinstalls");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ good");
+        assert!(install_dir(&paths, &client).join("openal.dll").is_file());
+        let leftovers: Vec<_> = std::fs::read_dir(install_dir(&paths, &client).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .filter(|n| n.starts_with('.') && n != ".work")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_reinstall_leaves_the_old_install_whole() {
+        let dir = tmp("reinstall-fail");
+        let bytes = zip_of(&[("client.exe", b"MZ old")]);
+        let (out, client, paths) = install_from_http(&dir, bytes.clone(), &bytes).await;
+        out.expect("installs");
+        // The catalog now pins a hash the file does not have.
+        let file = dir.join("c.zip");
+        std::fs::write(&file, &bytes).unwrap();
+        let mut bad = client_with(reqwest::Url::from_file_path(&file).unwrap().as_str(), &bytes, "v1");
+        bad.builds[0].sha256 = "ab".repeat(32);
+        let dl = Downloader::new(reqwest::Client::new());
+        let policy = dev();
+        let control = Control::default();
+        let env = Env { paths: &paths, downloader: &dl, control: &control, policy: &policy };
+        let e = reinstall_for(&env, &bad, ("windows", "x86_64"), None, None).await.unwrap_err();
+        assert!(e.is_rust("rust_hash_mismatch"), "{e}");
+        assert_eq!(std::fs::read(exe_path(&paths, &client, &client.builds[0]).unwrap()).unwrap(), b"MZ old");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn reinstalling_is_refused_while_a_game_uses_the_client() {
+        let dir = tmp("reinstall-busy");
+        let bytes = zip_of(&[("client.exe", b"MZ")]);
+        let (out, client, paths) = install_from_http(&dir, bytes.clone(), &bytes).await;
+        out.expect("installs");
+        let dl = Downloader::new(reqwest::Client::new());
+        let policy = dev();
+        let control = Control::default();
+        let env = Env { paths: &paths, downloader: &dl, control: &control, policy: &policy };
+        let mut inst: Instance = serde_json::from_value(serde_json::json!({
+            "id": "a", "name": "a", "mc_version": "26.3", "loader": "vanilla", "ram_mb": 1024, "created": 0
+        }))
+        .unwrap_or_else(|_| panic!("instance"));
+        inst.rust_client = Some(client.id.clone());
+        let e = reinstall_for(&env, &client, ("windows", "x86_64"), Some(&inst), None).await.unwrap_err();
+        assert!(e.is_rust("rust_client_in_use"), "{e}");
+        // Another client running is no obstacle.
+        inst.rust_client = Some("other".into());
+        let file = dir.join("c.zip");
+        std::fs::write(&file, &bytes).unwrap();
+        let local = client_with(reqwest::Url::from_file_path(&file).unwrap().as_str(), &bytes, "v1");
+        reinstall_for(&env, &local, ("windows", "x86_64"), Some(&inst), None).await.expect("fine");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn reinstalling_never_touches_anything_outside_the_root() {
+        let dir = tmp("reinstall-root");
+        let bytes = zip_of(&[("client.exe", b"MZ")]);
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), b"keep").unwrap();
+        let file = dir.join("c.zip");
+        std::fs::write(&file, &bytes).unwrap();
+        let client = client_with(reqwest::Url::from_file_path(&file).unwrap().as_str(), &bytes, "v1");
+        let paths = Paths::new(dir.join("data"));
+        // `runtimes/rust/<client>` is a link to a folder outside the launcher's.
+        std::fs::create_dir_all(paths.rust_runtimes()).unwrap();
+        let link = paths.rust_runtimes().join(&client.id);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&outside, &link).is_ok()
+            // No privilege for symlinks: a junction needs none and is just as much a way out.
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&outside)
+                .output()
+                .is_ok_and(|o| o.status.success());
+        let dl = Downloader::new(reqwest::Client::new());
+        let policy = dev();
+        let control = Control::default();
+        let env = Env { paths: &paths, downloader: &dl, control: &control, policy: &policy };
+        if made {
+            let e = reinstall_for(&env, &client, ("windows", "x86_64"), None, None).await.unwrap_err();
+            assert!(e.is_rust("rust_unsafe_path"), "{e}");
+            assert_eq!(std::fs::read(outside.join("precious.txt")).unwrap(), b"keep");
+            assert!(std::fs::read_dir(&outside).unwrap().count() == 1, "nothing was created outside");
+        } else {
+            eprintln!("link not allowed on this machine: link case skipped");
+        }
+        // A tag that climbs out is refused before any path is built.
+        let mut evil = client.clone();
+        evil.tag = "../../outside".into();
+        let e = reinstall_for(&env, &evil, ("windows", "x86_64"), None, None).await.unwrap_err();
+        assert!(e.is_rust("rust_catalog_invalid"), "{e}");
+        assert!(outside.join("precious.txt").is_file());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

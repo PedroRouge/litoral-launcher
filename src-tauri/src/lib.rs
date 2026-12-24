@@ -124,6 +124,7 @@ pub fn run() {
             rust_client::rust_list_versions,
             rust_client::rust_status,
             rust_client::rust_install,
+            rust_client::rust_reinstall,
             commands::list_instances,
             commands::create_instance,
             commands::delete_instance,

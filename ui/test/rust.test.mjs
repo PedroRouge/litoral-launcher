@@ -22,7 +22,7 @@ test("every code the Rust side can report has a text in both languages", () => {
     "rust_hash_mismatch", "rust_catalog_invalid", "rust_catalog_unreachable", "rust_unknown_client", "rust_version_unavailable",
     "rust_not_installed", "rust_install_busy", "rust_zip_unsafe", "rust_download_too_large", "rust_missing_binary",
     "rust_spawn_failed", "rust_auth_server_invalid", "rust_account_invalid", "rust_no_vulkan", "rust_missing_library",
-    "rust_early_exit", "rust_crashed",
+    "rust_early_exit", "rust_crashed", "rust_client_in_use", "rust_unsafe_path",
   ];
   for (const code of codes) {
     for (const es of [true, false]) assert.ok(codeText(code, "detail", es), `${code} ${es ? "es" : "en"}`);
@@ -83,4 +83,17 @@ test("game exit reasons come from mockRustExit", () => {
   assert.equal(rust.exitReason(), undefined);
   store.set("mockRustExit", "vulkan");
   assert.equal(rust.exitReason(), "rust_no_vulkan");
+});
+
+test("reinstall installs again, and is refused while a game uses the client", async () => {
+  store.clear();
+  const { rust, events } = make();
+  await rust.install("litoral-rust-client");
+  const first = events.length;
+  const again = await rust.reinstall("litoral-rust-client");
+  assert.equal(again.state, "installed");
+  assert.ok(events.length > first, "a reinstall reports progress again");
+  await assert.rejects(rust.reinstall("litoral-rust-client", true), /rust_client_in_use/);
+  store.set("mockRust", "hash");
+  await assert.rejects(rust.reinstall("litoral-rust-client"), /rust_hash_mismatch/);
 });

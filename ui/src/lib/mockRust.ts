@@ -77,6 +77,32 @@ export function createMockRust(host: Host) {
     return installed ? { state: "installed", tag: installed } : { state: "notInstalled" };
   };
 
+  const run = async (id: string, force: boolean): Promise<RustInstallStatus> => {
+      const now = status();
+      if (now.state === "unavailable") throw new Error("rust_not_published: Litoral Rust Client has no build published yet");
+      if (now.state === "unsupported") throw new Error("rust_unsupported_platform: Litoral Rust Client has no build for this system");
+      if (now.state === "installed" && !force) return now;
+      const step = host.begin();
+      const total = CLIENT.sizeBytes ?? 36 * MB;
+      const emit = (phase: RustInstallProgress["phase"], received: number, progress: number, message: string) =>
+        host.emit("rust-install-progress", { client: id, phase, received, total, progress, message });
+      const ticks = 12;
+      const wait = has("slow") ? 1000 : 250;
+      for (let i = 1; i <= ticks; i++) {
+        await step(wait);
+        emit("download", Math.round((total * i) / ticks), 0.85 * (i / ticks), "Downloading the Rust client");
+      }
+      await step(300);
+      if (has("hash")) throw new Error("rust_hash_mismatch: the downloaded file is not the one the catalog pins");
+      emit("verify", total, 0.9, "Verifying the Rust client");
+      await step(300);
+      emit("extract", total, 0.99, "Unpacking the Rust client");
+      await step(400);
+      installed = CLIENT.tag;
+      emit("done", total, 1, "Rust client ready");
+      return status();
+    }
+
   return {
     catalog: async (refresh?: boolean): Promise<RustCatalog> => {
       await host.delay(450);
@@ -99,31 +125,11 @@ export function createMockRust(host: Host) {
       if (id !== CLIENT.id) throw new Error(`rust_unknown_client: no client named ${id}`);
       return status();
     },
-    install: async (id: string): Promise<RustInstallStatus> => {
-      if (id !== CLIENT.id) throw new Error(`rust_unknown_client: no client named ${id}`);
-      const now = status();
-      if (now.state === "unavailable") throw new Error("rust_not_published: Litoral Rust Client has no build published yet");
-      if (now.state === "unsupported") throw new Error("rust_unsupported_platform: Litoral Rust Client has no build for this system");
-      if (now.state === "installed") return now;
-      const step = host.begin();
-      const total = CLIENT.sizeBytes ?? 36 * MB;
-      const emit = (phase: RustInstallProgress["phase"], received: number, progress: number, message: string) =>
-        host.emit("rust-install-progress", { client: id, phase, received, total, progress, message });
-      const ticks = 12;
-      const wait = has("slow") ? 1000 : 250;
-      for (let i = 1; i <= ticks; i++) {
-        await step(wait);
-        emit("download", Math.round((total * i) / ticks), 0.85 * (i / ticks), "Downloading the Rust client");
-      }
-      await step(300);
-      if (has("hash")) throw new Error("rust_hash_mismatch: the downloaded file is not the one the catalog pins");
-      emit("verify", total, 0.9, "Verifying the Rust client");
-      await step(300);
-      emit("extract", total, 0.99, "Unpacking the Rust client");
-      await step(400);
-      installed = CLIENT.tag;
-      emit("done", total, 1, "Rust client ready");
-      return status();
+    install: (id: string): Promise<RustInstallStatus> => run(id, false),
+    /** `inUse`: a game with this client is running; the real backend refuses then. */
+    reinstall: (id: string, inUse = false): Promise<RustInstallStatus> => {
+      if (inUse) return Promise.reject(new Error("rust_client_in_use: a game is running with this client; close it first"));
+      return run(id, true);
     },
     /** The reason of the game exit the mock should report (Rust instances only). */
     exitReason: (): string | undefined => {

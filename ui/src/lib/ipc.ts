@@ -686,6 +686,7 @@ const mockBackend = {
   rustListVersions: (client: string) => mockRust.listVersions(client),
   rustStatus: (client: string) => mockRust.status(client),
   rustInstall: (client: string) => mockRust.install(client),
+  rustReinstall: (client: string) => mockRust.reinstall(client, mockRunning !== null && mockInstances.find((i) => i.id === mockRunning)?.rustClient === client),
   screenshotsList: (instanceId: string) => mockScreenshots.list(instanceId),
   screenshotThumbnail: (instanceId: string, name: string) => mockScreenshots.thumbnail(instanceId, name),
   screenshotImage: (instanceId: string, name: string) => mockScreenshots.image(instanceId, name),
@@ -1182,6 +1183,7 @@ const real = {
   rustListVersions: (client: string) => tauriInvoke<RustVersion[]>("rust_list_versions", { client }),
   rustStatus: (client: string) => tauriInvoke<RustInstallStatus>("rust_status", { client }),
   rustInstall: (client: string) => tauriInvoke<RustInstallStatus>("rust_install", { client }),
+  rustReinstall: (client: string) => tauriInvoke<RustInstallStatus>("rust_reinstall", { client }),
   screenshotsList: (instanceId: string) => tauriInvoke<Screenshot[]>("screenshots_list", { instanceId }),
   screenshotThumbnail: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_thumbnail", { instanceId, name }),
   screenshotImage: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_image", { instanceId, name }),
@@ -1625,6 +1627,13 @@ export const ipc = {
   rustStatus: wrap((client: string) => backend().rustStatus(client)),
   /** Pause and cancel are `ipc.installPause` / `ipc.installCancel`, like any other download. Progress: `onRustInstallProgress`. */
   rustInstall: wrap((client: string) => backend().rustInstall(client)),
+  /**
+   * Installs the client again over a damaged copy (button "Reinstall client"). Same `onRustInstallProgress`
+   * events, pause and cancel as `rustInstall`. Resolves `{state:"installed"}`. Errors: `rust_client_in_use`
+   * (an instance using the client is running), `rust_install_busy`, plus the install errors. A failure leaves
+   * the old copy untouched.
+   */
+  rustReinstall: wrap((client: string) => backend().rustReinstall(client)),
   onRustInstallProgress: (cb: (p: RustInstallProgress) => void) => listen<RustInstallProgress>("rust-install-progress", cb),
   screenshotsList: wrap((instanceId: string) => backend().screenshotsList(instanceId)),
   screenshotThumbnail: wrap((instanceId: string, name: string) => backend().screenshotThumbnail(instanceId, name)),

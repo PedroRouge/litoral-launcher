@@ -108,6 +108,24 @@ pub async fn rust_install(app: AppHandle, state: State<'_, AppState>, client: St
     result.map_err(|e| e.to_string())
 }
 
+/// Installs the client again over a damaged copy (`rust_missing_library`, `rust_hash_mismatch`,
+/// `rust_missing_binary`, a client that will not start). Same progress event, pause and cancel as
+/// `rust_install`. Refused with `rust_client_in_use` while an instance that uses the client is running;
+/// a failure leaves the old copy as it was.
+#[tauri::command]
+pub async fn rust_reinstall(app: AppHandle, state: State<'_, AppState>, client: String) -> CmdResult<InstallStatus> {
+    let running = crate::state::lock(&state.running).clone();
+    if state.rust_installing.swap(true, Ordering::SeqCst) {
+        return Err("rust_install_busy: the Rust client is already being installed".into());
+    }
+    let (tx, rx) = mpsc::unbounded_channel::<Progress>();
+    let fwd = tauri::async_runtime::spawn(crate::bridge::forward_rust_progress(app.clone(), None, client.clone(), rx));
+    let result = crate::bridge::controlled_core(&app).rust_reinstall(&client, running.as_deref(), Some(tx)).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), fwd).await;
+    state.rust_installing.store(false, Ordering::SeqCst);
+    result.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

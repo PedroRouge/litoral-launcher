@@ -72,6 +72,16 @@ extraction into a staging folder with zip-slip refusals (`..`, absolute, backsla
 duplicates ignoring case, > 600 files, > 1.5 GiB unpacked), then an atomic swap. `.verified` stores the
 zip hash. Shared game data: `<root>/rust/<client>/{assets,versions}`.
 
+## Reinstall
+
+`rust_reinstall(client)` (`LauncherCore::rust_reinstall`) installs again over a damaged copy
+(`rust_missing_library`, `rust_hash_mismatch`, `rust_missing_binary`). It downloads, verifies and unpacks
+beside the old copy and swaps only at the end, so a failure at any point (hash, cancel, disk) leaves the
+old copy as it was; nothing is deleted first. Same progress event, pause and cancel as `rust_install`.
+Refused with `rust_client_in_use` while the running instance uses the client, and with `rust_unsafe_path`
+when `runtimes/rust/<client>/<tag>` has a link (symlink or junction) on the way or resolves outside the
+launcher's root. A client id or tag that climbs out is `rust_catalog_invalid`.
+
 ## Launch
 
 `launch::start` builds `litoral-rust-client --version=<mc> --game-dir=.. --assets-dir=.. --versions-dir=..
@@ -107,5 +117,5 @@ the launcher never writes Java command lines or mod counts for it.
 `rust_catalog_invalid`, `rust_catalog_unreachable`, `rust_zip_unsafe`, `rust_download_too_large`,
 `rust_missing_binary`, `rust_spawn_failed`, `rust_auth_server_invalid`, `rust_account_invalid`,
 `rust_version_unavailable`, `rust_unknown_client`, `rust_instance_has_no_mods`,
-`rust_needs_litoral_account` (bridge), `rust_install_busy` (command), plus the exit reasons above.
+`rust_needs_litoral_account` (bridge), `rust_install_busy`, `rust_client_in_use`, `rust_unsafe_path` (reinstall), plus the exit reasons above.
 They cross IPC as `code: detail`; texts are in `ui/src/lib/errorText.ts`.

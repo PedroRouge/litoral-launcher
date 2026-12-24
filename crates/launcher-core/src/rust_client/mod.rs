@@ -173,6 +173,21 @@ impl LauncherCore {
         Ok(install::status(&self.paths, &c).await)
     }
 
+    /// Installs the client again over a damaged copy. `running` is the instance that is playing now
+    /// (if any): when it uses this client the call is refused with `rust_client_in_use`. The old copy
+    /// stays until the new one is verified and unpacked. Progress stages as in `rust_install`.
+    pub async fn rust_reinstall(&self, client: &str, running: Option<&str>, tx: Option<crate::ProgressTx>) -> Result<InstallStatus> {
+        let (c, _) = self.rust_client_of(client).await?;
+        let running = match running {
+            Some(id) => instance::get(&self.paths, id).await.ok(),
+            None => None,
+        };
+        let policy = Policy::standard();
+        let env = install::Env { paths: &self.paths, downloader: &self.downloader, control: &self.control, policy: &policy };
+        install::reinstall(&env, &c, running.as_ref(), tx).await?;
+        Ok(install::status(&self.paths, &c).await)
+    }
+
     pub async fn create_rust_instance(&self, name: &str, mc_version: &str, client: &str) -> Result<Instance> {
         crate::loader::validate_token(mc_version)?;
         let (c, _) = self.rust_client_of(client).await?;
