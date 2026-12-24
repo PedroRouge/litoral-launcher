@@ -12,6 +12,21 @@ export const isChannelName = (typed: string): boolean => {
   return slug.length <= MAX_CHANNEL_NAME && /^[\p{Ll}\p{N}_-]+$/u.test(slug);
 };
 
+/**
+ * Turns "active for N seconds" into a start time, once, when the answer arrives: reading it again later
+ * (from the cache, or after a local change) must not move the clock. Rounding and travel time wobble by a
+ * couple of seconds between answers, so a start that close to the one on screen keeps that one.
+ */
+export function stampVoice(detail: CommunityDetail, now: number, before: CommunityDetail | null): CommunityDetail {
+  const voice = detail.voice?.map((v) => {
+    if (v.seconds == null) return v;
+    const fresh = now - v.seconds * 1000;
+    const shown = before?.voice?.find((o) => o.id === v.id)?.since;
+    return { ...v, since: shown !== undefined && Math.abs(shown - fresh) < 3000 ? shown : fresh };
+  });
+  return voice ? { ...detail, voice } : detail;
+}
+
 /** Invitations plus unread messages of the communities that are not silenced. */
 export const communityBadge = (communities: CommunitySummary[], invites: CommunityInvite[]): number =>
   invites.length + communities.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0);

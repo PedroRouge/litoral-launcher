@@ -50,7 +50,7 @@ export function createCache(store: CacheStore | null) {
   const save = () => {
     if (!disk.owner) return;
     // Who was in a voice channel is only true at the moment it was asked.
-    const text = JSON.stringify({ ...disk, details: disk.details.map((d) => ({ ...d, voice: d.voice?.map((v) => ({ ...v, members: [], seconds: null })) })) });
+    const text = JSON.stringify({ ...disk, details: disk.details.map((d) => ({ ...d, voice: d.voice?.map((v) => ({ ...v, members: [], seconds: null, since: undefined })) })) });
     if (text === written) return;
     try {
       store?.setItem(KEY, text);

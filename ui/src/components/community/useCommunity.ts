@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cache } from "../../lib/cache";
+import { stampVoice } from "../../lib/community";
 import { ipc, toAppError } from "../../lib/ipc";
 import type { AppError } from "../../lib/ipc";
 import type { CommunityDetail } from "../../lib/types";
@@ -30,8 +31,9 @@ export function useCommunity(id: number | null): Community {
       if (document.hidden) return;
       const turn = ++latest;
       ipc.communityDetail(id).then(
-        (detail) => {
+        (answer) => {
           if (!alive || turn !== latest) return;
+          const detail = stampVoice(answer, Date.now(), cache.detail(id));
           cache.putDetail(detail);
           setState({ detail, error: null });
         },

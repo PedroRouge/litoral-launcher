@@ -11,7 +11,8 @@ interface Group {
   invitedBy?: string;
   channels: Array<{ id: number; name: string; unread: number }>;
   members: CommunityDetail["members"];
-  voice?: NonNullable<CommunityDetail["voice"]>;
+  /** `started` is when the channel stopped being empty (ms), as the server keeps it. */
+  voice?: Array<NonNullable<CommunityDetail["voice"]>[number] & { started?: number }>;
 }
 
 const member = (username: string, over: Partial<CommunityDetail["members"][number]> = {}) => ({ username, owner: false, me: false, invited: false, online: false, skin: null, ...over });
@@ -36,7 +37,7 @@ function all(): Group[] {
     {
       id: 1, name: "Los pibes del río", owner: true, muted: false,
       channels: [{ id: 11, name: "general", unread: 0 }, { id: 12, name: "coordenadas", unread: 2 }],
-      voice: [{ id: 111, name: "general", seconds: 754, members: [{ username: "Alex_Lit", seconds: 754 }, { username: "Notch_fan", seconds: 62 }] }, { id: 112, name: "minería", members: [] }],
+      voice: [{ id: 111, name: "general", started: Date.now() - 754_000, members: [{ username: "Alex_Lit", seconds: 754 }, { username: "Notch_fan", seconds: 62 }] }, { id: 112, name: "minería", members: [] }],
       members: [member(me(), { owner: true, me: true, online: true }), member("Alex_Lit", { online: true }), member("Notch_fan"), member("Creeper99", { invited: true })],
     },
     { id: 2, name: "SMP de los viernes", owner: false, muted: false, channels: [{ id: 21, name: "general", unread: 3 }], members: [member("Alex_Lit", { owner: true, online: true }), member(me(), { me: true, online: true })] },
@@ -154,7 +155,7 @@ export const mockCommunities = {
   communityDetail: async (id: number): Promise<CommunityDetail> => {
     await wait();
     const g = byId(id);
-    return { id, name: g.name, owner: g.owner, muted: g.muted, channels: g.channels.map((c) => ({ ...c })), voice: (g.voice ?? []).map((v) => ({ ...v, members: [...v.members] })), members: g.members.map((m) => ({ ...m })) };
+    return { id, name: g.name, owner: g.owner, muted: g.muted, channels: g.channels.map((c) => ({ ...c })), voice: (g.voice ?? []).map(({ started, ...v }) => ({ ...v, seconds: v.members.length && started ? Math.round((Date.now() - started) / 1000) : null, members: [...v.members] })), members: g.members.map((m) => ({ ...m })) };
   },
   communityMessages: async (channelId: number, after: number): Promise<ChannelPage> => {
     await wait();

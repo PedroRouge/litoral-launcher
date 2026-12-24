@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toRows } from "../src/lib/chat.ts";
-import { channelSlug, communityBadge, isChannelName, pickChannel, pickCommunity, sortMembers } from "../src/lib/community.ts";
+import { channelSlug, communityBadge, isChannelName, pickChannel, pickCommunity, sortMembers, stampVoice } from "../src/lib/community.ts";
 
 test("channel names are slugged like the server does", () => {
   assert.equal(channelSlug("  #Mundo  Nuevo "), "mundo-nuevo");
@@ -23,6 +23,16 @@ test("the selection survives only while it still exists", () => {
 test("members: online, then offline, then invited", () => {
   const m = (username, online, invited = false) => ({ username, online, invited });
   assert.deepEqual(sortMembers([m("zed", false, true), m("bo", false), m("cat", true), m("abe", true)]).map((x) => x.username), ["abe", "cat", "bo", "zed"]);
+});
+
+test("the voice clock is fixed when the answer arrives and never rewinds on a re-read", () => {
+  const answer = (seconds) => ({ voice: [{ id: 1, seconds, members: [] }, { id: 2, seconds: null, members: [] }] });
+  const first = stampVoice(answer(100), 500_000, null);
+  assert.deepEqual(first.voice.map((v) => v.since), [400_000, undefined]);
+  // A later answer, rounded and delayed a little, keeps the clock where it was.
+  assert.equal(stampVoice(answer(119), 520_000, first).voice[0].since, 400_000);
+  // The channel emptied and started again: that one is new.
+  assert.equal(stampVoice(answer(4), 600_000, first).voice[0].since, 596_000);
 });
 
 test("in a channel two people never share a group", () => {

@@ -598,6 +598,8 @@ export interface VoiceChannel {
   name: string;
   /** How long the channel has been in use; null or absent while empty. */
   seconds?: number | null;
+  /** Client only: when the channel started, on this computer's clock (ms), fixed when the answer arrived. */
+  since?: number;
   members: Array<{ username: string; seconds: number }>;
 }
 

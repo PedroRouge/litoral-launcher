@@ -1,5 +1,5 @@
 /** The voice channels of the open community: one click enters, and whoever is inside is listed under each. */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { ME } from "../../lib/callAudio";
@@ -26,8 +26,6 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
   const t = (en: string, es: string) => tx(language, en, es);
   const { voice, talking, joinVoice, joining } = useCall();
   const { litoral } = useLauncher();
-  /** When the list arrived, to count from there. */
-  const asked = useMemo(() => Date.now(), [detail]);
   const me = litoral?.name ?? "";
   const channels = detail.voice ?? [];
 
@@ -70,7 +68,7 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
           const on = joining ? joining === channel.id : voice.phase !== "idle" && voice.id === channel.id;
           const inside = rows(channel);
           // One clock per channel: mine comes with each poll, the others with the list.
-          const since = inside.length === 0 ? undefined : (voice.phase !== "idle" && voice.id === channel.id ? voice.since : undefined) ?? (channel.seconds == null ? undefined : asked - channel.seconds * 1000);
+          const since = inside.length === 0 ? undefined : (voice.phase !== "idle" && voice.id === channel.id ? voice.since : undefined) ?? channel.since;
           return (
             <li key={channel.id}>
               <div className="comm-voice">
