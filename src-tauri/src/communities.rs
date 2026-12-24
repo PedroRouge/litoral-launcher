@@ -6,6 +6,7 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 use crate::bridge::{friends_account, need_account};
+use crate::chat::http;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -15,14 +16,14 @@ fn text(e: launcher_core::Error) -> String {
 
 async fn session(app: &AppHandle) -> CmdResult<(reqwest::Client, yggdrasil::Account)> {
     let account = friends_account(app).await?.ok_or_else(need_account)?;
-    Ok((yggdrasil::http_client().map_err(text)?, account))
+    Ok((http()?, account))
 }
 
 /// Empty without an account, so the UI can poll without caring.
 #[tauri::command]
 pub async fn chat_inbox(app: AppHandle) -> CmdResult<Inbox> {
     let Some(a) = friends_account(&app).await? else { return Ok(Inbox::default()) };
-    let http = yggdrasil::http_client().map_err(text)?;
+    let http = http()?;
     communities::inbox(&http, &a).await.map_err(text)
 }
 

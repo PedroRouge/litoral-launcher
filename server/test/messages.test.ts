@@ -94,5 +94,19 @@ describe("friend chat", () => {
     let last = 0;
     for (let i = 0; i < 62; i++) last = (await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: `m${i}` } })).status;
     expect(last).toBe(429);
+  }, 30_000);
+});
+
+describe("client ids", () => {
+  it("echoes the id only to the sender and posts a retry once", async () => {
+    const ana = await user("ana", true);
+    const beto = await user("beto");
+    await befriend(ana, beto, "beto", "ana");
+    const body = { username: "beto", text: "hola", clientId: "abcdefgh-0001" };
+    const first = (await api("POST", "/v1/messages", { token: ana, body })).body.id;
+    expect((await api("POST", "/v1/messages", { token: ana, body: { ...body, retry: true } })).body.id).toBe(first);
+    const mine = (await api("GET", "/v1/messages?with=beto", { token: ana })).body.messages;
+    expect(mine.map((m: any) => [m.id, m.clientId])).toEqual([[first, "abcdefgh-0001"]]);
+    expect((await api("GET", "/v1/messages?with=ana", { token: beto })).body.messages[0].clientId).toBeUndefined();
   });
 });

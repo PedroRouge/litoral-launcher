@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { MAX_PEOPLE } from "../../lib/call";
@@ -10,7 +10,6 @@ import { PhoneIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { Thread } from "./Thread";
 import { useConversation } from "./useConversation";
-import type { useUploads } from "./useUploads";
 
 // The call screen is only loaded when there is a call to show.
 const CallStage = lazy(() => import("../call/CallStage").then((m) => ({ default: m.CallStage })));
@@ -32,7 +31,7 @@ function CallButton({ peer, online }: { peer: string; online: boolean }) {
   );
 }
 
-export function ConversationPane({ peer, uploads, sentTick }: { peer: string; uploads: ReturnType<typeof useUploads>; sentTick: number }) {
+export function ConversationPane({ peer }: { peer: string }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { friends, litoral, litoralSkin } = useLauncher();
@@ -41,9 +40,6 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
   const inStage = stage && call.phase !== "idle";
   const friend = friends?.friends.find((f) => f.username === peer);
   const me = litoral?.name ?? t("Me", "Yo");
-
-  // A finished upload shows at once.
-  useEffect(() => { if (sentTick) chat.refresh(); }, [sentTick, chat.refresh]);
 
   const status = !friend ? "" : !friend.online ? t("Offline", "Desconectado") : friend.activity ?? (friend.status === "away" ? t("Away", "Ausente") : t("Online", "En línea"));
 
@@ -65,7 +61,7 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
         target={{
           key: peer,
           placeholder: t(`Message ${peer}`, `Mensaje para ${peer}`),
-          send: (text, replyTo) => ipc.chatSend(peer, text, replyTo),
+          send: (text, replyTo, clientId, retry) => ipc.chatSend(peer, text, replyTo, clientId, retry),
           typing: () => ipc.chatTyping(peer),
           upload: { to: peer },
         }}
@@ -80,8 +76,6 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
             <p>{t(`Say hi to ${peer}. Messages and files are kept for 30 days.`, `Saludá a ${peer}. Los mensajes y archivos se guardan 30 días.`)}</p>
           </>
         }
-        pending={uploads.uploads.filter((u) => u.file.to === peer && u.file.channel == null)}
-        uploads={uploads}
         hidden={inStage}
       />
     </section>

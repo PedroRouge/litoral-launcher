@@ -47,6 +47,9 @@ pub struct ChatMessage {
     pub caption: Option<String>,
     #[serde(default)]
     pub attachment: Option<Attachment>,
+    /// The sender's own id, echoed only to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,11 +123,18 @@ pub struct Upload {
     /// A community channel instead of a friend; `to` is then ignored.
     #[serde(default)]
     pub channel: Option<i64>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// A second attempt: the server answers with the first one if it did arrive.
+    #[serde(default)]
+    pub retry: bool,
 }
 
-pub async fn send_text(http: &Client, account: &Account, to: &str, text: &str, reply_to: Option<i64>) -> Result<()> {
-    let body = json!({ "username": name_ok(to)?, "text": text, "replyTo": reply_to });
-    call(http, account, Method::POST, "/v1/messages", Some(body)).await.map(|_| ())
+/// The new message's id, 0 when the server does not say.
+pub async fn send_text(http: &Client, account: &Account, to: &str, text: &str, reply_to: Option<i64>, client_id: Option<&str>, retry: bool) -> Result<i64> {
+    let body = json!({ "username": name_ok(to)?, "text": text, "replyTo": reply_to, "clientId": client_id, "retry": retry });
+    let v = call(http, account, Method::POST, "/v1/messages", Some(body)).await?;
+    Ok(v["id"].as_i64().unwrap_or(0))
 }
 
 pub async fn send_instance(http: &Client, account: &Account, to: &str, recipe: &SharedInstance) -> Result<()> {
@@ -158,9 +168,9 @@ fn header_text(s: &str) -> String {
         .collect()
 }
 
-/// Sends one file. `progress` gets `(bytes handed to the connection, total)`.
-/// Never retried: a second attempt could post the same file twice.
-pub async fn upload(http: &Client, account: &Account, file: &Upload, bytes: Vec<u8>, progress: impl Fn(u64, u64) + Send + Sync + 'static) -> Result<()> {
+/// Sends one file and answers the message id. `progress` gets `(bytes handed to the connection, total)`.
+/// Never retried on its own: only the player asks again, with `retry` set.
+pub async fn upload(http: &Client, account: &Account, file: &Upload, bytes: Vec<u8>, progress: impl Fn(u64, u64) + Send + Sync + 'static) -> Result<i64> {
     let target = match file.channel {
         Some(id) => format!("/v1/channels/{id}/files?"),
         None => format!("/v1/messages/files?with={}&", name_ok(&file.to)?),
@@ -177,6 +187,12 @@ pub async fn upload(http: &Client, account: &Account, file: &Upload, bytes: Vec<
     }
     if let Some(ms) = file.duration_ms {
         url.push_str(&format!("durationMs={ms}&"));
+    }
+    if let Some(id) = file.client_id.as_deref() {
+        url.push_str(&format!("clientId={}&", header_text(id)));
+    }
+    if file.retry {
+        url.push_str("retry=1&");
     }
     url.truncate(url.len() - 1);
     let total = bytes.len() as u64;
@@ -200,10 +216,10 @@ pub async fn upload(http: &Client, account: &Account, file: &Upload, bytes: Vec<
         .await
         .map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
     let status = resp.status();
-    if status.is_success() {
-        return Ok(());
-    }
     let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        return Ok(v["id"].as_i64().unwrap_or(0));
+    }
     Err(api_error(status, &v))
 }
 
@@ -292,6 +308,7 @@ mod tests {
                     assert_eq!(r.body.len(), 150_000);
                     Resp { status: 201, body: br#"{"ok":true}"#.to_vec(), headers: vec![] }
                 }
+                ("POST", "/v1/messages/files?with=alex&clientId=abcdefgh-1&retry=1") => Resp { status: 201, body: br#"{"ok":true,"id":7}"#.to_vec(), headers: vec![] },
                 ("POST", "/v1/messages/files?with=alex") => Resp { status: 503, body: br#"{"error":{"code":"files_unavailable","message":"no"}}"#.to_vec(), headers: vec![] },
                 ("GET", "/v1/files/9") => Resp::bytes(vec![1, 2, 3]),
                 _ => Resp { status: 404, body: br#"{"error":{"code":"file_gone","message":"gone"}}"#.to_vec(), headers: vec![] },
@@ -300,8 +317,8 @@ mod tests {
         .await;
         let http = crate::yggdrasil::http_client().unwrap();
         let a = acct(&srv.base);
-        send_text(&http, &a, "alex", "hola", Some(1)).await.unwrap();
-        assert!(send_text(&http, &a, "../x", "no", None).await.is_err());
+        assert_eq!(send_text(&http, &a, "alex", "hola", Some(1), Some("abcdefgh-1"), false).await.unwrap(), 1);
+        assert!(send_text(&http, &a, "../x", "no", None, None, false).await.is_err());
         let recipe = SharedInstance { name: "P".into(), mc_version: "1.21.1".into(), loader: "fabric".into(), loader_version: None, mods: vec![] };
         send_instance(&http, &a, "alex", &recipe).await.unwrap();
 
@@ -319,12 +336,15 @@ mod tests {
 
         let seen = Arc::new(AtomicU64::new(0));
         let s = seen.clone();
-        let file = Upload { to: "alex".into(), name: "nota ñ.webm".into(), mime: "audio/webm".into(), caption: None, reply_to: Some(1), duration_ms: Some(1500), channel: None };
+        let file = Upload { to: "alex".into(), name: "nota ñ.webm".into(), mime: "audio/webm".into(), caption: None, reply_to: Some(1), duration_ms: Some(1500), channel: None, client_id: None, retry: false };
         upload(&http, &a, &file, vec![7; 150_000], move |sent, _| s.store(sent, Ordering::SeqCst)).await.unwrap();
         assert_eq!(seen.load(Ordering::SeqCst), 150_000);
         let plain = Upload { reply_to: None, duration_ms: None, ..file };
         assert!(upload(&http, &a, &plain, vec![1], |_, _| {}).await.unwrap_err().is_auth("files_unavailable"));
         assert!(upload(&http, &a, &plain, vec![0; MAX_FILE_BYTES + 1], |_, _| {}).await.unwrap_err().is_auth("too_large"));
+
+        let again = Upload { client_id: Some("abcdefgh-1".into()), retry: true, ..plain.clone() };
+        assert_eq!(upload(&http, &a, &again, vec![1], |_, _| {}).await.unwrap(), 7);
 
         let channel = Upload { channel: Some(4), ..plain };
         assert!(upload(&http, &a, &channel, vec![1], |_, _| {}).await.unwrap_err().is_auth("file_gone"));

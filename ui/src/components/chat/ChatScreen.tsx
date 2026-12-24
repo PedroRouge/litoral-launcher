@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { sortPeers } from "../../lib/chat";
@@ -7,7 +7,6 @@ import { clearAttachments } from "./attachmentStore";
 import { BackIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { ConversationPane } from "./ConversationPane";
-import { useUploads } from "./useUploads";
 import "./chat.css";
 
 /** The chat takes the whole window: friends on the left, the conversation on the right. */
@@ -15,9 +14,7 @@ export function ChatScreen() {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { friends, chatPeer, openChat, setView, unreadBy } = useLauncher();
-  const [sentTick, setSentTick] = useState(0);
   const { setStage } = useCall();
-  const uploads = useUploads(() => setSentTick((n) => n + 1));
   const list = sortPeers(friends?.friends ?? [], unreadBy);
 
   useEffect(() => clearAttachments, []);
@@ -64,7 +61,7 @@ export function ChatScreen() {
         </nav>
       </aside>
       {chatPeer ? (
-        <ConversationPane key={chatPeer} peer={chatPeer} uploads={uploads} sentTick={sentTick} />
+        <ConversationPane key={chatPeer} peer={chatPeer} />
       ) : (
         <div className="conv-blank"><p>{t("Choose a friend to start chatting.", "Elegí un amigo para chatear.")}</p></div>
       )}

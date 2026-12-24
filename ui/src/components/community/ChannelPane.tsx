@@ -5,7 +5,6 @@ import { ipc } from "../../lib/ipc";
 import type { CommunityChannel, CommunityDetail } from "../../lib/types";
 import { Thread } from "../chat/Thread";
 import { useConversation } from "../chat/useConversation";
-import type { useUploads } from "../chat/useUploads";
 import { Button } from "../glass/Glass";
 import { FriendsIcon, SettingsIcon } from "../glass/Icons";
 import type { OpenDialog } from "./CommunityScreen";
@@ -13,8 +12,6 @@ import type { OpenDialog } from "./CommunityScreen";
 interface Props {
   detail: CommunityDetail;
   channel: CommunityChannel;
-  uploads: ReturnType<typeof useUploads>;
-  sentTick: number;
   membersOpen: boolean;
   onMembers: () => void;
   onDialog: (d: OpenDialog) => void;
@@ -22,7 +19,7 @@ interface Props {
   onRead: () => void;
 }
 
-export function ChannelPane({ detail, channel, uploads, sentTick, membersOpen, onMembers, onDialog, onRead }: Props) {
+export function ChannelPane({ detail, channel, membersOpen, onMembers, onDialog, onRead }: Props) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { litoral, litoralSkin } = useLauncher();
@@ -32,7 +29,6 @@ export function ChannelPane({ detail, channel, uploads, sentTick, membersOpen, o
   const online = detail.members.filter((m) => m.online).length;
   const [first, second, ...rest] = chat.typing;
 
-  useEffect(() => { if (sentTick) chat.refresh(); }, [sentTick, chat.refresh]);
   useEffect(() => { if (chat.loaded) onRead(); }, [chat.loaded, onRead]);
 
   const typingText = !first
@@ -62,7 +58,8 @@ export function ChannelPane({ detail, channel, uploads, sentTick, membersOpen, o
         target={{
           key: `#${id}`,
           placeholder: t(`Message #${channel.name}`, `Mensaje en #${channel.name}`),
-          send: (text, replyTo) => ipc.communityAction({ kind: "send", channelId: id, text, replyTo }),
+          from: me,
+          send: (text, replyTo, clientId, retry) => ipc.communityAction({ kind: "send", channelId: id, text, replyTo, clientId, retry }).then((r) => r.id ?? 0),
           typing: () => ipc.communityAction({ kind: "typing", channelId: id }),
           upload: { to: "", channel: id },
         }}
@@ -76,8 +73,6 @@ export function ChannelPane({ detail, channel, uploads, sentTick, membersOpen, o
             <p>{t("Write the first message. Messages and files are kept for 30 days.", "Escribí el primer mensaje. Los mensajes y archivos se guardan 30 días.")}</p>
           </>
         }
-        pending={uploads.uploads.filter((u) => u.file.channel === id)}
-        uploads={uploads}
       />
     </section>
   );

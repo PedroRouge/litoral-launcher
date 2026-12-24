@@ -1021,17 +1021,18 @@ const real = {
     tauriInvoke<ModpackInstallResult>("mr_install_modpack", { project, version, name }),
   mrListInstalled: (instanceId: string, checkUpdates: boolean) => tauriInvoke<MrInstalledMod[]>("mr_list_installed", { instanceId, checkUpdates }),
   mrRemove: (instanceId: string, project: string) => tauriInvoke<void>("mr_remove", { instanceId, project }),
-  chatSend: (username: string, text: string, replyTo: number | null) => tauriInvoke<void>("chat_send", { username, text, replyTo }),
+  chatSend: (username: string, text: string, replyTo: number | null, clientId: string, retry: boolean) =>
+    tauriInvoke<number>("chat_send", { username, text, replyTo, clientId, retry }),
   chatConversation: (username: string, after: number) => tauriInvoke<ChatPage>("chat_conversation", { with: username, after }),
   chatReact: (username: string, id: number, emoji: string, on: boolean) => tauriInvoke<void>("chat_react", { with: username, id, emoji, on }),
   chatTyping: (username: string) => tauriInvoke<void>("chat_typing", { with: username }),
   /** The bytes go as the raw IPC body; the description travels in a header. */
-  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<void> => {
+  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<number> => {
     const { invoke } = await import("@tauri-apps/api/core");
     const uploadId = crypto.randomUUID();
     const stop = await tauriListen<{ id: string; sent: number; total: number }>("chat-upload", (p) => p.id === uploadId && onProgress(p.sent, p.total));
     try {
-      await invoke<void>("chat_upload", bytes, { headers: { "x-meta": encodeURIComponent(JSON.stringify({ ...file, uploadId })) } });
+      return await invoke<number>("chat_upload", bytes, { headers: { "x-meta": encodeURIComponent(JSON.stringify({ ...file, uploadId })) } });
     } finally {
       stop();
     }
@@ -1228,7 +1229,8 @@ export const ipc = {
   mrInstallModpack: wrap((project: string, version?: string, name?: string) => backend().mrInstallModpack(project, version, name)),
   mrListInstalled: wrap((instanceId: string, checkUpdates: boolean) => backend().mrListInstalled(instanceId, checkUpdates)),
   mrRemove: wrap((instanceId: string, project: string) => backend().mrRemove(instanceId, project)),
-  chatSend: wrap((username: string, text: string, replyTo: number | null) => backend().chatSend(username, text, replyTo)),
+  chatSend: wrap((username: string, text: string, replyTo: number | null, clientId: string, retry: boolean) =>
+    backend().chatSend(username, text, replyTo, clientId, retry)),
   chatConversation: wrap((username: string, after: number) => backend().chatConversation(username, after)),
   chatReact: wrap((username: string, id: number, emoji: string, on: boolean) => backend().chatReact(username, id, emoji, on)),
   chatTyping: wrap((username: string) => backend().chatTyping(username)),

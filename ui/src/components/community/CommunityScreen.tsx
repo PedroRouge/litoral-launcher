@@ -4,7 +4,6 @@ import { pickChannel, pickCommunity } from "../../lib/community";
 import { communityError } from "../../lib/communityText";
 import { tx, useLanguage } from "../../lib/language";
 import { clearAttachments } from "../chat/attachmentStore";
-import { useUploads } from "../chat/useUploads";
 import { Button } from "../glass/Glass";
 import { ChannelPane } from "./ChannelPane";
 import { ChannelDialog, CommunityDialog, NewCommunityDialog } from "./Dialogs";
@@ -47,8 +46,6 @@ export function CommunityScreen() {
   const [wanted, setWanted] = useState<Last>(loadLast);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [members, setMembers] = useState(() => window.innerWidth >= ROOMY);
-  const [sentTick, setSentTick] = useState(0);
-  const uploads = useUploads(() => setSentTick((n) => n + 1));
 
   const communityId = communities ? pickCommunity(communities, wanted.community) : null;
   const { detail, error, refresh } = useCommunity(communityId);
@@ -96,8 +93,6 @@ export function CommunityScreen() {
           key={channel.id}
           detail={detail}
           channel={channel}
-          uploads={uploads}
-          sentTick={sentTick}
           membersOpen={members}
           onMembers={() => setMembers((m) => !m)}
           onDialog={setDialog}

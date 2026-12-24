@@ -255,3 +255,15 @@ describe("communities", () => {
     expect([await count("communities"), await count("channels"), await count("community_members")]).toEqual([0, 0, 0]);
   });
 });
+
+describe("channel client ids", () => {
+  it("posts a retry once and tells only the sender", async () => {
+    const { ana, beto, general } = await world();
+    const body = { text: "hola", clientId: "abcdefgh-0003" };
+    const first = (await api("POST", `/v1/channels/${general}/messages`, { token: ana, body })).body.id;
+    expect((await api("POST", `/v1/channels/${general}/messages`, { token: ana, body: { ...body, retry: true } })).body.id).toBe(first);
+    const mine = (await api("GET", `/v1/channels/${general}/messages`, { token: ana })).body.messages;
+    expect(mine.map((m: any) => m.clientId)).toEqual(["abcdefgh-0003"]);
+    expect((await api("GET", `/v1/channels/${general}/messages`, { token: beto })).body.messages[0].clientId).toBeUndefined();
+  });
+});
