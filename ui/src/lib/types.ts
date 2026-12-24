@@ -1015,3 +1015,37 @@ export interface FixResult {
   /** Files added or renamed. */
   changed: string[];
 }
+
+// ----- Friend invitation links (`friend_invite_*`) -----
+
+export interface NewFriendInvite {
+  id: number;
+  code: string;
+  /** `<site>/i/<code>`: what people share. */
+  url: string;
+  link: string;
+  /** Unix seconds, like every time below. */
+  expiresAt: number;
+}
+
+export interface SentFriendInvite {
+  id: number;
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
+  usedBy: string | null;
+}
+
+export interface FriendInviteInfo {
+  inviter: { username: string; skin: string | null };
+  hosting: boolean;
+  relation: "anonymous" | "self" | "friends" | "none";
+  used: boolean;
+  expiresAt: number;
+}
+
+export interface FriendInviteRedeemed {
+  status: string;
+  username: string;
+  already: boolean;
+}

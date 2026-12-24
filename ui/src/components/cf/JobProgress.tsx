@@ -4,7 +4,7 @@ import { DownloadControls } from "../glass/DownloadStatus";
 import { InstallBar } from "./InstallBar";
 
 /** Inside an install dialog: the progress of its own download, or its place in the queue. */
-export function JobProgress({ title, steps = false }: { title: string; steps?: boolean }) {
+export function JobProgress({ title, steps = false, what }: { title: string; steps?: boolean; what?: "download" | "import" }) {
   const { job, install, queued } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
@@ -12,7 +12,7 @@ export function JobProgress({ title, steps = false }: { title: string; steps?: b
     return (
       <>
         <InstallBar progress={install} steps={steps} />
-        <DownloadControls />
+        <DownloadControls what={what} />
       </>
     );
   }

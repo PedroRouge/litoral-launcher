@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLauncher } from "../../hooks/useLauncher";
 import { crashText } from "../../lib/crashText";
+import { fixText } from "../../lib/fixText";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import type { CrashFinding, CrashReport, ServerInfo, TargetKind } from "../../lib/types";
+import type { CrashFinding, CrashFix, CrashReport, ServerInfo, TargetKind } from "../../lib/types";
 import { Button, Dialog } from "../glass/Glass";
 import { RamAdvice } from "./RamAdvice";
 
@@ -18,7 +19,7 @@ export interface HelpTarget {
 
 /** "Why did it close?" for one instance or server, plus the diagnostic zip. */
 export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; onLeave: () => void; onChanged?: () => void }) {
-  const { logs, instances, select, setView, accounts } = useLauncher();
+  const { logs, instances, select, setView, accounts, launch, refreshInstances } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [report, setReport] = useState<CrashReport | null>(null);
@@ -28,11 +29,58 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
   // The log keeps growing while the game runs: read it when asked, not on every line.
   const lines = useRef<string[]>([]);
   lines.current = target.kind === "instance" ? logs.map((l) => l.line) : [];
+  const [fixes, setFixes] = useState<CrashFix[]>([]);
+  const [fixError, setFixError] = useState<string | null>(null);
+  /** The fix waiting for a yes. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const [fixing, setFixing] = useState(false);
+  const turn = useRef(0);
+  const fixingRef = useRef(false);
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  const askRef = useRef<HTMLDivElement>(null);
+  /** After a confirmation is cancelled, focus goes back to the button that opened it. */
+  const [back, setBack] = useState<string | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  // The result and the question must be on screen, not below the fold.
+  useEffect(() => {
+    if (!note) return;
+    noteRef.current?.scrollIntoView({ block: "nearest" });
+    // A paragraph is not a control: hand the focus to the next useful button.
+    panel.current?.querySelector<HTMLElement>("[data-analyze]")?.focus({ preventScroll: true });
+  }, [note]);
+  useEffect(() => {
+    if (asking) {
+      // Escape closes only the question. Listening in the capture phase puts it ahead of the dialog.
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (!fixingRef.current) { setAsking(null); setBack(asking); }
+      };
+      document.addEventListener("keydown", onKey, true);
+      // After layout, centered: never under the sticky footer.
+      const frame = requestAnimationFrame(() => askRef.current?.scrollIntoView({ block: "center" }));
+      return () => { document.removeEventListener("keydown", onKey, true); cancelAnimationFrame(frame); };
+    }
+    if (back) {
+      panel.current?.querySelector<HTMLElement>(`[data-fix="${back}"]`)?.focus();
+      setBack(null);
+    }
+  }, [asking, back]);
 
   const analyze = useCallback(() => {
+    const mine = ++turn.current;
     setReport(null);
     setErr(null);
+    setFixes([]);
+    setFixError(null);
+    setAsking(null);
     ipc.diagnose(target.kind, target.id, lines.current).then(setReport, (e) => setErr(toAppError(e).message));
+    ipc.diagnoseFixes(target.kind, target.id, lines.current).then(
+      (f) => mine === turn.current && setFixes(f),
+      (e) => mine === turn.current && setFixError(toAppError(e).message),
+    );
   }, [target.kind, target.id]);
   useEffect(analyze, [analyze]);
 
@@ -87,6 +135,64 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
     return null;
   };
 
+  const running = server ? server.status !== "stopped" : launch.phase !== "idle" && launch.instanceId === target.id;
+
+  const apply = async (fix: CrashFix) => {
+    if (fixing) return;
+    fixingRef.current = true;
+    setFixing(true);
+    setFixError(null);
+    setNote(null);
+    try {
+      const done = await ipc.applyFix(target.kind, target.id, fix.id, lines.current);
+      await refreshInstances().catch(() => undefined);
+      onChanged?.();
+      const changed = done.changed.length ? ` ${t("Files changed", "Archivos cambiados")}: ${done.changed.join(", ")}.` : "";
+      analyze();
+      setNote(`${t("Done. Start it again to check.", "Listo. Volvé a iniciarlo para comprobar.")}${changed}`);
+    } catch (e) {
+      setAsking(null);
+      setFixError(toAppError(e).message);
+    } finally {
+      fixingRef.current = false;
+      setFixing(false);
+    }
+  };
+
+  const fixButtons = (f: CrashFinding) => fixes.filter((x) => x.cause === f.cause).map((x) => {
+    const text = fixText(x.action, target.kind, linked);
+    if (asking !== x.id) {
+      return (
+        <div key={x.id} className="fix">
+          <Button variant="primary" data-fix={x.id} disabled={running || fixing} onClick={() => setAsking(x.id)}>{t("Fix", "Arreglar")}: {t(...text.title)}</Button>
+          {running && <span className="field-hint">{server ? t("Stop the server first.", "Primero detené el servidor.") : t("Close the game first.", "Primero cerrá el juego.")}</span>}
+        </div>
+      );
+    }
+    return (
+      <div
+        key={x.id}
+        ref={askRef}
+        className="fix-ask"
+        role="group"
+        aria-label={t(...text.title)}
+        onKeyDown={(e) => {
+          // Escape closes only this question, not the whole dialog.
+          if (e.key !== "Escape") return;
+          e.stopPropagation();
+          if (!fixing) { setAsking(null); setBack(x.id); }
+        }}
+      >
+        <strong>{t(`${text.title[0]}?`, `¿${text.title[1]}?`)}</strong>
+        <p>{t(...text.detail)}</p>
+        <div className="inline-actions">
+          <Button autoFocus disabled={fixing} onClick={() => { setAsking(null); setBack(x.id); }}>{t("Cancel", "Cancelar")}</Button>
+          <Button variant="primary" disabled={fixing || running} onClick={() => void apply(x)}>{fixing ? t("Fixing", "Arreglando") : t("Apply fix", "Aplicar arreglo")}</Button>
+        </div>
+      </div>
+    );
+  });
+
   const exportZip = () => run(async () => {
     const safe = target.name.replace(/[^\w.-]+/g, "_") || "minecraft";
     const dest = await ipc.saveZip(`diagnostic-${safe}.zip`);
@@ -96,7 +202,8 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
   });
 
   return (
-    <div className="help">
+    <div className="help" ref={panel}>
+      {note && <p className="tools-note" role="status" tabIndex={-1} ref={noteRef}>{note}</p>}
       {!report && !err && <p className="muted" role="status">{t("Reading the logs", "Leyendo los registros")}</p>}
       {report && report.findings.map((f, i) => {
         const text = crashText(f, target.kind);
@@ -110,7 +217,8 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
               </p>
             )}
             <p>{t(...text.todo)}</p>
-            {action(f)}
+            {fixButtons(f)}
+            {(f.cause === "out_of_memory" || f.cause === "memory_too_high") && fixes.some((x) => x.cause === f.cause) ? null : action(f)}
             {f.evidence.length > 0 && (
               <details>
                 <summary>{t("Lines from the log", "Líneas del registro")}</summary>
@@ -132,10 +240,10 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
         </section>
       )}
       {err && <p className="form-err" role="alert">{err}</p>}
-      {note && <p className="tools-note" role="status">{note}</p>}
+      {fixError && <p className="form-err" role="alert">{fixError}</p>}
       <div className="help-foot">
         <Button aria-disabled={busy || undefined} onClick={() => void exportZip()}>{t("Export diagnostic", "Exportar diagnóstico")}</Button>
-        <Button aria-disabled={(!report && !err) || undefined} onClick={() => { if (report || err) analyze(); }}>{t("Analyze again", "Analizar de nuevo")}</Button>
+        <Button data-analyze="" aria-disabled={(!report && !err) || undefined} onClick={() => { if (report || err) analyze(); }}>{t("Analyze again", "Analizar de nuevo")}</Button>
         <small>{t("Analyzed on this PC. The zip leaves out keys, accounts, IPs and your Windows user.", "Se analiza en esta PC. El zip no lleva claves, cuentas, IPs ni tu usuario de Windows.")}</small>
       </div>
     </div>

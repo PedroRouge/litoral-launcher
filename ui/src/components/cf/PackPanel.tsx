@@ -5,6 +5,7 @@ import { tx, useLanguage } from "../../lib/language";
 import type { Instance, PackStatus, PackUpdateResult } from "../../lib/types";
 import { Button } from "../glass/Glass";
 import { JobProgress } from "./JobProgress";
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; pack: PackStatus | null };
 
@@ -15,6 +16,7 @@ export function PackPanel({ inst }: { inst: Instance }) {
   const { gameBusy, runInstall, addPending, job, queued } = useLauncher();
   const [data, setData] = useState<Load>({ status: "loading" });
   const [confirm, setConfirm] = useState(false);
+  useInlineConfirm(confirm, () => setConfirm(false));
   const [result, setResult] = useState<PackUpdateResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const title = t(`Modpack: ${inst.name}`, `Modpack: ${inst.name}`);

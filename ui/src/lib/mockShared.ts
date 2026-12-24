@@ -21,7 +21,7 @@ export function createMockShared(servers: () => ServerInfo[]) {
     server.sharedId ??= `shared-${id}`;
     let item = list.items.find((i) => i.id === server.sharedId);
     if (!item) {
-      item = { id: server.sharedId, name: server.name, owner: "you", mine: true, mcVersion: "1.21.1", loader: "neoforge", version: 1, size: 149 * MB, runningBy: null, members: [{ username: "you", me: true, state: "current" }] };
+      item = { id: server.sharedId, name: server.name, owner: "Pedro_Lit", mine: true, mcVersion: "1.21.1", loader: "neoforge", version: 1, size: 149 * MB, runningBy: null, members: [{ username: "Pedro_Lit", me: true, state: "current" }] };
       list.items.push(item);
     }
     if (!item.members.some((m) => m.username === username)) item.members.push({ username, me: false, state: "waiting" });
@@ -66,7 +66,7 @@ export function createMockShared(servers: () => ServerInfo[]) {
       if (!server) {
         server = { id: "srv-shared", name: "Create de Alex", mcVersion: "1.21.1", ramMb: 6144, port: 25570, litoralOnly: true, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: "neoforge", skippedMods: [], sourceInstanceId: null, pendingMods: [], autoRestart: true, sharedId };
         servers().push(server);
-        list.items.push({ id: sharedId, name: server.name, owner: "Alex_Lit", mine: false, mcVersion: "1.21.1", loader: "neoforge", version: 1, size: 149 * MB, runningBy: null, members: [{ username: "Alex_Lit", me: false, state: "current" }, { username: "you", me: true, state: "current" }] });
+        list.items.push({ id: sharedId, name: server.name, owner: "Alex_Lit", mine: false, mcVersion: "1.21.1", loader: "neoforge", version: 1, size: 149 * MB, runningBy: null, members: [{ username: "Alex_Lit", me: false, state: "current" }, { username: "Pedro_Lit", me: true, state: "current" }] });
       }
       return { serverId: server.id, received: { ...done, downloaded: true }, pending: null };
     },

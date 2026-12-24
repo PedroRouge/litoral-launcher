@@ -9,10 +9,12 @@ import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgr
 import { createMockCf } from "./mockCf";
 import { createMockImport } from "./mockImport";
 import { mockScreenshots } from "./mockScreenshots";
+import { createMockInvites } from "./mockInvites";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockFlags, mockNews, mockRefusal, mockStatus } from "./mockServer";
 import { refusalText, serverStore } from "./server";
+import { codeText } from "./errorText";
 import { mockCalls } from "./mockCalls";
 import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
@@ -21,7 +23,7 @@ import { mockSkin } from "./mockSkin";
 import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
-import { createMockServerExtras } from "./mockServerExtras";
+import { createMockServerExtras, latestBuild } from "./mockServerExtras";
 import type { CrashFix, FixResult, ServerPlugin, ServerSchedule, ServerScheduleView, ServerSoftware, SoftwareBuild, SoftwareUpdate } from "./types";
 import type {
   UiSnapshot,
@@ -97,6 +99,10 @@ import type {
   WorldBackup,
   JavaPrefetch,
   CrashReport,
+  FriendInviteInfo,
+  FriendInviteRedeemed,
+  NewFriendInvite,
+  SentFriendInvite,
   RamAdvice,
   TargetKind,
 } from "./types";
@@ -141,7 +147,7 @@ export function toAppError(e: unknown): AppError {
     const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
     if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
     const es = window.localStorage.getItem("mcl.language.v1") === "es";
-    return new AppError(refusalText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!);
+    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!);
   }
   return new AppError(raw, null);
 }
@@ -333,6 +339,8 @@ function mockLoaderVersions(loader: Loader, mc: string): LoaderVersion[] {
   const [, minor = "0", patch = "0"] = /^1\.(\d+)(?:\.(\d+))?/.exec(mc) ?? [];
   const m = Number(minor);
   const p = Number(patch || 0);
+  // Fabric and Quilt publish builds from Minecraft 1.14 on (their meta APIs list nothing older).
+  if ((loader === "quilt" || loader === "fabric") && m < 14) return [];
   if (loader === "quilt") {
     return ["0.27.1", "0.26.4", "0.26.0"].map((version) => ({ version, stable: true }));
   }
@@ -421,7 +429,34 @@ function seedMockServers(): ServerInfo[] {
   if (seed !== "resumed" && seed !== "lost") return [];
   return [{ id: "srv-kept", name: "Amigos", mcVersion: "1.21.1", ramMb: 4096, port: 25565, litoralOnly: true, maxPlayers: 20, status: "running", address: null, backupHours: 3, loader: "vanilla", skippedMods: [], sourceInstanceId: null, pendingMods: [], autoRestart: true, resumed: true, consoleLost: seed === "lost" }];
 }
-let mockServers: ServerInfo[] = seedMockServers();
+const MOCK_SERVERS_KEY = "mockServersCreated";
+const MOCK_RAN_KEY = "mockServersRan";
+function readSession<T>(key: string, fallback: T): T {
+  try {
+    const raw = typeof window === "undefined" ? null : window.sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeSession(key: string, value: unknown): void {
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable: the preview just forgets it on reload */
+  }
+}
+/** Servers made in the preview survive a reload (stopped, as they would after closing the app). */
+let mockServers: ServerInfo[] = [
+  ...seedMockServers(),
+  ...readSession<ServerInfo[]>(MOCK_SERVERS_KEY, []).map((s) => ({ ...s, status: "stopped" as const, address: null })),
+];
+/** Servers that were started at least once: only they have a world and logs. */
+const mockServerRan = new Set<string>(["srv-kept", ...readSession<string[]>(MOCK_RAN_KEY, [])]);
+function saveMockServers(): void {
+  writeSession(MOCK_SERVERS_KEY, mockServers.filter((s) => s.id !== "srv-kept"));
+  writeSession(MOCK_RAN_KEY, [...mockServerRan]);
+}
 let mockSpanish = false;
 const mockBackups: WorldBackup[] = [
   { id: "1700000000000", world: "Mi mundo", reason: "auto", created: 1700000000, size: 21_300_000 },
@@ -590,21 +625,31 @@ const mockBackend = {
   screenshotImage: (instanceId: string, name: string) => mockScreenshots.image(instanceId, name),
   screenshotDelete: (instanceId: string, name: string) => mockScreenshots.remove(instanceId, name),
   screenshotsOpen: (instanceId: string) => mockScreenshots.open(instanceId),
-  listVersions: async (): Promise<string[]> => [...FALLBACK_VERSIONS],
+  listVersions: async (loader?: Loader): Promise<string[]> =>
+    FALLBACK_VERSIONS.filter((v) => !loader || loader === "vanilla" || mockLoaderVersions(loader, v).length > 0),
   setGameSettings: async (): Promise<void> => undefined,
   validateJava: async (path: string): Promise<void> => {
     const p = path.trim();
     if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
   },
-  pick: async (kind: "folder" | "file", current: string): Promise<string | null> =>
-    window.prompt(`Browser preview: type a ${kind} path`, current),
-  saveAs: async (defaultName: string): Promise<string | null> => window.prompt("Browser preview: type a file path", defaultName),
-  serverList: async (): Promise<ServerInfo[]> => structuredClone(mockServers),
+  // A browser has no native dialogs (and `window.prompt` throws in embedded views): answer with a plausible path.
+  pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
+    if (kind === "folder") return current.trim() || "C:\\Users\\Player\\Documents\\Minecraft";
+    const ext = extensions?.[0];
+    return ext ? `C:\\Users\\Player\\Downloads\\example.${ext}` : "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe";
+  },
+  saveAs: async (defaultName: string): Promise<string | null> => `C:\\Users\\Player\\Downloads\\${defaultName}`,
+  serverList: async (): Promise<ServerInfo[]> => {
+    saveMockServers();
+    return structuredClone(mockServers);
+  },
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
     await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", software: p.software ?? "vanilla", softwareBuild: p.software && p.software !== "vanilla" ? 133 : null, skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
+    const software = p.software ?? "vanilla";
+    const s: ServerInfo = { id: `srv-${Date.now().toString(36)}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", software, softwareBuild: software === "vanilla" ? null : latestBuild(software, p.mcVersion).build, skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
     mockServers.push(s);
+    saveMockServers();
     return structuredClone(s);
   },
   setBackgroundPrefs: async (_closeToTray: boolean, _notify: boolean, language: string): Promise<void> => {
@@ -632,6 +677,8 @@ const mockBackend = {
   diagnose: async (kind: TargetKind, id: string, _lines: string[]): Promise<CrashReport> => {
     await mockDelay(600);
     devFail("diagnose");
+    // A server that never started has no logs to read.
+    if (kind === "server" && !mockServerRan.has(id)) return { findings: [], keyLines: [], sources: [] };
     const loader = kind === "server" ? mockServers.find((s) => s.id === id)?.loader : mockInstances.find((i) => i.id === id)?.loader;
     return mockDiagnosis(kind, loader === "vanilla");
   },
@@ -658,6 +705,7 @@ const mockBackend = {
   serverSetRam: async (id: string, ramMb: number): Promise<void> => {
     const s = mockServers.find((x) => x.id === id);
     if (s) s.ramMb = ramMb;
+    saveMockServers();
   },
   serverSetBackupHours: async (id: string, hours: number): Promise<void> => {
     devFail("server_set_backup_hours");
@@ -670,9 +718,13 @@ const mockBackend = {
   },
   serverDelete: async (id: string): Promise<void> => {
     mockServers = mockServers.filter((s) => s.id !== id);
+    mockServerRan.delete(id);
+    saveMockServers();
   },
   serverStart: async (id: string): Promise<void> => {
     mockShared.beforeStart(id);
+    mockServerRan.add(id);
+    saveMockServers();
     const set = (status: ServerInfo["status"]) => {
       const s = mockServers.find((x) => x.id === id);
       if (s) s.status = status;
@@ -920,7 +972,26 @@ const mockBackend = {
   serverBackupCreate: mockUpdates.serverBackupCreate,
   serverBackupRestore: mockUpdates.serverBackupRestore,
   serverBackupDelete: mockUpdates.serverBackupDelete,
-  ...createMockServerExtras(() => mockServers, (command) => devFail(command)),
+  ...createMockServerExtras(() => mockServers, (command) => devFail(command), {
+    instances: () => mockInstances,
+    setInstanceRam: (id, ramMb) => {
+      mockInstances = mockInstances.map((i) => (i.id === id ? { ...i, ramMb } : i));
+    },
+    setServerRam: (id, ramMb) => {
+      const s = mockServers.find((x) => x.id === id);
+      if (s) s.ramMb = ramMb;
+      saveMockServers();
+    },
+    hasRun: (id) => mockServerRan.has(id),
+    totalRamMb: 16 * 1024,
+  }),
+  ...createMockInvites({
+    delay: mockDelay,
+    befriend: (username) => {
+      if (mockFriends.friends.some((f) => f.username === username)) return;
+      mockFriends = { ...mockFriends, friends: [...mockFriends.friends, { username, online: true, status: "online", activity: null, lastSeen: null, joinable: window.sessionStorage.getItem("mockInviteState") === "hosting", skin: null }] };
+    },
+  }),
   ...mockChat,
   ...mockCommunities,
   chatInbox: async () => {
@@ -1032,6 +1103,12 @@ const real = {
     tauriInvoke<void>("play", { instanceId, username, online: online ?? false, server: server ?? null }),
   killGame: () => tauriInvoke<void>("kill_game"),
   lanPort: () => tauriInvoke<number | null>("lan_port"),
+  friendInviteTake: () => tauriInvoke<string | null>("friend_invite_take"),
+  friendInviteCreate: (days?: number) => tauriInvoke<NewFriendInvite>("friend_invite_create", { days }),
+  friendInvitesList: () => tauriInvoke<SentFriendInvite[]>("friend_invites_list"),
+  friendInviteRevoke: (id: number) => tauriInvoke<void>("friend_invite_revoke", { id }),
+  friendInviteLookup: (code: string) => tauriInvoke<FriendInviteInfo>("friend_invite_lookup", { code }),
+  friendInviteRedeem: (code: string) => tauriInvoke<FriendInviteRedeemed>("friend_invite_redeem", { code }),
   importScan: (folder?: string) => tauriInvoke<ImportScan>("import_scan", { folder }),
   importPreview: (origin: string, path: string) => tauriInvoke<ImportPreview>("import_preview", { origin, path }),
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
@@ -1043,7 +1120,7 @@ const real = {
   setLowPower: (enabled: boolean) => tauriInvoke<void>("set_low_power", { enabled }),
   setBackgroundPrefs: (closeToTray: boolean, notify: boolean, language: string) =>
     tauriInvoke<void>("set_background_prefs", { closeToTray, notify, language }),
-  listVersions: () => tauriInvoke<string[]>("list_versions"),
+  listVersions: (loader?: Loader) => tauriInvoke<string[]>("list_versions", { loader }),
   listLoaderVersions: (loader: Loader, mcVersion: string) =>
     tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
   setGameSettings: (s: GameSettingsPayload) => tauriInvoke<void>("set_game_settings", { settings: s }),
@@ -1197,7 +1274,7 @@ const real = {
   serverSoftwareUpdate: (id: string, mcVersion: string | null, allowExperimental: boolean) =>
     tauriInvoke<SoftwareUpdate>("server_software_update", { id, mcVersion, allowExperimental }),
   serverPluginsList: (id: string) => tauriInvoke<ServerPlugin[]>("server_plugins_list", { id }),
-  serverPluginAdd: (id: string, path: string) => tauriInvoke<ServerPlugin>("server_plugin_add", { id, path }),
+  serverPluginAdd: (id: string) => tauriInvoke<ServerPlugin | null>("server_plugin_add", { id }),
   serverPluginSetEnabled: (id: string, file: string, enabled: boolean) => tauriInvoke<ServerPlugin>("server_plugin_set_enabled", { id, file, enabled }),
   serverPluginRemove: (id: string, file: string) => tauriInvoke<void>("server_plugin_remove", { id, file }),
   serverPluginsOpen: (id: string) => tauriInvoke<void>("server_plugins_open", { id }),
@@ -1260,7 +1337,7 @@ export const ipc = {
   serverSoftwareBuild: wrap((software: ServerSoftware, mcVersion: string) => backend().serverSoftwareBuild(software, mcVersion)),
   serverSoftwareUpdate: wrap((id: string, mcVersion: string | null, allowExperimental: boolean) => backend().serverSoftwareUpdate(id, mcVersion, allowExperimental)),
   serverPluginsList: wrap((id: string) => backend().serverPluginsList(id)),
-  serverPluginAdd: wrap((id: string, path: string) => backend().serverPluginAdd(id, path)),
+  serverPluginAdd: wrap((id: string) => backend().serverPluginAdd(id)),
   serverPluginSetEnabled: wrap((id: string, file: string, enabled: boolean) => backend().serverPluginSetEnabled(id, file, enabled)),
   serverPluginRemove: wrap((id: string, file: string) => backend().serverPluginRemove(id, file)),
   serverPluginsOpen: wrap((id: string) => backend().serverPluginsOpen(id)),
@@ -1303,10 +1380,10 @@ export const ipc = {
   play: wrap((instanceId: string, username: string, online?: boolean, server?: string) => backend().play(instanceId, username, online, server)),
   killGame: wrap(() => backend().killGame()),
   setLowPower: wrap((enabled: boolean) => backend().setLowPower(enabled)),
-  /** Release ids, newest first; falls back to a static list if the manifest is unreachable. */
-  listVersions: async (): Promise<string[]> => {
+  /** Release ids the loader can run on (all of them without one), newest first; a static list if the manifest is unreachable. */
+  listVersions: async (loader?: Loader): Promise<string[]> => {
     try {
-      const v = await backend().listVersions();
+      const v = await backend().listVersions(loader);
       return v.length > 0 ? v : FALLBACK_VERSIONS;
     } catch {
       return FALLBACK_VERSIONS;
@@ -1461,6 +1538,13 @@ export const ipc = {
   },
   getLogs: wrap(() => backend().getLogs()),
   lanPort: wrap(() => backend().lanPort()),
+  friendInviteTake: wrap(() => backend().friendInviteTake()),
+  friendInviteCreate: wrap((days?: number) => backend().friendInviteCreate(days)),
+  friendInvitesList: wrap(() => backend().friendInvitesList()),
+  friendInviteRevoke: wrap((id: number) => backend().friendInviteRevoke(id)),
+  friendInviteLookup: wrap((code: string) => backend().friendInviteLookup(code)),
+  friendInviteRedeem: wrap((code: string) => backend().friendInviteRedeem(code)),
+  onFriendInvite: (cb: () => void) => listen<null>("friend-invite", cb),
   onLanPort: (cb: (port: number | null) => void) => listen<number | null>("lan-port", cb),
   importScan: wrap((folder?: string) => backend().importScan(folder)),
   importPreview: wrap((origin: string, path: string) => backend().importPreview(origin, path)),

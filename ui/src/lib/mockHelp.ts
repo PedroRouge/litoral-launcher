@@ -5,11 +5,14 @@ export function mockDiagnosis(kind: TargetKind, unknown: boolean): CrashReport {
   if (unknown) {
     return {
       findings: [],
-      keyLines: ["[Render thread/ERROR]: Unreported exception thrown!", "java.lang.IllegalStateException: Rendering item failed", "Caused by: java.lang.NullPointerException"],
+      keyLines:
+        kind === "server"
+          ? ["[Server thread/ERROR]: Encountered an unexpected exception", "java.lang.IllegalStateException: Ticking entity failed", "Caused by: java.lang.NullPointerException"]
+          : ["[Render thread/ERROR]: Unreported exception thrown!", "java.lang.IllegalStateException: Rendering item failed", "Caused by: java.lang.NullPointerException"],
       sources: ["latest.log"],
     };
   }
-  const sources = ["crash-2026-07-20_21.04.11-fml.txt", "latest.log"];
+  const sources = kind === "server" ? ["latest.log"] : ["crash-2026-07-20_21.04.11-fml.txt", "latest.log"];
   if (kind === "server") {
     return {
       sources,

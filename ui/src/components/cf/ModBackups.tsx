@@ -2,12 +2,14 @@ import { useState } from "react";
 import { tx, useLanguage } from "../../lib/language";
 import type { ModBackup } from "../../lib/types";
 import { Button } from "../glass/Glass";
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 
 /** Copies taken before mods were updated or removed. */
 export function ModBackups({ backups, disabled, onRestore }: { backups: ModBackup[]; disabled: boolean; onRestore: (b: ModBackup) => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [confirm, setConfirm] = useState<string | null>(null);
+  useInlineConfirm(confirm !== null, () => setConfirm(null));
   if (backups.length === 0) return null;
   return (
     <details className="imod-backups">

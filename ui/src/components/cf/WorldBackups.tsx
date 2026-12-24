@@ -4,6 +4,7 @@ import { toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { WorldBackup } from "../../lib/types";
 import { Button } from "../glass/Glass";
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 
 const REASON = {
   manual: { en: "Manual", es: "Manual" },
@@ -39,6 +40,7 @@ export function WorldBackups({ source, emptyText, createBlocked = null, restoreB
   const [data, setData] = useState<Load>({ status: "loading" });
   const [working, setWorking] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; what: "restore" | "delete" } | null>(null);
+  useInlineConfirm(confirm !== null, () => setConfirm(null));
   const [note, setNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 

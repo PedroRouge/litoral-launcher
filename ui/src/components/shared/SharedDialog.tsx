@@ -1,3 +1,4 @@
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
@@ -24,7 +25,9 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
   const [friend, setFriend] = useState("");
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  useInlineConfirm(stopping, () => setStopping(false));
   const [removing, setRemoving] = useState("");
+  useInlineConfirm(removing !== "", () => setRemoving(""));
   /** Holds the focus while the pressed button is disabled or gone, so it never leaves the dialog. */
   const statusRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
@@ -53,8 +56,10 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
     return () => { alive = false; };
   }, [s.id, s.sharedId, stopped, language]);
 
+  // Working or done: the focus goes to a real control (the footer button), not to the status text.
+  const focusFoot = () => statusRef.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>(".dialog-foot button:not([disabled])")?.focus();
   const run = async (work: () => Promise<SharedTransfer | void>, after: (r: SharedTransfer | void) => string) => {
-    statusRef.current?.focus();
+    focusFoot();
     setBusy(true);
     setError("");
     setNote("");
@@ -127,7 +132,7 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
                 ) : (
                   <span className="shared-row" role="group" aria-label={t(`Remove ${m.username}?`, `¿Quitar a ${m.username}?`)}>
                     <span>{t(`Remove ${m.username}?`, `¿Quitar a ${m.username}?`)}</span>
-                    <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setRemoving(""); }}>{t("Cancel", "Cancelar")}</Button>
+                    <Button autoFocus disabled={busy} onClick={() => setRemoving("")}>{t("Cancel", "Cancelar")}</Button>
                     <Button variant="danger" disabled={busy} onClick={() => { setRemoving(""); void run(() => ipc.sharedRemoveMember(shared.id, m.username), () => t(`${m.username} no longer has access.`, `${m.username} ya no tiene acceso.`)); }}>{t("Remove", "Quitar")}</Button>
                   </span>
                 ))}
@@ -165,7 +170,7 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
             <div className="shared-confirm">
               <span>{t("Everyone keeps their local copy, but they stop syncing.", "Cada uno conserva su copia local, pero dejan de sincronizarse.")}</span>
               <span className="shared-confirm-actions">
-                <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setStopping(false); }}>{t("Cancel", "Cancelar")}</Button>
+                <Button autoFocus disabled={busy} onClick={() => { focusFoot(); setStopping(false); }}>{t("Cancel", "Cancelar")}</Button>
                 <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.sharedStop(s.id), () => t("No longer shared.", "Ya no está compartido.")).then(onClose)}>{t("Confirm", "Confirmar")}</Button>
               </span>
             </div>

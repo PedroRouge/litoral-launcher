@@ -22,10 +22,39 @@ const STEPS: Array<{ id: "pack" | "mods" | "overrides"; label: [string, string] 
   { id: "overrides", label: STAGE_LABEL.overrides },
 ];
 
-/** The backend reports progress in English ("Downloading mods 3/10"); file names pass through untouched. */
-const esMessage = (m: string) =>
-  m.replace(/^Copying mods/, "Copiando mods").replace(/^Copying configs/, "Copiando configuración").replace(/^Downloading server/, "Descargando el servidor").replace(/^Downloading Java/, "Descargando Java").replace(/^Downloading loader/, "Descargando el loader").replace("Applying the new version", "Aplicando la versión nueva").replace("Backing up your worlds", "Guardando una copia de tus mundos").replace("Resolving mod files", "Buscando los archivos de los mods").replace("Applying pack files", "Aplicando archivos del modpack").replace(/^Installing Java/, "Instalando Java").replace(/^(Downloading|Verifying) (modpack|mods|pack files|files)/, (_, verb: string, what: string) =>
-    `${verb === "Downloading" ? "Descargando" : "Verificando"} ${({ modpack: "modpack", mods: "mods", "pack files": "archivos del modpack", files: "archivos" } as Record<string, string>)[what]}`);
+/** The backend reports progress in English ("Copying files 3/10"); numbers and file names pass through untouched. */
+const WHAT: Record<string, string> = { modpack: "modpack", mods: "mods", "pack files": "archivos del modpack", files: "archivos", configs: "configuración", worlds: "mundos" };
+const ES_RULES: Array<[RegExp, (...m: string[]) => string]> = [
+  [/^Downloading (?:the )?(?:modpack|pack)\b/, () => "Descargando el modpack"],
+  [/^Applying (?:the )?(?:overrides|pack files)\b/, () => "Aplicando los archivos del modpack"],
+  [/^Resolving (?:dependencies|mod files)\b/, () => "Buscando los archivos de los mods"],
+  [/^Creating (?:the )?instance\b/, () => "Creando la instancia"],
+  [/^Done\b/, () => "Listo"],
+  [/^Copying (files|mods|configs|worlds)\b/, (_, w) => `Copiando ${WHAT[w]}`],
+  [/^Downloading (modpack|mods|pack files|files)\b/, (_, w) => `Descargando ${WHAT[w]}`],
+  [/^Verifying (modpack|mods|pack files|files)\b/, (_, w) => `Verificando ${WHAT[w]}`],
+  [/^Installing (modpack|mods|files)\b/, (_, w) => `Instalando ${WHAT[w]}`],
+  [/^Downloading server\b/, () => "Descargando el servidor"],
+  [/^Downloading Java\b/, () => "Descargando Java"],
+  [/^Installing Java\b/, () => "Instalando Java"],
+  [/^Downloading loader\b/, () => "Descargando el loader"],
+  [/^Downloading Quilt installer\b/, () => "Descargando el instalador de Quilt"],
+  [/^Downloading (.+?) installer\b/, (_, l) => `Descargando el instalador de ${l}`],
+  [/^Installing (.+?) ((?:\S+) )?\(this can take a few minutes\)/, (_, l, v) => `Instalando ${l} ${v ?? ""}(puede tardar unos minutos)`],
+  [/^Applying the new version\b/, () => "Aplicando la versión nueva"],
+  [/^Backing up your worlds\b/, () => "Guardando una copia de tus mundos"],
+  [/^Instance imported\b/, () => "Instancia importada"],
+  [/^Instance created\b/, () => "Instancia creada"],
+  [/^Finishing up\b/, () => "Terminando"],
+  [/^Preparing\b/, () => "Preparando"],
+];
+const esMessage = (m: string) => {
+  for (const [re, f] of ES_RULES) {
+    const x = re.exec(m);
+    if (x) return f(...x) + m.slice(x[0].length);
+  }
+  return m;
+};
 
 const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, update: 1, export: 1, import: 1, java: 0, server: 0, loader: 0, configs: 2, done: 3 };
 

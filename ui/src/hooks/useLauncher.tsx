@@ -125,12 +125,12 @@ interface LauncherCtx {
   removeQueued: (id: number) => void;
   paused: boolean;
   togglePause: () => Promise<void>;
-  cancelJob: () => Promise<void>;
+  cancelJob: (what?: "download" | "import") => Promise<void>;
   /** Files that could not be downloaded, per instance, until dismissed. */
   failures: Record<string, FailedFile[]>;
   setFailures: (instanceId: string, files: FailedFile[]) => void;
   /** Queues an install that survives closing its dialog; reports the outcome with a toast. */
-  runInstall: <T>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>) => Promise<T>;
+  runInstall: <T>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean) => Promise<T>;
   /** Latest `install-progress` of the running install; never goes backwards. */
   install: InstallProgress | null;
   resetInstall: () => void;
@@ -355,8 +355,9 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       return result;
     } catch (e) {
       await refreshInstances().catch(() => undefined);
-      if (isCancelled(e)) flash(t(`${title}: download cancelled.`, `${title}: descarga cancelada.`));
-      else flash(t(`Could not install ${title}: ${msg(e)}`, `No se pudo instalar ${title}: ${msg(e)}`), "err");
+      // The cancel toast comes from `cancelJob`, so it shows once and for every kind of download.
+      if (isCancelled(e)) { /* already announced */ }
+      else if (!next.quiet) flash(t(`Could not install ${title}: ${msg(e)}`, `No se pudo instalar ${title}: ${msg(e)}`), "err");
       throw e;
     } finally {
       setPaused(false);
@@ -378,13 +379,15 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     }
   }, [paused, flashErr]);
 
-  const cancelJob = useCallback(async () => {
+  const cancelJob = useCallback(async (what: "download" | "import" = "download") => {
     try {
       await ipc.installCancel();
+      // An import announces itself (in its dialog, or with a toast when it runs in the background).
+      if (what !== "import") flash(tx(languageRef.current, "Download cancelled.", "Descarga cancelada."));
     } catch (e) {
       flashErr(e);
     }
-  }, [flashErr]);
+  }, [flashErr, flash]);
 
   // A new pack creates its instance midway: learn its id and show it in the lists right away.
   const createdId = job?.pack ? install?.instanceId ?? null : null;

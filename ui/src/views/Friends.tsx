@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { JoinDialog } from "../components/cf/JoinDialog";
 import { Button } from "../components/glass/Glass";
 import { TunnelRelink } from "../components/cf/TunnelRelink";
+import { InviteLinks, PasteInvite } from "../components/invite/InviteLinks";
 import { SkinHead } from "../components/glass/Sidebar";
 import { useLauncher } from "../hooks/useLauncher";
 import { findSkin } from "../lib/friendSkin";
@@ -86,6 +87,25 @@ export function FriendsView() {
   const [relink, setRelink] = useState(false);
   const [invites, setInvites] = useState<GameInvite[]>([]);
   const [joining, setJoining] = useState<string | null>(null);
+  /** The LAN port read from the running game; null when none is open. */
+  const [detected, setDetected] = useState<string | null>(null);
+  const lastDetected = useRef<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const apply = (n: number | null) => {
+      if (!alive) return;
+      const next = n ? String(n) : null;
+      const before = lastDetected.current;
+      lastDetected.current = next;
+      setDetected(next);
+      // A closed world takes back only the port that was filled in for the player.
+      setPort((cur) => next ?? (cur === before ? "" : cur));
+    };
+    void ipc.lanPort().then(apply, () => undefined);
+    const off = ipc.onLanPort(apply);
+    return () => { alive = false; off(); };
+  }, []);
 
   // Invitations from friends are checked while this tab is open.
   useEffect(() => {
@@ -97,25 +117,34 @@ export function FriendsView() {
     return () => { alive = false; window.clearInterval(timer); };
   }, [litoral]);
 
+  /** What happened with the tunnel; shown under the port field so nothing jumps. */
+  const [shareNote, setShareNote] = useState<Note>(null);
+  const portOk = /^\d+$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535;
+  const portBad = port.length >= 4 && !portOk;
+
   const share = async (e?: FormEvent) => {
     e?.preventDefault();
     const n = Number(port);
     if (sharing) return;
+    if (!portOk) {
+      setShareNote({ tone: "err", text: t("Use the port the game shows, a number from 1024 to 65535.", "Usá el puerto que muestra el juego: un número de 1024 a 65535.") });
+      return;
+    }
     setSharing(true);
     setRelink(false);
-    setNote({ tone: "ok", text: t("Opening the tunnel… the first time, approve it in the browser that opens.", "Abriendo el túnel… la primera vez, aprobalo en el navegador que se abre.") });
+    setShareNote({ tone: "ok", text: t("Opening the tunnel… the first time, approve it in the browser that opens.", "Abriendo el túnel… la primera vez, aprobalo en el navegador que se abre.") });
     try {
       const addr = await ipc.worldShare(n);
       setAddress(addr);
       const copied = await copy(addr, true);
-      setNote({ tone: "ok", text: copied
+      setShareNote({ tone: "ok", text: copied
         ? t("Your world is open and the IP is copied. Invite your friends below or send them the IP.", "Tu mundo está abierto y la IP está copiada. Invitá a tus amigos abajo o pasales la IP.")
         : t("Your world is open. Invite your friends below.", "Tu mundo está abierto. Invitá a tus amigos abajo.") });
     } catch (err) {
       const a = toAppError(err);
       setAddress(null);
       setRelink(a.code === "tunnel_invalid_key");
-      setNote(a.code === "tunnel_invalid_key" ? null : { tone: "err", text: friendly(language, a.code, a.message) });
+      setShareNote(a.code === "tunnel_invalid_key" ? null : { tone: "err", text: friendly(language, a.code, a.message) });
     } finally {
       setSharing(false);
     }
@@ -197,6 +226,10 @@ export function FriendsView() {
           <p>{t("Offline names cannot have friends. Sign in with your Litoral account to add people and see when they play.", "Los nombres sin conexión no pueden tener amigos. Entrá con tu cuenta Litoral para agregar gente y ver cuándo juega.")}</p>
           <Button variant="primary" onClick={() => setView("settings")}>{t("Go to Settings", "Ir a Configuración")}</Button>
         </section>
+        <section className="friends-group">
+          <h2>{t("Paste an invitation", "Pegá una invitación")}</h2>
+          <PasteInvite />
+        </section>
       </div>
     );
   }
@@ -239,9 +272,12 @@ export function FriendsView() {
         <h2>{t("Share my world", "Compartir mi mundo")}</h2>
         <p className="friend-sub friend-help">{t("Works in any Minecraft version. Open your world to LAN in the game (Esc > Open to LAN), type the port it shows, and invite your friends. While you host (a world or a server), friends can join from their list and see your Minecraft version and mods.", "Funciona en cualquier versión de Minecraft. Abrí tu mundo a LAN en el juego (Esc > Abrir a LAN), escribí el puerto que muestra e invitá a tus amigos. Mientras alojás (un mundo o un servidor), tus amigos pueden unirse desde su lista y ven tu versión de Minecraft y tus mods.")}</p>
         <form className="friends-add" onSubmit={share}>
-          <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} autoComplete="off" />
+          <input className="input" inputMode="numeric" value={port} maxLength={5} onChange={(e) => { setPort(e.target.value.replace(/\D/g, "")); setShareNote(null); }} placeholder={t("Port from the game", "Puerto que muestra el juego")} aria-label={t("LAN port", "Puerto LAN")} aria-invalid={portBad} aria-describedby="share-note" autoComplete="off" />
           <Button type="submit" variant="primary" disabled={sharing || port.length < 4}>{sharing ? t("Opening…", "Abriendo…") : t("Open tunnel", "Abrir túnel")}</Button>
         </form>
+        <p id="share-note" className="friends-note friends-note-field" role="status" data-tone={shareNote?.tone ?? (portBad ? "err" : undefined)}>
+          {shareNote?.text ?? (portBad ? t("Use the port the game shows, a number from 1024 to 65535.", "Usá el puerto que muestra el juego: un número de 1024 a 65535.") : detected && port === detected ? t(`Your open world was detected on port ${detected}. Just press Open tunnel.`, `Detectamos tu mundo abierto en el puerto ${detected}. Solo tocá Abrir túnel.`) : "")}
+        </p>
         {relink && <TunnelRelink busy={sharing} onRelink={() => void share()} />}
         {address && (
           <div className="friends-add" role="group" aria-label={t("Your world's IP", "IP de tu mundo")}>
@@ -327,6 +363,12 @@ export function FriendsView() {
           </section>
         )}
       </div>
+
+      <InviteLinks />
+      <section className="friends-group">
+        <h2>{t("Paste an invitation", "Pegá una invitación")}</h2>
+        <PasteInvite />
+      </section>
     {joining && <JoinDialog friend={joining} onClose={() => setJoining(null)} />}
     </div>
   );

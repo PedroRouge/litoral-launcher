@@ -77,7 +77,7 @@ export function RamAdvice({ kind, id, currentMb, disabled, quiet, onApplied }: P
     <div className="ram-advice" ref={box} tabIndex={-1}>
       <p>
         {t(`Recommended: ${gb(target)}`, `Recomendada: ${gb(target)}`)}
-        {target !== currentMb && (
+        {(target > currentMb || (advice.over && target !== currentMb)) && (
           <button type="button" className="link" disabled={disabled} aria-disabled={busy || undefined} onClick={() => void setMemory(kind, id, target)}>
             {t("Apply", "Aplicar")}
           </button>

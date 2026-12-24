@@ -60,7 +60,7 @@ function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () =>
       <ProjectLogo url={p.logoUrl} name={p.name} />
       <span className="pcard-main">
         <strong title={p.name}>{p.name}</strong>
-        <span className="pcard-by" title={p.author}>by {p.author}</span>
+        <span className="pcard-by" title={p.author}>{tx(language, "by", "de")} {p.author}</span>
         <span className="pcard-sum clamp2">{p.summary}</span>
         <span className="pcard-meta">
           <span className="pcard-dl"><DownloadIcon width={13} height={13} />{formatCount(downloadsOf(p), language)}</span>

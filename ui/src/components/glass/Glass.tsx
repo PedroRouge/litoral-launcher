@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from "react";
 
 /** Roving-tabindex arrow navigation shared by every radio-style group. */
@@ -82,8 +83,8 @@ export function ChipGroup<T extends string>(p: {
 }
 
 export function Toggle({
-  checked, onChange, label,
-}: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  checked, onChange, label, disabled,
+}: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -92,6 +93,7 @@ export function Toggle({
       aria-label={label}
       className="switch"
       data-on={checked}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
     >
       <span className="switch-knob" />
@@ -123,6 +125,18 @@ export function Button({ variant = "glass", className = "", soon, children, onCl
 /** What opened the outermost dialog: where to go when what opened this one was inside another, now gone. */
 let outerOpener: HTMLElement | null = null;
 
+/**
+ * The control that was just activated. A click does not always focus its button (Safari, WebKit
+ * webviews, scripted clicks), so the focused element alone cannot say what opened a dialog.
+ */
+let lastClick: { el: HTMLElement; at: number } | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => {
+    const el = (e.target as Element | null)?.closest<HTMLElement>("button, a[href], summary, [role=\"button\"]");
+    if (el) lastClick = { el, at: performance.now() };
+  }, true);
+}
+
 const canFocus = (el: HTMLElement | null): el is HTMLElement => !!el && el !== document.body && el.isConnected && !el.matches(":disabled");
 
 export function Dialog({
@@ -136,7 +150,8 @@ export function Dialog({
   closeRef.current = onClose;
   // Read while rendering: by the time effects run, an `autoFocus` field inside already has the focus.
   const [prev] = useState(() => {
-    const at = document.activeElement as HTMLElement | null;
+    const fresh = lastClick && performance.now() - lastClick.at < 500 && lastClick.el.isConnected ? lastClick.el : null;
+    const at = fresh ?? (document.activeElement as HTMLElement | null);
     if (at && at !== document.body && !at.closest('[role="dialog"]')) outerOpener = at;
     return at;
   });
@@ -159,20 +174,40 @@ export function Dialog({
       else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); }
     };
     document.addEventListener("keydown", onKey);
+    // When the control that had the focus disappears (the trigger button of a phase that ends:
+    // Install -> progress -> result), the focus falls to <body>. Hand it back to the dialog.
+    const sel = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]";
+    const rescue = () => {
+      const root = ref.current;
+      if (!root) return;
+      const at = document.activeElement;
+      const lost = !at || at === document.body || at === document.documentElement || (at.matches(":disabled") && root.contains(at));
+      if (!lost) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs[dialogs.length - 1] !== root) return;
+      (root.querySelector<HTMLElement>(`.dialog-foot ${sel.split(", ").join(", .dialog-foot ")}`) ?? root.querySelector<HTMLElement>(sel))?.focus();
+    };
+    const mo = new MutationObserver(() => queueMicrotask(rescue));
+    if (ref.current) mo.observe(ref.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     return () => {
+      mo.disconnect();
       document.removeEventListener("keydown", onKey);
-      (canFocus(prev) ? prev : canFocus(outerOpener) ? outerOpener : null)?.focus();
+      // A submit button that went disabled with the form ("Use invitation" after clearing the field): go to the form's field.
+      const sibling = prev?.closest("form")?.querySelector<HTMLElement>("input:not([disabled]), textarea:not([disabled])") ?? null;
+      (canFocus(prev) ? prev : canFocus(sibling) ? sibling : canFocus(outerOpener) ? outerOpener : null)?.focus();
     };
   }, [prev]);
 
-  return (
+  // Always over the whole window, so every dialog centers in the same area under the title bar.
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
       <div ref={ref} className={`dialog glass${wide ? " dialog-wide" : ""}${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <h2 id={titleId} className="dialog-title">{title}</h2>
         <div className="dialog-body">{children}</div>
         <div className="dialog-foot">{footer}</div>
       </div>
-    </div>
+    </div>,
+    document.querySelector(".window") ?? document.body,
   );
 }
 

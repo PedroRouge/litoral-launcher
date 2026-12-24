@@ -234,9 +234,9 @@ export function createMockCf(deps: MockDeps) {
 
   const packInstance = async (name: string, mc: string, loader: Loader, id: string, total: number, blockedList: BlockedFile[]) => {
     deps.beginInstall();
-    progress("pack", 0.02, "Downloading pack", null);
+    progress("pack", 0.02, "Downloading modpack", null);
     await deps.step(500);
-    progress("pack", 0.12, "Downloading pack", null);
+    progress("pack", 0.12, "Downloading modpack", null);
     await deps.step(350);
     const unique = `${id}-${Math.random().toString(36).slice(2, 6)}`;
     const inst: Instance = {
@@ -245,7 +245,7 @@ export function createMockCf(deps: MockDeps) {
       scene: loader === "fabric" || loader === "quilt" ? "castle" : loader === "forge" ? "gear" : "atm",
     };
     deps.setInstances([...deps.getInstances(), inst]);
-    progress("instance", 0.16, "Creating instance", unique);
+    progress("instance", 0.16, "Creating the instance", unique);
     // Cancelling removes the half-made instance, as the backend does.
     const drop = (e: unknown): never => {
       deps.setInstances(deps.getInstances().filter((i) => i.id !== unique));
@@ -257,7 +257,7 @@ export function createMockCf(deps: MockDeps) {
       progress("mods", 0.16 + 0.7 * (n / 12), `Mods ${done}/${total}`, unique);
       await deps.step(220).catch(drop);
     }
-    progress("overrides", 0.92, "Applying overrides", unique);
+    progress("overrides", 0.92, "Applying pack files", unique);
     await deps.step(500).catch(drop);
     progress("done", 1, "Done", unique);
     if (blockedList.length) blocked[unique] = blockedList;
@@ -318,7 +318,7 @@ export function createMockCf(deps: MockDeps) {
       const files = buildFiles(p).filter((f) => f.gameVersions.includes(inst.mcVersion) && (plain || f.gameVersions.includes(LOADER_TAG[inst.loader as Exclude<Loader, "vanilla">])));
       const file = files.find((f) => f.id === fileId) ?? files[0];
       deps.beginInstall();
-      progress("mods", 0.1, "Resolving dependencies", instanceId);
+      progress("mods", 0.1, "Resolving mod files", instanceId);
       await deps.step(450);
       if (!file) throw new Error("curseforge_no_compatible_file: no file matches this Minecraft version and loader");
       if (p.id === 9001) {

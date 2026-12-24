@@ -1,3 +1,4 @@
+import { useInlineConfirm } from "../../lib/inlineConfirm";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useLauncher } from "../../hooks/useLauncher";
@@ -28,19 +29,20 @@ export function DownloadStatus({ title }: { title?: string }) {
 }
 
 /** Pause / resume and cancel (with a second click to confirm) for the running download. */
-export function DownloadControls() {
+export function DownloadControls({ what = "download" }: { what?: "download" | "import" }) {
   const { job, paused, togglePause, cancelJob } = useLauncher();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   // The job id the player asked to cancel, so the confirmation never carries over to the next download.
   const [asking, setAsking] = useState<number | null>(null);
+  useInlineConfirm(asking !== null && asking === job?.id, () => setAsking(null));
   if (!job) return null;
   if (asking === job.id) {
     return (
       <div className="dl-controls" role="group" aria-label={t("Confirm cancel", "Confirmar cancelación")}>
-        <span className="field-hint">{t("Cancel this download?", "¿Cancelar la descarga?")}</span>
+        <span className="field-hint">{what === "import" ? t("Cancel this import?", "¿Cancelar la importación?") : t("Cancel this download?", "¿Cancelar la descarga?")}</span>
         <Button onClick={() => setAsking(null)}>{t("No", "No")}</Button>
-        <Button variant="danger" onClick={() => { setAsking(null); void cancelJob(); }}>{t("Yes, cancel", "Sí, cancelar")}</Button>
+        <Button variant="danger" onClick={() => { setAsking(null); void cancelJob(what); }}>{t("Yes, cancel", "Sí, cancelar")}</Button>
       </div>
     );
   }
