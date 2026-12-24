@@ -32,7 +32,7 @@ beforeEach(async () => {
 let admin = "";
 async function user(name: string): Promise<string> {
   const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   admin ||= r.body.token;
   return r.body.token;
@@ -40,8 +40,8 @@ async function user(name: string): Promise<string> {
 async function pair() {
   const ana = await user("ana");
   const beto = await user("beto");
-  await api("POST", "/v1/friends/requests", { token: ana, body: { username: "beto" } });
-  await api("POST", "/v1/friends/requests", { token: beto, body: { username: "ana" } });
+  await api("POST", "/v1/friends/requests", { token: ana, body: { username: "beto", over13: true } });
+  await api("POST", "/v1/friends/requests", { token: beto, body: { username: "ana", over13: true } });
   return { ana, beto };
 }
 const storage = () => fetchMock.get(SB);
@@ -121,7 +121,7 @@ describe("chat files", () => {
     const { ana } = await pair();
     const off = { SUPABASE_SERVICE_KEY: "" };
     expect((await send(ana, { env: off })).body.error.code).toBe("files_unavailable");
-    expect((await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: "hola" }, env: off })).status).toBe(201);
+    expect((await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: "hola", over13: true }, env: off })).status).toBe(201);
     expect((await api("GET", "/v1/messages?with=beto&v=2", { token: ana, env: off })).body.files).toBe(false);
   });
 
@@ -170,10 +170,10 @@ describe("chat files", () => {
 describe("replies, reactions and typing", () => {
   it("quotes only messages of the same conversation and toggles reactions", async () => {
     const { ana, beto } = await pair();
-    const first = (await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: "¿jugamos?" } })).body.id;
-    expect((await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "dale", replyTo: first } })).status).toBe(201);
-    expect((await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "x", replyTo: 999999 } })).body.error.code).toBe("bad_reply");
-    const react = (token: string, username: string, emoji: string, on = true, id = first) => api("POST", "/v1/messages/reactions", { token, body: { username, id, emoji, on } });
+    const first = (await api("POST", "/v1/messages", { token: ana, body: { username: "beto", text: "¿jugamos?", over13: true } })).body.id;
+    expect((await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "dale", replyTo: first, over13: true } })).status).toBe(201);
+    expect((await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "x", replyTo: 999999, over13: true } })).body.error.code).toBe("bad_reply");
+    const react = (token: string, username: string, emoji: string, on = true, id = first) => api("POST", "/v1/messages/reactions", { token, body: { username, id, emoji, on, over13: true } });
     expect((await react(beto, "ana", "👍")).status).toBe(200);
     expect((await react(beto, "ana", "👍")).status).toBe(200);
     expect((await react(ana, "beto", "❤️")).status).toBe(200);
@@ -189,10 +189,10 @@ describe("replies, reactions and typing", () => {
 
   it("shows typing to the friend until the message arrives, and old launchers get the old shape", async () => {
     const { ana, beto } = await pair();
-    expect((await api("POST", "/v1/messages/typing", { token: beto, body: { username: "ana" } })).status).toBe(200);
+    expect((await api("POST", "/v1/messages/typing", { token: beto, body: { username: "ana", over13: true } })).status).toBe(200);
     expect((await api("GET", "/v1/messages?with=beto&v=2", { token: ana })).body.typing).toBe(true);
     expect((await api("GET", "/v1/messages?with=ana&v=2", { token: beto })).body.typing).toBe(false);
-    await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "ya" } });
+    await api("POST", "/v1/messages", { token: beto, body: { username: "ana", text: "ya", over13: true } });
     expect((await api("GET", "/v1/messages?with=beto&v=2", { token: ana })).body.typing).toBe(false);
     expect(Object.keys((await api("GET", "/v1/messages?with=beto", { token: ana })).body)).toEqual(["messages"]);
   });

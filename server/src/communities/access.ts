@@ -3,6 +3,7 @@ import type { AuthUser } from "../auth";
 import { ApiError, type Env } from "../util";
 
 export const LIMITS = {
+  /** Defaults; admins can change these two (see settings.ts). */
   owned: 5,
   joined: 20,
   members: 50,

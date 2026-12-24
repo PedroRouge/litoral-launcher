@@ -27,9 +27,9 @@ async function callerId(env: Env, token: string): Promise<number | null> {
   if (!token || token.length > 200) return null;
   const hash = await sha256Hex(token);
   const t = now();
-  const ygg = await env.DB.prepare("SELECT user_id AS id FROM ygg_tokens WHERE token_hash = ? AND expires_at > ?").bind(hash, t).first<{ id: number }>();
+  const ygg = await env.DB.prepare("SELECT t.user_id AS id FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND t.expires_at > ?2 AND (u.blocked_until IS NULL OR (u.blocked_until <> 0 AND u.blocked_until <= ?2))").bind(hash, t).first<{ id: number }>();
   if (ygg) return ygg.id;
-  const web = await env.DB.prepare("SELECT user_id AS id FROM sessions WHERE token_hash = ? AND expires_at > ?").bind(hash, t).first<{ id: number }>();
+  const web = await env.DB.prepare("SELECT s.user_id AS id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND (u.blocked_until IS NULL OR (u.blocked_until <> 0 AND u.blocked_until <= ?2))").bind(hash, t).first<{ id: number }>();
   return web ? web.id : null;
 }
 

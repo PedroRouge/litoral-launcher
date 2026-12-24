@@ -1,3 +1,5 @@
+import { useServerState } from "./useServer";
+import { serverStore } from "../lib/server";
 import {
   createContext,
   useCallback,
@@ -45,7 +47,7 @@ export interface LaunchError {
   message: string;
 }
 
-export type View = "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
+export type View = "news" | "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
 
 const FAILED_KEY = "litoral.failedFiles";
 
@@ -170,7 +172,7 @@ const toastText = (text: string): string => {
 };
 
 export function LauncherProvider({ children }: { children: ReactNode }) {
-  const [view, setView] = useState<View>("play");
+  const [view, setView] = useState<View>("news");
   const [instances, setInstances] = useState<Instance[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +189,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [communities, setCommunities] = useState<CommunitySummary[] | null>(null);
   const [communityInvites, setCommunityInvites] = useState<CommunityInvite[]>([]);
   const [inboxError, setInboxError] = useState<AppError | null>(null);
-  const viewRef = useRef<View>("play");
+  const viewRef = useRef<View>("news");
   viewRef.current = view;
   const [chatPeer, setChatPeer] = useState<string | null>(null);
   const openChatRef = useRef<string | null>(null);
@@ -572,6 +574,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
 
   const signInLitoral = useCallback(async (server: string, username: string, password: string) => {
     const account = await ipc.litoralLogin(server, username, password);
+    serverStore.clear();
     prefs.saveLitoralServer(server.trim());
     adopt(account);
     chooseLitoral(true);
@@ -580,6 +583,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const signOutLitoral = useCallback(async () => {
     await ipc.litoralLogout();
     cache.setOwner(null);
+    serverStore.clear();
     setLitoral(null);
     chooseLitoral(false);
   }, [chooseLitoral]);
@@ -598,6 +602,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   }, []);
   const refreshUnread = useCallback(() => setUnreadTick((n) => n + 1), []);
 
+  // A sanctioned account or a launcher that is too old stops asking; playing offline carries on.
+  const { sanction, refusedBelow } = useServerState();
+  const halted = sanction !== null || refusedBelow !== null;
+
   // New chat messages: checked every 20 s while signed in and visible (in the tray the app itself notifies).
   const unreadFirst = useRef(true);
   useEffect(() => {
@@ -610,12 +618,15 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       unreadFirst.current = true;
       return;
     }
+    if (halted) return;
     let alive = true;
     const check = () => {
       if (document.hidden) return;
       ipc.chatInbox().then(
-        ({ unread: list, communities: groups, invites }) => {
+        ({ unread: list, communities: groups, invites, server, passwordResetAt }) => {
           if (!alive) return;
+          if (server) serverStore.status(server);
+          serverStore.passwordReset(passwordResetAt ?? null);
           cache.putInbox(groups, invites);
           setCommunities(groups);
           setCommunityInvites(invites);
@@ -644,7 +655,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const timer = window.setInterval(check, 20_000);
     document.addEventListener("visibilitychange", check);
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", check); };
-  }, [litoral, flash, unreadTick]);
+  }, [litoral, flash, unreadTick, halted]);
 
   /** Decoded before it is shown, and kept for the next start. */
   const keepSkin = useCallback((skin: string | null) => {
@@ -703,6 +714,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setFriends(null);
       return;
     }
+    if (halted) return;
     let alive = true;
     const pull = () => ipc.friendsList().then((f) => alive && setFriends(f), () => undefined);
     const pullIfVisible = () => !document.hidden && void pull();
@@ -718,7 +730,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       window.clearInterval(b);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [litoral, playingName]);
+  }, [litoral, playingName, halted]);
 
   const gameBusy = useCallback(
     (id: string) => launch.phase !== "idle" && launch.instanceId === id,

@@ -46,7 +46,7 @@ Sessions are random tokens and only their SHA-256 is stored.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| POST | `/v1/register` | `{username, password, invite, email?}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). 5 per hour per IP |
+| POST | `/v1/register` | `{username, password, invite, email?, over13: true}` | 3-16 chars `[A-Za-z0-9_]`, password 8-128. `invite` is a single-use code (or `SETUP_CODE` for the first account). `over13` must be `true` (else `400 age_required`); not stored. Only the website signs up. 5 per hour per IP |
 | POST | `/v1/login` | `{username, password}` | 10 per minute per IP. Same error for unknown user and wrong password |
 | POST | `/v1/logout` | | Ends this session |
 | GET | `/v1/me` | | |
@@ -59,6 +59,7 @@ Sessions are random tokens and only their SHA-256 is stored.
 | POST / GET | `/v1/admin/invites` | `{count?, days?}` | Admin only. Up to 20 codes at once |
 | DELETE | `/v1/admin/invites/:code` | | Admin only, unused codes |
 | GET | `/v1/admin/users` | | Admin only |
+| | `/v1/admin/*`, `/v1/status`, `/v1/news`, `/v1/account/delete` | | Sanctions, settings, usage, moderation and news: see [ADMIN-CONTRACTS.md](ADMIN-CONTRACTS.md) |
 | POST | `/v1/admin/users/:name/reset-password` | | Admin only. Returns a temporary password and ends that user's sessions |
 | PUT | `/v1/presence` | `{status?, activity?, join?}` | `status`: online / away / invisible. `activity` up to 40 chars. Doubles as a heartbeat. `join` = `{address, manifest}` while hosting; leaving it out withdraws it. Up to 200 KB / 600 mods |
 | GET | `/v1/friends/:username/join` | | Accepted friends only: `{address, manifest, updatedAt}`, or `not_hosting` |

@@ -179,6 +179,7 @@ pub fn run() {
             commands::cf_import_manual_files,
             commands::import_mrpack,
             commands::export_instance,
+            commands::litoral_public,
             commands::litoral_status,
             commands::litoral_skin,
             commands::friends_list,

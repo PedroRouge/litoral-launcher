@@ -8,6 +8,7 @@ import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } fro
 import { LIMITS, memberOf, ownedChannel, ownerOf } from "./access";
 import { type ChannelUnread, unreadStatement } from "./inbox";
 import { purgeChannelFiles } from "./files";
+import { settings } from "../settings";
 import { channelName, communityName } from "./names";
 
 const limit = (code: string, message: string) => new ApiError(409, code, message);
@@ -23,17 +24,18 @@ const JOINED = "(SELECT COUNT(*) FROM community_members WHERE user_id = ? AND st
 export async function create(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await changing(env, user);
   const name = communityName((await readJson(req)).name);
+  const { communitiesOwned: owned, communitiesJoined: joinedMax } = (await settings(env)).limits;
   const t = now();
   // One transaction; each insert only happens if the one before it did.
   const [made, , channel] = await env.DB.batch([
-    env.DB.prepare(`INSERT INTO communities (owner_id, name, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM communities WHERE owner_id = ?) < ? AND ${JOINED} < ?`).bind(user.id, name, t, user.id, LIMITS.owned, user.id, LIMITS.joined),
+    env.DB.prepare(`INSERT INTO communities (owner_id, name, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM communities WHERE owner_id = ?) < ? AND ${JOINED} < ?`).bind(user.id, name, t, user.id, owned, user.id, joinedMax),
     env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) SELECT last_insert_rowid(), ?, 'member', ?, ? WHERE changes() > 0").bind(user.id, user.id, t),
     env.DB.prepare("INSERT INTO channels (community_id, name, created_at) SELECT community_id, 'general', ? FROM community_members WHERE rowid = last_insert_rowid() AND changes() > 0").bind(t),
     env.DB.prepare("INSERT INTO voice_channels (community_id, name, created_at) SELECT community_id, 'general', ? FROM channels WHERE id = last_insert_rowid() AND changes() > 0").bind(t),
   ]);
   if (!made!.meta.changes) {
-    if ((await count(env, "SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?", user.id)) >= LIMITS.owned) throw limit("owned_limit", `You can own up to ${LIMITS.owned} communities.`);
-    throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
+    if ((await count(env, "SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?", user.id)) >= owned) throw limit("owned_limit", `You can own up to ${owned} communities.`);
+    throw limit("joined_limit", `You can be in up to ${joinedMax} communities.`);
   }
   return json({ id: made!.meta.last_row_id, channelId: channel!.meta.last_row_id }, 201);
 }
@@ -94,12 +96,17 @@ export async function rename(req: Request, env: Env, user: AuthUser, id: number)
 export async function remove(env: Env, user: AuthUser, id: number): Promise<Response> {
   await changing(env, user);
   await ownerOf(env, user, id);
+  await removeCommunity(env, id);
+  return json({ ok: true });
+}
+
+/** The caller has checked who is asking. */
+export async function removeCommunity(env: Env, id: number): Promise<void> {
   const { results } = await env.DB.prepare("SELECT id FROM channels WHERE community_id = ?").bind(id).all<{ id: number }>();
   await emptyCommunity(env, id);
   // Channels, members, messages and reactions go with it.
   await env.DB.prepare("DELETE FROM communities WHERE id = ?").bind(id).run();
   await purgeChannelFiles(env, results.map((c) => c.id));
-  return json({ ok: true });
 }
 
 export async function invite(req: Request, env: Env, user: AuthUser, id: number): Promise<Response> {
@@ -132,18 +139,19 @@ export async function respond(env: Env, user: AuthUser, id: number, accept: bool
     await env.DB.prepare("DELETE FROM community_members WHERE community_id = ? AND user_id = ? AND state = 'invited'").bind(id, user.id).run();
     return json({ ok: true });
   }
+  const max = (await settings(env)).limits.communitiesJoined;
   const joined = await env.DB.prepare(
     `UPDATE community_members SET state = 'member', joined_after = COALESCE((SELECT MAX(id) FROM channel_messages), 0)
       WHERE community_id = ? AND user_id = ? AND state = 'invited' AND ${JOINED} < ?`,
   )
-    .bind(id, user.id, user.id, LIMITS.joined)
+    .bind(id, user.id, user.id, max)
     .run();
-  if (!joined.meta.changes) throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
+  if (!joined.meta.changes) throw limit("joined_limit", `You can be in up to ${max} communities.`);
   return json({ ok: true });
 }
 
 /** Takes a person out, with the invitations they sent that nobody answered yet. */
-async function drop(env: Env, communityId: number, userId: number): Promise<void> {
+export async function drop(env: Env, communityId: number, userId: number): Promise<void> {
   const voice = await expulsion(env, communityId, userId);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM community_members WHERE community_id = ? AND (user_id = ? OR (state = 'invited' AND invited_by = ?))").bind(communityId, userId, userId),

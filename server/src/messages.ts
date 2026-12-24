@@ -1,6 +1,7 @@
 import type { AuthUser } from "./auth";
-import { clean, friendOf, KEEP_SECONDS, pairKey, parseClientId, parseReplyTo, TEXT_MAX } from "./chat/common";
+import { clean, friendOf, hiddenUpTo, KEEP_SECONDS, pairKey, parseClientId, parseReplyTo, TEXT_MAX } from "./chat/common";
 import { filesEnabled } from "./chat/storage";
+import { settings } from "./settings";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
 const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
@@ -40,7 +41,7 @@ export async function send(req: Request, env: Env, user: AuthUser): Promise<Resp
   const other = await friendOf(env, user, parseUsername(body.username));
   const kind = body.instance !== undefined ? "instance" : "text";
   const text = kind === "instance" ? parseRecipe(body.instance) : clean(body.text, TEXT_MAX, "Message");
-  const replyTo = await parseReplyTo(env, user.id, other.id, body.replyTo);
+  const replyTo = await parseReplyTo(env, user, other.id, body.replyTo);
   const clientId = parseClientId(body.clientId);
   // Only a retry pays for the lookup: the first attempt may have been saved before the answer got lost.
   if (clientId && body.retry === true) {
@@ -105,24 +106,24 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
             m.shared_id AS sharedId, sh.name AS sharedName, sh.mc_version AS sharedMc, sh.loader AS sharedLoader, sh.size AS sharedSize,
             a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
        FROM messages m LEFT JOIN attachments a ON a.id = m.file_id LEFT JOIN shared_servers sh ON sh.id = m.shared_id
-      WHERE ((m.from_id = ?1 AND m.to_id = ?2) OR (m.from_id = ?2 AND m.to_id = ?1)) AND m.id > ?3
+      WHERE ((m.from_id = ?1 AND m.to_id = ?2) OR (m.from_id = ?2 AND m.to_id = ?1)) AND m.id > ?3 AND m.created_at > ?4
       ORDER BY m.id ASC LIMIT 100`,
   )
-    .bind(user.id, other.id, after)
+    .bind(user.id, other.id, after, hiddenUpTo(user))
     .all<MessageRow>();
   await env.DB.prepare("UPDATE messages SET read_at = ? WHERE to_id = ? AND from_id = ? AND read_at IS NULL").bind(now(), user.id, other.id).run();
   const messages = results.map((m) => toMessage(m, user.id));
   if (url.searchParams.get("v") !== "2") return json({ messages });
 
-  const reactions = await env.DB.prepare("SELECT message_id AS messageId, emoji, user_id AS userId FROM reactions WHERE pair_key = ? ORDER BY created_at LIMIT 500")
-    .bind(pairKey(user.id, other.id))
+  const reactions = await env.DB.prepare("SELECT r.message_id AS messageId, r.emoji AS emoji, r.user_id AS userId FROM reactions r JOIN messages m ON m.id = r.message_id WHERE r.pair_key = ? AND m.created_at > ? ORDER BY r.created_at LIMIT 500")
+    .bind(pairKey(user.id, other.id), hiddenUpTo(user))
     .all<{ messageId: number; emoji: string; userId: number }>();
   const typing = await env.DB.prepare("SELECT 1 AS ok FROM chat_typing WHERE from_id = ? AND to_id = ? AND until > ?").bind(other.id, user.id, now()).first();
   return json({
     messages,
     reactions: reactions.results.map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
     typing: !!typing,
-    files: filesEnabled(env),
+    files: filesEnabled(env) && (await settings(env)).features.uploads,
   });
 }
 
@@ -130,9 +131,9 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
 export async function unread(env: Env, user: AuthUser, extra: object = {}): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT u.username AS username, COUNT(*) AS count, MAX(m.id) AS lastId FROM messages m JOIN users u ON u.id = m.from_id
-      WHERE m.to_id = ? AND m.read_at IS NULL GROUP BY m.from_id ORDER BY lastId DESC LIMIT 50`,
+      WHERE m.to_id = ? AND m.read_at IS NULL AND m.created_at > ? GROUP BY m.from_id ORDER BY lastId DESC LIMIT 50`,
   )
-    .bind(user.id)
+    .bind(user.id, hiddenUpTo(user))
     .all();
   return json({ unread: results, ...extra });
 }

@@ -354,6 +354,11 @@ pub async fn litoral_skin(app: AppHandle) -> CmdResult<Option<String>> {
 }
 
 #[tauri::command]
+pub async fn litoral_public(app: AppHandle, server: String, what: String) -> CmdResult<serde_json::Value> {
+    bridge::litoral_public(&app, server, what).await
+}
+
+#[tauri::command]
 pub async fn litoral_status(app: AppHandle) -> CmdResult<Option<crate::model::LitoralAccount>> {
     bridge::litoral_status(&app).await
 }

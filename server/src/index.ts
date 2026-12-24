@@ -1,5 +1,6 @@
 import * as admin from "./admin";
-import { authenticate, changePassword, deleteAccount, login, logout, register, updateEmail } from "./auth";
+import * as audit from "./audit";
+import { authenticate, changePassword, deleteAccount, deleteWithCredentials, login, logout, register, updateEmail, type AuthUser } from "./auth";
 import * as calls from "./calls";
 import * as cf from "./cf";
 import * as chatFiles from "./chat/files";
@@ -10,7 +11,10 @@ import { download } from "./download";
 import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
 import * as messages from "./messages";
+import * as news from "./news";
 import * as relay from "./relay";
+import * as sanctions from "./sanctions";
+import { disabled, publicStatus, requireVersion, type Settings } from "./settings";
 import { cleanup as sharedCleanup } from "./shared/mailbox";
 import { sharedRoute } from "./shared/routes";
 import * as skins from "./skins";
@@ -18,6 +22,28 @@ import * as voiceRooms from "./voice/rooms";
 import { voiceRoute } from "./voice/routes";
 import * as yggdrasil from "./yggdrasil";
 import { ApiError, type Env, json } from "./util";
+
+/**
+ * The switches, enforced in one place. Leaving, hanging up and deleting always work; polls of a call that is
+ * off answer "no call", so launchers that do not know about switches hang up quietly instead of erroring.
+ * Whoever is running a shared server can still upload it, or the world would fork.
+ */
+async function switchedOff(env: Env, user: AuthUser, method: string, path: string, on: Settings["features"]): Promise<Response | null> {
+  if (method === "DELETE" || path.endsWith("/leave")) return null;
+  const voice = path === "/v1/calls" || path.startsWith("/v1/calls/") || path.startsWith("/v1/voice/") || /^\/v1\/communities\/\d+\/voice$/.test(path);
+  const community = path === "/v1/communities" || path.startsWith("/v1/communities/") || path.startsWith("/v1/channels/") || path.startsWith("/v1/voice/");
+  const upload = method === "POST" && (path === "/v1/messages/files" || /^\/v1\/channels\/\d+\/files$/.test(path));
+  // Starting, inviting, taking the turn and moving files. Listing, the heartbeat and releasing stay.
+  const sharing =
+    (path === "/v1/shared" && method === "POST") ||
+    /^\/v1\/shared\/[^/]+\/(?:chunks\/[^/]+|plan|commit|members)$/.test(path) ||
+    (/^\/v1\/shared\/[^/]+\/lock$/.test(path) && method === "POST");
+  if (!(voice && !on.voice) && !(community && !on.communities) && !(upload && !on.uploads) && !(sharing && !on.sharing)) return null;
+  const publishing = method !== "GET" ? /^\/v1\/shared\/([^/]+)\/(?:chunks\/[^/]+|plan|commit)$/.exec(path) : null;
+  if (publishing && (await env.DB.prepare("SELECT 1 AS ok FROM shared_servers WHERE id = ? AND lock_user = ?").bind(publishing[1], user.id).first())) return null;
+  if (method === "GET" && (path === "/v1/calls" || /^\/v1\/voice\/\d+$/.test(path))) return json({ call: null, signals: [] });
+  throw disabled();
+}
 
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
@@ -34,13 +60,24 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/register" && m === "POST") return register(req, env);
   if (pathname === "/v1/login" && m === "POST") return login(req, env);
   if (pathname === "/v1/logout" && m === "POST") return logout(req, env);
+  if (pathname === "/v1/account/delete" && m === "POST") return deleteWithCredentials(req, env);
+  if (pathname === "/v1/status" && m === "GET") return json(await publicStatus(env), 200, { "cache-control": "public, max-age=30" });
+  if (pathname === "/v1/news" && m === "GET") return news.list(env);
 
   const sk = /^\/(?:skins|textures)\/([0-9a-f]{64})(?:\.png)?$/.exec(pathname);
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
   const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
-  const user = await authenticate(req, env, forLauncher);
+  if (forLauncher) await requireVersion(req, env);
+  const allowTemporary = (pathname === "/v1/me" && m === "GET") || (pathname === "/v1/me/password" && m === "POST");
+  const user = await authenticate(req, env, forLauncher, allowTemporary);
+  // `server` rides on what launchers already ask for, so news, notices and switches need no new polling.
+  const server = forLauncher ? await publicStatus(env) : null;
+  if (server) {
+    const off = await switchedOff(env, user, m, pathname, server.features);
+    if (off) return off;
+  }
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
   if (pathname === "/v1/me/password" && m === "POST") return changePassword(req, env, user);
@@ -48,13 +85,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/skin" && m === "PUT") return skins.upload(req, env, user);
   if (pathname === "/v1/skin" && m === "GET") return skins.mine(env, user);
   if (pathname === "/v1/skin" && m === "DELETE") return skins.remove(env, user);
-  if (pathname === "/v1/admin/invites" && m === "POST") return admin.createInvites(req, env, user);
-  if (pathname === "/v1/admin/invites" && m === "GET") return admin.listInvites(env, user);
-  if (pathname === "/v1/admin/users" && m === "GET") return admin.listUsers(env, user);
-  let a = /^\/v1\/admin\/invites\/([A-Za-z0-9-]{5,20})$/.exec(pathname);
-  if (a && m === "DELETE") return admin.deleteInvite(env, user, a[1]!);
-  a = /^\/v1\/admin\/users\/([A-Za-z0-9_]{3,16})\/reset-password$/.exec(pathname);
-  if (a && m === "POST") return admin.resetPassword(env, user, a[1]!);
+  if (pathname.startsWith("/v1/admin/")) return admin.handle(req, env, user, url);
   if (pathname === "/v1/me" && m === "DELETE") return deleteAccount(req, env, user);
   if (pathname === "/v1/game-invites" && m === "POST") return gameInvites.create(req, env, user);
   if (pathname === "/v1/game-invites" && m === "GET") return gameInvites.listMine(env, user);
@@ -62,7 +93,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
   if (pathname === "/v1/messages" && m === "POST") return messages.send(req, env, user);
   if (pathname === "/v1/messages" && m === "GET") return messages.conversation(env, user, url);
-  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, await communityInbox(env, user));
+  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, { ...(server!.features.communities ? await communityInbox(env, user) : { communities: [], invites: [] }), server, passwordResetAt: user.passwordResetAt ?? null });
   if (pathname === "/v1/messages/reactions" && m === "POST") return signals.react(req, env, user);
   if (pathname === "/v1/messages/typing" && m === "POST") return signals.typing(req, env, user);
   if (pathname === "/v1/messages/files" && m === "POST") return chatFiles.upload(req, env, user, url);
@@ -76,7 +107,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/calls/escalate" && m === "POST") return calls.escalate(req, env, user);
   if (pathname === "/v1/calls/token" && m === "POST") return calls.token(req, env, user);
   if (pathname === "/v1/relay/ticket" && m === "POST") return relay.ticket(env, user);
-  if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user);
+  if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user, server!);
   if (pathname === "/v1/friends" && m === "GET") return friends.list(env, user);
   if (pathname === "/v1/friends/requests" && m === "POST") return friends.request(req, env, user);
 
@@ -106,7 +137,7 @@ export default {
     try {
       return await route(req, env);
     } catch (e) {
-      if (e instanceof ApiError) return json({ error: { code: e.code, message: e.message } }, e.status);
+      if (e instanceof ApiError) return json({ error: { code: e.code, message: e.message, ...e.extra } }, e.status);
       console.error(e);
       return json({ error: { code: "internal", message: "Something went wrong." } }, 500);
     }
@@ -118,5 +149,7 @@ export default {
     await calls.cleanup(env);
     await chatFiles.cleanup(env);
     await sharedCleanup(env);
+    await audit.cleanup(env);
+    await sanctions.cleanup(env);
   },
 } satisfies ExportedHandler<Env>;

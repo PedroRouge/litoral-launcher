@@ -20,17 +20,17 @@ let admin = "";
 async function user(name: string, first = false): Promise<string> {
   let invite = "setup-secret-123";
   if (!first) invite = (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0];
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   if (first) admin = r.body.token;
   await api("PUT", "/v1/presence", { token: r.body.token, body: { status: "online" } });
   return r.body.token;
 }
 async function befriend(a: string, b: string, bName: string, aName: string) {
-  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName } });
-  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName } });
+  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
+  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName, over13: true } });
 }
-const call = (token: string, username: string) => api("POST", "/v1/calls", { token, body: { username } });
+const call = (token: string, username: string) => api("POST", "/v1/calls", { token, body: { username, over13: true } });
 const state = async (token: string, after = 0) => (await api("GET", `/v1/calls?after=${after}`, { token })).body;
 const act = (token: string, what: string, body: unknown) => api("POST", `/v1/calls/${what}`, { token, body });
 const age = (column: "seen_at" | "rang_at", seconds: number, name: string) =>

@@ -1,3 +1,5 @@
+import { useServerState } from "../hooks/useServer";
+import { featureOn } from "../lib/server";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { createPortal } from "react-dom";
@@ -226,6 +228,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   const [confirm, setConfirm] = useState(false);
   const [helping, setHelping] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const sharingOn = featureOn(useServerState().status, "sharing");
   const [choice, setChoice] = useState<{ code: "shared_conflict" | "shared_new_jars"; detail: string } | null>(null);
   const live = s.status !== "stopped";
   // Java or the loader being downloaded before the server can start.
@@ -389,7 +392,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
         {/* Kept together so the bin never wraps to a line of its own. */}
         <span className="srv-group">
-        <Button onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
+        <Button disabled={!s.sharedId && !sharingOn} title={!sharingOn ? t("Sharing servers is turned off for now", "Compartir servidores está apagado por ahora") : undefined} onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />

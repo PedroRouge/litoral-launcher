@@ -38,6 +38,12 @@ pub struct Inbox {
     pub communities: Vec<Summary>,
     #[serde(default)]
     pub invites: Vec<Invite>,
+    /// Server status (features, notice, minimum version), passed on to the UI as it comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Value>,
+    /// When an administrator last reset my password; the owner is always told.
+    #[serde(default, rename = "passwordResetAt", skip_serializing_if = "Option::is_none")]
+    pub password_reset_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
