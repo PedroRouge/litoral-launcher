@@ -5,10 +5,15 @@ import { tx, useLanguage } from "../../lib/language";
 import { HangUpIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon, PhoneIcon, SlidersIcon } from "../glass/Icons";
 import { CallSettings } from "./CallSettings";
 
-export function CallControls({ small = false, children }: { small?: boolean; children?: React.ReactNode }) {
+/** `room` drives the voice channel I am in instead of a friend call. */
+export function CallControls({ small = false, room = false, children }: { small?: boolean; room?: boolean; children?: React.ReactNode }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { call, accept, hangUp, setMuted, setDeafened } = useCall();
+  const ctx = useCall();
+  const { accept, setMuted, setDeafened } = ctx;
+  const call = room ? ctx.voice : ctx.call;
+  const hangUp = room ? ctx.leaveVoice : ctx.hangUp;
+  const leaveLabel = room ? t("Leave the voice channel", "Salir del canal de voz") : t("Hang up", "Colgar");
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -62,7 +67,7 @@ export function CallControls({ small = false, children }: { small?: boolean; chi
         <SlidersIcon width={size} height={size} />
       </button>
       {children}
-      <button type="button" className="cbtn cbtn-hang" aria-label={t("Hang up", "Colgar")} title={t("Hang up", "Colgar")} onClick={hangUp}>
+      <button type="button" className="cbtn cbtn-hang" aria-label={leaveLabel} title={leaveLabel} onClick={hangUp}>
         <HangUpIcon width={size} height={size} />
       </button>
       {open && (

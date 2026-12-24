@@ -11,6 +11,7 @@ interface Group {
   invitedBy?: string;
   channels: Array<{ id: number; name: string; unread: number }>;
   members: CommunityDetail["members"];
+  voice?: NonNullable<CommunityDetail["voice"]>;
 }
 
 const member = (username: string, over: Partial<CommunityDetail["members"][number]> = {}) => ({ username, owner: false, me: false, invited: false, online: false, skin: null, ...over });
@@ -35,6 +36,7 @@ function all(): Group[] {
     {
       id: 1, name: "Los pibes del río", owner: true, muted: false,
       channels: [{ id: 11, name: "general", unread: 0 }, { id: 12, name: "coordenadas", unread: 2 }],
+      voice: [{ id: 111, name: "general", members: [{ username: "Alex_Lit", seconds: 754 }, { username: "Notch_fan", seconds: 62 }] }, { id: 112, name: "minería", members: [] }],
       members: [member(me(), { owner: true, me: true, online: true }), member("Alex_Lit", { online: true }), member("Notch_fan"), member("Creeper99", { invited: true })],
     },
     { id: 2, name: "SMP de los viernes", owner: false, muted: false, channels: [{ id: 21, name: "general", unread: 3 }], members: [member("Alex_Lit", { owner: true, online: true }), member(me(), { me: true, online: true })] },
@@ -50,6 +52,14 @@ function all(): Group[] {
 }
 
 const joined = () => all().filter((g) => !g.invitedBy);
+/** Who is in a voice channel of the preview, for the fake voice server. */
+export const mockVoiceRoom = (channelId: number) => joined().flatMap((g) => g.voice ?? []).find((v) => v.id === channelId) ?? null;
+const ofVoice = (channelId: number) => {
+  const g = joined().find((x) => x.voice?.some((v) => v.id === channelId));
+  if (!g) throw fail("channel_gone");
+  return g;
+};
+
 const byId = (id: number) => {
   const g = joined().find((x) => x.id === id);
   if (!g) throw fail("not_found");
@@ -110,6 +120,24 @@ function act(a: CommunityAction): CommunityResult {
       break;
     }
     case "typing": break;
+    case "createVoice": {
+      const g = byId(a.id);
+      const name = channelSlug(a.name);
+      if (g.voice?.some((c) => c.name === name)) throw fail("name_taken");
+      const id = ++nextId;
+      (g.voice ??= []).push({ id, name, members: [] });
+      return { id };
+    }
+    case "renameVoice": {
+      const c = mockVoiceRoom(a.channelId);
+      if (c) c.name = channelSlug(a.name);
+      break;
+    }
+    case "deleteVoice": {
+      const g = ofVoice(a.channelId);
+      g.voice = g.voice?.filter((c) => c.id !== a.channelId);
+      break;
+    }
   }
   return {};
 }
@@ -126,7 +154,7 @@ export const mockCommunities = {
   communityDetail: async (id: number): Promise<CommunityDetail> => {
     await wait();
     const g = byId(id);
-    return { id, name: g.name, owner: g.owner, muted: g.muted, channels: g.channels.map((c) => ({ ...c })), members: g.members.map((m) => ({ ...m })) };
+    return { id, name: g.name, owner: g.owner, muted: g.muted, channels: g.channels.map((c) => ({ ...c })), voice: (g.voice ?? []).map((v) => ({ ...v, members: [...v.members] })), members: g.members.map((m) => ({ ...m })) };
   },
   communityMessages: async (channelId: number, after: number): Promise<ChannelPage> => {
     await wait();

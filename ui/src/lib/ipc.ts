@@ -10,6 +10,7 @@ import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockCalls } from "./mockCalls";
+import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
 import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
 import { mockSkin } from "./mockSkin";
@@ -20,6 +21,8 @@ import type {
   UiSnapshot,
   CallPoll,
   CallSignalKind,
+  RelayPass,
+  Escalation,
   Accounts,
   AppSettings,
   CfFile,
@@ -415,6 +418,14 @@ const mockBackend = {
   callAccept: (id: number) => mockCalls.accept(id),
   callLeave: (id: number) => mockCalls.leave(id),
   callSignal: (id: number, to: string, kind: CallSignalKind, sdp: string) => mockCalls.signal(id, to, kind, sdp),
+  callEscalate: async (_id: number): Promise<Escalation> => "none",
+  callToken: async (_id: number): Promise<RelayPass> => { throw new Error("relay_unavailable: no relay in the preview"); },
+  voiceJoin: (channel: number) => mockVoice.join(channel),
+  voiceLeave: (channel: number) => mockVoice.leave(channel),
+  voicePoll: (channel: number, after: number) => mockVoice.poll(channel, after),
+  voiceSignal: (channel: number, to: string, kind: CallSignalKind, sdp: string) => mockVoice.signal(channel, to, kind, sdp),
+  voiceEscalate: async (_channel: number): Promise<Escalation> => "none",
+  voiceToken: async (_channel: number): Promise<RelayPass> => { throw new Error("relay_unavailable: no relay in the preview"); },
   callSetActive: async (_active: boolean): Promise<void> => undefined,
   callAnnounce: async (_from: string): Promise<void> => undefined,
   callPttKey: async (key: string | null): Promise<void> => {
@@ -935,6 +946,14 @@ const real = {
   callSetActive: (active: boolean) => tauriInvoke<void>("call_set_active", { active }),
   callAnnounce: (from: string) => tauriInvoke<void>("call_announce", { from }),
   callPttKey: (key: string | null) => tauriInvoke<void>("call_ptt_key", { key }),
+  callEscalate: (id: number) => tauriInvoke<Escalation>("call_escalate", { id }),
+  callToken: (id: number) => tauriInvoke<RelayPass>("call_token", { id }),
+  voiceJoin: (channel: number) => tauriInvoke<void>("voice_join", { channel }),
+  voiceLeave: (channel: number) => tauriInvoke<void>("voice_leave", { channel }),
+  voicePoll: (channel: number, after: number) => tauriInvoke<CallPoll>("voice_poll", { channel, after }),
+  voiceSignal: (channel: number, to: string, kind: CallSignalKind, sdp: string) => tauriInvoke<void>("voice_signal", { channel, to, kind, sdp }),
+  voiceEscalate: (channel: number) => tauriInvoke<Escalation>("voice_escalate", { channel }),
+  voiceToken: (channel: number) => tauriInvoke<RelayPass>("voice_token", { channel }),
   listInstances: () => tauriInvoke<Instance[]>("list_instances"),
   createInstance: (n: NewInstance) => tauriInvoke<Instance>("create_instance", { data: n }),
   deleteInstance: (id: string) => tauriInvoke<void>("delete_instance", { id }),
@@ -1155,6 +1174,14 @@ export const ipc = {
   callSetActive: wrap((active: boolean) => backend().callSetActive(active)),
   callAnnounce: wrap((from: string) => backend().callAnnounce(from)),
   callPttKey: wrap((key: string | null) => backend().callPttKey(key)),
+  callEscalate: wrap((id: number) => backend().callEscalate(id)),
+  callToken: wrap((id: number) => backend().callToken(id)),
+  voiceJoin: wrap((channel: number) => backend().voiceJoin(channel)),
+  voiceLeave: wrap((channel: number) => backend().voiceLeave(channel)),
+  voicePoll: wrap((channel: number, after: number) => backend().voicePoll(channel, after)),
+  voiceSignal: wrap((channel: number, to: string, kind: CallSignalKind, sdp: string) => backend().voiceSignal(channel, to, kind, sdp)),
+  voiceEscalate: wrap((channel: number) => backend().voiceEscalate(channel)),
+  voiceToken: wrap((channel: number) => backend().voiceToken(channel)),
   onPtt: (cb: (down: boolean) => void) => listen<boolean>("ptt", cb),
   diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),

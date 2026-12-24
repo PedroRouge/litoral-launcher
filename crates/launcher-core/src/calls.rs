@@ -31,6 +31,22 @@ pub struct Call {
     pub state: String,
     pub from: String,
     pub members: Vec<CallMember>,
+    /// Since when I am in, in the server's clock (seconds).
+    #[serde(default, rename = "joinedAt")]
+    pub joined_at: i64,
+    /// The direct connections failed, or the room grew: everyone goes through the relay.
+    #[serde(default)]
+    pub sfu: bool,
+    /// Changes when the relay room is replaced.
+    #[serde(default)]
+    pub epoch: i64,
+}
+
+/// A short pass to the relay, signed by the account server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelayPass {
+    pub url: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +63,9 @@ pub struct CallPoll {
     pub call: Option<Call>,
     #[serde(default)]
     pub signals: Vec<CallSignal>,
+    /// The server's clock (seconds).
+    #[serde(default)]
+    pub now: i64,
 }
 
 /// My call, if any, and the signals sent to me after `after`. Not retried: the next poll is the retry.
@@ -70,13 +89,14 @@ async fn post(http: &Client, account: &Account, path: &str, body: Value) -> Resu
 
 /// Calls a friend, or adds them to the current call. Returns the call's id.
 pub async fn start(http: &Client, account: &Account, username: &str) -> Result<i64> {
-    let body = json!({ "username": name_ok(username)? });
+    // `relay`: this launcher can follow the call to the relay server.
+    let body = json!({ "username": name_ok(username)?, "relay": true });
     let v = call(http, account, Method::POST, "/v1/calls", Some(body)).await?;
     v["id"].as_i64().ok_or_else(|| Error::auth("auth_server", "the server sent no call"))
 }
 
 pub async fn accept(http: &Client, account: &Account, id: i64) -> Result<()> {
-    post(http, account, "/v1/calls/accept", json!({ "id": id })).await.map(|_| ())
+    post(http, account, "/v1/calls/accept", json!({ "id": id, "relay": true })).await.map(|_| ())
 }
 
 pub async fn leave(http: &Client, account: &Account, id: i64) -> Result<()> {
@@ -84,10 +104,69 @@ pub async fn leave(http: &Client, account: &Account, id: i64) -> Result<()> {
 }
 
 pub async fn signal(http: &Client, account: &Account, id: i64, to: &str, kind: &str, sdp: &str) -> Result<()> {
+    let mut body = signal_body(to, kind, sdp)?;
+    body["id"] = json!(id);
+    post(http, account, "/v1/calls/signal", body).await.map(|_| ())
+}
+
+fn signal_body(to: &str, kind: &str, sdp: &str) -> Result<Value> {
     if !matches!(kind, "offer" | "answer") || sdp.len() > MAX_SDP {
         return Err(Error::auth("bad_signal", "that is not a valid call signal"));
     }
-    post(http, account, "/v1/calls/signal", json!({ "id": id, "to": name_ok(to)?, "kind": kind, "sdp": sdp })).await.map(|_| ())
+    Ok(json!({ "to": name_ok(to)?, "kind": kind, "sdp": sdp }))
+}
+
+fn relay_pass(v: Value) -> Result<RelayPass> {
+    serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid relay pass"))
+}
+
+/// `moved`, `none` (there is no relay) or `outdated` (someone's launcher cannot use it).
+fn escalation(v: &Value) -> &'static str {
+    match (v["sfu"].as_bool(), v["outdated"].as_bool()) {
+        (Some(true), _) => "moved",
+        (_, Some(true)) => "outdated",
+        _ => "none",
+    }
+}
+
+/// Asks for the whole call to move to the relay.
+pub async fn escalate(http: &Client, account: &Account, id: i64) -> Result<&'static str> {
+    Ok(escalation(&post(http, account, "/v1/calls/escalate", json!({ "id": id })).await?))
+}
+
+pub async fn token(http: &Client, account: &Account, id: i64) -> Result<RelayPass> {
+    relay_pass(post(http, account, "/v1/calls/token", json!({ "id": id })).await?)
+}
+
+// Voice channels of communities: the same conversation with the server, addressed by channel.
+
+fn room(channel: i64, action: &str) -> String {
+    format!("/v1/voice/{channel}/{action}")
+}
+
+pub async fn voice_join(http: &Client, account: &Account, channel: i64) -> Result<()> {
+    post(http, account, &room(channel, "join"), json!({ "relay": true })).await.map(|_| ())
+}
+
+pub async fn voice_leave(http: &Client, account: &Account, channel: i64) -> Result<()> {
+    post(http, account, &room(channel, "leave"), json!({})).await.map(|_| ())
+}
+
+pub async fn voice_poll(http: &Client, account: &Account, channel: i64, after: i64) -> Result<CallPoll> {
+    let v = call(http, account, Method::GET, &format!("/v1/voice/{channel}?after={}", after.max(0)), None).await?;
+    serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid room state"))
+}
+
+pub async fn voice_signal(http: &Client, account: &Account, channel: i64, to: &str, kind: &str, sdp: &str) -> Result<()> {
+    post(http, account, &room(channel, "signal"), signal_body(to, kind, sdp)?).await.map(|_| ())
+}
+
+pub async fn voice_escalate(http: &Client, account: &Account, channel: i64) -> Result<&'static str> {
+    Ok(escalation(&post(http, account, &room(channel, "escalate"), json!({})).await?))
+}
+
+pub async fn voice_token(http: &Client, account: &Account, channel: i64) -> Result<RelayPass> {
+    relay_pass(post(http, account, &room(channel, "token"), json!({})).await?)
 }
 
 #[cfg(test)]

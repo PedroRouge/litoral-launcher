@@ -14,6 +14,26 @@
 .comm-channel[data-unread] { color: var(--ink); font-weight: 700; }
 .comm-channel[data-on="true"] { color: var(--ink); background: linear-gradient(180deg, rgba(212, 255, 0, 0.2), rgba(70, 160, 110, 0.14)); border-color: rgba(255, 255, 255, 0.12); }
 .comm-add { font-size: 12.5px; }
+.comm-kind { margin: 4px 0 2px; padding: 0 12px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.comm-voice { display: flex; align-items: center; gap: 2px; }
+.comm-voice .comm-channel { flex: 1; min-width: 0; }
+.comm-channel svg { flex: none; }
+.comm-voice-edit { flex: none; width: 26px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--ink-3); opacity: 0; }
+.comm-voice:hover .comm-voice-edit, .comm-voice-edit:focus-visible { opacity: 1; }
+.comm-voice-edit:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.comm-group ul.comm-inside { margin: 1px 0 5px; gap: 0; }
+.comm-inside li { display: flex; align-items: center; gap: 7px; padding: 3px 6px 3px 24px; font-size: 12.5px; color: var(--ink-2); }
+.comm-inside li[data-talking] { color: var(--ink); }
+.comm-inside li[data-pending] .comm-head, .comm-inside li[data-pending] .comm-who { opacity: 0.5; }
+.comm-inside svg { flex: none; color: var(--err); }
+.comm-head { position: relative; display: flex; flex: none; border-radius: 7px; }
+.comm-head .skin { border-radius: 5px; }
+/* The same aura as in calls: it only exists while the person talks. */
+.comm-inside li[data-talking] .comm-head { box-shadow: 0 0 0 2px var(--green), 0 0 12px rgba(212, 255, 0, 0.45); }
+.comm-inside li[data-talking] .comm-head::after { content: ""; position: absolute; inset: -3px; border: 2px solid var(--green); border-radius: 9px; animation: aura-far 0.9s ease-out infinite; }
+.comm-who { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comm-inside .elapsed { flex: none; font-size: 11px; color: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) { .comm-inside .comm-head::after { animation: none !important; opacity: 0; } }
 .comm-new { flex: none; }
 
 .comm-invite { flex: none; margin-bottom: 6px; padding: 9px 10px; border-radius: 12px; border: 1px solid rgba(212, 255, 0, 0.4); background: rgba(212, 255, 0, 0.07); }
@@ -56,6 +76,8 @@
 @media (max-width: 640px) {
   .chat.comm, .chat.comm[data-members] { grid-template-columns: 116px minmax(0, 1fr); }
   .comm .chat-rail { padding: 8px 5px; }
+  .comm-inside li { padding-left: 6px; }
+  .comm-inside .comm-who { display: none; }
   .comm .peer-unread { position: static; }
   .comm-invite div { flex-direction: column; }
   .comm-tools .btn:not(.comm-icon) { display: none; }

@@ -5,6 +5,8 @@
 import type { AuthUser } from "./auth";
 import { areFriends, type Peer } from "./chat/common";
 import { ONLINE_WINDOW } from "./friends";
+import { callRoom, evict, pass, relayConfigured } from "./livekit";
+import { readSignal } from "./signal";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
 export const MAX_MEMBERS = 4;
@@ -14,8 +16,6 @@ export const RING_SECONDS = 45;
 export const STALE_SECONDS = 40;
 /** How often a poll writes "still here". */
 const SEEN_EVERY = 10;
-/** An audio-only offer with its candidates is a few KB. */
-const SDP_MAX = 12_000;
 /** Polls per user per minute, counted in memory so that limiting them costs no D1 writes (best effort). */
 export const POLLS_PER_MINUTE = 90;
 
@@ -50,6 +50,7 @@ async function roster(env: Env, callId: number, self = 0): Promise<NamedMember[]
   const t = now();
   const live = results.filter((m) => m.userId === self || alive(m, t));
   if (live.length < 2 || !live.some((m) => m.state === "joined")) {
+    await evictFromRelay(env, callId, results);
     await env.DB.prepare("DELETE FROM calls WHERE id = ?").bind(callId).run();
     return [];
   }
@@ -57,7 +58,18 @@ async function roster(env: Env, callId: number, self = 0): Promise<NamedMember[]
   return live;
 }
 
+/** Out of the relay room too, if the call is on the relay. Call it before deleting their rows. */
+async function evictFromRelay(env: Env, callId: number, members: readonly { userId: number }[]): Promise<void> {
+  const call = await env.DB.prepare("SELECT created_at AS createdAt FROM calls WHERE id = ? AND sfu = 1").bind(callId).first<{ createdAt: number }>();
+  if (!call) return;
+  for (const m of members) {
+    const user = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(m.userId).first<{ username: string }>();
+    if (user) await evict(env, callRoom(callId, call.createdAt), user.username);
+  }
+}
+
 async function drop(env: Env, callId: number, userId: number): Promise<void> {
+  await evictFromRelay(env, callId, [{ userId }]);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM call_members WHERE call_id = ? AND user_id = ?").bind(callId, userId),
     env.DB.prepare("DELETE FROM call_signals WHERE call_id = ?1 AND (from_id = ?2 OR to_id = ?2)").bind(callId, userId),
@@ -93,7 +105,9 @@ function callId(body: Record<string, unknown>): number {
 /** Calls a friend, or adds them to the call you are already in. Answers with the call's id. */
 export async function start(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await rateLimit(env, `call:${user.id}`, 12, 60);
-  const other = await friendNamed(env, user, parseUsername((await readJson(req)).username));
+  const body = await readJson(req);
+  const relay = body.relay === true;
+  const other = await friendNamed(env, user, parseUsername(body.username));
   const t = now();
   if (other.presence === "invisible" || t - other.lastSeen > ONLINE_WINDOW) throw new ApiError(409, "offline", "That friend is not online.");
 
@@ -101,7 +115,7 @@ export async function start(req: Request, env: Env, user: AuthUser): Promise<Res
   const mine = await current(env, user.id);
   if (mine && theirs && mine.callId === theirs.callId) {
     // They were calling you: calling back answers.
-    if (mine.state === "ringing") await join(env, user.id, mine.callId);
+    if (mine.state === "ringing") await join(env, user.id, mine.callId, relay);
     return json({ id: mine.callId });
   }
   if (mine?.state === "ringing") throw new ApiError(409, "answer_first", "Answer or decline the incoming call first.");
@@ -113,6 +127,8 @@ export async function start(req: Request, env: Env, user: AuthUser): Promise<Res
     ).bind(other.id, id, user.id, t, MAX_MEMBERS);
 
   if (mine) {
+    // Whether I can use the relay may not be on record yet.
+    await env.DB.prepare("UPDATE call_members SET relay = ? WHERE user_id = ?").bind(relay ? 1 : 0, user.id).run();
     for (const m of await roster(env, mine.callId, user.id)) {
       // Everyone in a call learns everyone else's network address, so each pair must be friends.
       if (m.userId !== user.id && !(await areFriends(env, other.id, m.userId))) {
@@ -129,7 +145,7 @@ export async function start(req: Request, env: Env, user: AuthUser): Promise<Res
   const id = Number(made.meta.last_row_id);
   try {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO call_members (user_id, call_id, state, invited_by, rang_at, joined_at, seen_at) VALUES (?1, ?2, 'joined', ?1, ?3, ?3, ?3)").bind(user.id, id, t),
+      env.DB.prepare("INSERT INTO call_members (user_id, call_id, state, invited_by, rang_at, joined_at, seen_at, relay) VALUES (?1, ?2, 'joined', ?1, ?3, ?3, ?3, ?4)").bind(user.id, id, t, relay ? 1 : 0),
       invite(id),
     ]);
   } catch {
@@ -140,17 +156,24 @@ export async function start(req: Request, env: Env, user: AuthUser): Promise<Res
   return json({ id }, 201);
 }
 
-async function join(env: Env, userId: number, id: number): Promise<void> {
+async function join(env: Env, userId: number, id: number, relay: boolean): Promise<void> {
   const t = now();
-  const r = await env.DB.prepare("UPDATE call_members SET state = 'joined', joined_at = ?1, seen_at = ?1 WHERE user_id = ?2 AND call_id = ?3 AND state = 'ringing' AND rang_at >= ?1 - ?4")
-    .bind(t, userId, id, RING_SECONDS)
+  // A launcher that cannot use the relay would be in the call without hearing anything.
+  const r = await env.DB.prepare(
+    "UPDATE call_members SET state = 'joined', joined_at = ?1, seen_at = ?1, relay = ?5 WHERE user_id = ?2 AND call_id = ?3 AND state = 'ringing' AND rang_at >= ?1 - ?4 AND (?5 = 1 OR (SELECT sfu FROM calls WHERE id = ?3) = 0)",
+  )
+    .bind(t, userId, id, RING_SECONDS, relay ? 1 : 0)
     .run();
-  if (!r.meta.changes && (await memberOf(env, userId))?.callId !== id) throw new ApiError(404, "call_ended", "That call already ended.");
+  if (r.meta.changes) return;
+  const me = await memberOf(env, userId);
+  if (me?.callId !== id) throw new ApiError(404, "call_ended", "That call already ended.");
+  if (me.state === "ringing") throw new ApiError(409, "update_required", "This call uses the relay server. Update Litoral Launcher to join it.");
 }
 
 export async function accept(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await rateLimit(env, `callans:${user.id}`, 30, 60);
-  await join(env, user.id, callId(await readJson(req)));
+  const body = await readJson(req);
+  await join(env, user.id, callId(body), body.relay === true);
   return json({ ok: true });
 }
 
@@ -166,12 +189,9 @@ export async function leave(req: Request, env: Env, user: AuthUser): Promise<Res
 
 export async function signal(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await rateLimit(env, `sig:${user.id}`, 60, 60);
-  const body = await readJson(req, SDP_MAX + 2_000);
+  const { body, kind, sdp, to } = await readSignal(req);
   const id = callId(body);
-  const kind = body.kind === "offer" || body.kind === "answer" ? body.kind : null;
-  const sdp = body.sdp;
-  if (!kind || typeof sdp !== "string" || sdp.length > SDP_MAX || !sdp.startsWith("v=0")) throw new ApiError(400, "bad_signal", "That is not a valid call signal.");
-  const other = await friendNamed(env, user, parseUsername(body.to));
+  const other = await friendNamed(env, user, to);
   const { results } = await env.DB.prepare(`SELECT ${MEMBER} FROM call_members m WHERE m.call_id = ? AND m.user_id IN (?, ?) AND m.state = 'joined'`).bind(id, user.id, other.id).all<Member>();
   if (results.length !== 2) throw new ApiError(404, "call_ended", "That call already ended.");
   // One offer and one answer per pair at most: a newer one replaces the old.
@@ -184,7 +204,7 @@ export async function signal(req: Request, env: Env, user: AuthUser): Promise<Re
 
 const polls = new Map<number, { start: number; count: number }>();
 
-function throttle(userId: number): void {
+export function throttle(userId: number): void {
   const t = now();
   const w = polls.get(userId);
   if (!w || t - w.start >= 60) {
@@ -222,9 +242,13 @@ export async function poll(env: Env, user: AuthUser, url: URL): Promise<Response
     .bind(user.id, after, me.callId)
     .all<{ id: number; sender: string; kind: string; sdp: string }>();
   const inviter = members.find((m) => m.userId === me.invitedBy);
+  const room = await env.DB.prepare("SELECT sfu FROM calls WHERE id = ?").bind(me.callId).first<{ sfu: number }>();
   return json({
+    now: t,
     call: {
       id: me.callId,
+      sfu: !!room?.sfu,
+      joinedAt: me.joinedAt,
       state: me.state,
       // Empty when whoever invited me has already left.
       from: inviter && inviter.userId !== user.id ? inviter.username : "",
@@ -232,6 +256,49 @@ export async function poll(env: Env, user: AuthUser, url: URL): Promise<Response
     },
     signals: results.map((s) => ({ id: s.id, from: s.sender, kind: s.kind, sdp: s.sdp })),
   });
+}
+
+async function joinedIn(env: Env, userId: number, id: number): Promise<{ sfu: number; createdAt: number }> {
+  const row = await env.DB.prepare("SELECT c.sfu AS sfu, c.created_at AS createdAt FROM call_members m JOIN calls c ON c.id = m.call_id WHERE m.user_id = ? AND m.call_id = ? AND m.state = 'joined'")
+    .bind(userId, id)
+    .first<{ sfu: number; createdAt: number }>();
+  if (!row) throw new ApiError(404, "call_ended", "That call already ended.");
+  return row;
+}
+
+/** Someone could not connect directly: the whole call moves to the relay, if there is one. */
+export async function escalate(req: Request, env: Env, user: AuthUser): Promise<Response> {
+  await rateLimit(env, `vrelay:${user.id}`, 20, 60);
+  const id = callId(await readJson(req));
+  await joinedIn(env, user.id, id);
+  if (!relayConfigured(env)) return json({ sfu: false });
+  // In one statement with the check, so nobody who cannot follow slips in between.
+  const moved = await env.DB.prepare("UPDATE calls SET sfu = 1 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM call_members WHERE call_id = ?1 AND state = 'joined' AND relay = 0)").bind(id).run();
+  return json(moved.meta.changes ? { sfu: true } : { sfu: false, outdated: true });
+}
+
+export async function token(req: Request, env: Env, user: AuthUser): Promise<Response> {
+  await rateLimit(env, `lktoken:${user.id}`, 12, 60);
+  const id = callId(await readJson(req));
+  const call = await joinedIn(env, user.id, id);
+  if (!call.sfu) throw new ApiError(409, "relay_not_needed", "This call connects directly.");
+  return json(await pass(env, callRoom(id, call.createdAt), user.username));
+}
+
+/** Every few minutes: whoever stopped asking is put out of the relay, even if nobody else is asking. */
+export async function sweep(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare("SELECT DISTINCT m.call_id AS id FROM call_members m JOIN calls c ON c.id = m.call_id WHERE c.sfu = 1 AND m.state = 'joined' AND m.seen_at < ? LIMIT 10")
+    .bind(now() - STALE_SECONDS)
+    .all<{ id: number }>();
+  for (const call of results) await roster(env, call.id);
+}
+
+/** Leaving for good (account deleted). */
+export async function forget(env: Env, userId: number): Promise<void> {
+  const me = await memberOf(env, userId);
+  if (!me) return;
+  await drop(env, me.callId, userId);
+  await roster(env, me.callId);
 }
 
 /** Daily: calls nobody closed. Members and signals go with them. */

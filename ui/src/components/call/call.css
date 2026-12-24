@@ -69,6 +69,14 @@
 
 .conv-call { margin-left: auto; flex: none; }
 
+/* The voice channel bar: where I am on the left, heads in the middle, controls on the right. */
+.vbar .cbar-row { justify-content: flex-start; }
+.vbar-where { flex: 0 1 220px; min-width: 0; margin: -4px; padding: 4px 8px; border-radius: 10px; text-align: left; }
+.vbar-where:hover { background: rgba(255, 255, 255, 0.06); }
+.vbar-where small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.vbar-people { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px; overflow: hidden; list-style: none; }
+.elapsed { font-variant-numeric: tabular-nums; }
+
 /* Sound aura: two rings hugging the head of whoever is talking. They only exist while someone talks, and
    only transform and opacity move. */
 .ctile[data-talking] .ctile-head::before, .ctile[data-talking] .ctile-head::after, .cchip[data-talking] .cchip-head::before { content: ""; position: absolute; pointer-events: none; border: 3px solid var(--green); }

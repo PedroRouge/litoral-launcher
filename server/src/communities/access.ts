@@ -7,6 +7,7 @@ export const LIMITS = {
   joined: 20,
   members: 50,
   channels: 20,
+  voiceChannels: 10,
   pendingInvites: 20,
   communityName: 32,
   channelName: 24,

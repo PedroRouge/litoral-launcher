@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { pickChannel, pickCommunity } from "../../lib/community";
 import { communityError } from "../../lib/communityText";
@@ -36,7 +37,7 @@ function loadLast(): Last {
   return { community: null, channel: null };
 }
 
-export type OpenDialog = "new" | "community" | "newChannel" | "editChannel" | null;
+export type OpenDialog = "new" | "community" | "newChannel" | "editChannel" | "newVoice" | { voice: number } | null;
 
 /** Communities take the whole window, like the chat: groups and channels, messages, members. */
 export function CommunityScreen() {
@@ -45,6 +46,9 @@ export function CommunityScreen() {
   const { communities, communityInvites, inboxError, refreshUnread, setView } = useLauncher();
   const [wanted, setWanted] = useState<Last>(loadLast);
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  const { voice } = useCall();
+  /** A channel just deleted: its buttons are still on screen until the community is read again. */
+  const [deleted, setDeleted] = useState<{ id: number; voice: boolean } | null>(null);
   const [members, setMembers] = useState(() => window.innerWidth >= ROOMY);
 
   const communityId = communities ? pickCommunity(communities, wanted.community) : null;
@@ -60,6 +64,15 @@ export function CommunityScreen() {
   // Read what is new as soon as the screen opens, and give back downloaded files on the way out.
   useEffect(() => { refreshUnread(); }, [refreshUnread]);
   useEffect(() => clearAttachments, []);
+  // Entering or leaving a voice channel changes who is listed under it.
+  useEffect(() => { refresh(); }, [voice.id, refresh]);
+  // Once it is gone, the focus goes to a neighbour that stays (or to "add voice channel").
+  useEffect(() => {
+    if (!deleted || !detail) return;
+    if ((deleted.voice ? (detail.voice ?? []) : detail.channels).some((c) => c.id === deleted.id)) return;
+    setDeleted(null);
+    document.querySelector<HTMLElement>(deleted.voice ? ".comm-voice .comm-channel, .comm-add-voice" : '.comm-channel[data-on="true"]')?.focus();
+  }, [deleted, detail]);
   // Expelled or deleted by its owner: the inbox says what is left.
   useEffect(() => { if (error?.code === "not_found") refreshUnread(); }, [error, refreshUnread]);
 
@@ -83,6 +96,8 @@ export function CommunityScreen() {
     refreshUnread();
     refresh();
   };
+
+  const editedVoice = dialog && typeof dialog === "object" ? detail?.voice?.find((v) => v.id === dialog.voice) : undefined;
 
   return (
     <main className="chat comm" id="main" data-members={(members && !!detail) || undefined}>
@@ -130,7 +145,9 @@ export function CommunityScreen() {
       {dialog === "new" && <NewCommunityDialog onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "community" && detail && <CommunityDialog detail={detail} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "newChannel" && detail && <ChannelDialog community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
-      {dialog === "editChannel" && detail && channel && <ChannelDialog community={detail.id} channel={channel} last={detail.channels.length === 1} onClose={() => setDialog(null)} onChanged={changed} />}
+      {dialog === "newVoice" && detail && <ChannelDialog voice community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
+      {editedVoice && detail && <ChannelDialog voice community={detail.id} channel={editedVoice} onClose={() => setDialog(null)} onChanged={changed} onDeleted={(id) => setDeleted({ id, voice: true })} />}
+      {dialog === "editChannel" && detail && channel && <ChannelDialog community={detail.id} channel={channel} last={detail.channels.length === 1} onClose={() => setDialog(null)} onChanged={changed} onDeleted={(id) => setDeleted({ id, voice: false })} />}
     </main>
   );
 }

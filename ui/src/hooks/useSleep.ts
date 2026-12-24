@@ -22,7 +22,7 @@ const isView = (v: string): v is View => (VIEWS as readonly string[]).includes(v
 
 export function useSleep(): void {
   const { view, setView, chatPeer, openChat, selectedId, select, job, queued, launch } = useLauncher();
-  const { call } = useCall();
+  const { call, voice } = useCall();
   const { state: update } = useUpdater();
   const latest = useRef({ view, chatPeer, selectedId, busy: false });
   latest.current = {
@@ -31,6 +31,7 @@ export function useSleep(): void {
     selectedId,
     busy:
       call.phase !== "idle" ||
+      voice.phase !== "idle" ||
       job !== null ||
       queued.length > 0 ||
       (launch.phase !== "idle" && launch.phase !== "running") ||

@@ -7,7 +7,7 @@ import { MAX_CHANNEL_NAME, MAX_COMMUNITY_NAME, channelSlug, isChannelName } from
 import { communityError } from "../../lib/communityText";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import type { CommunityAction, CommunityChannel, CommunityDetail, CommunityResult } from "../../lib/types";
+import type { CommunityAction, CommunityDetail, CommunityResult } from "../../lib/types";
 import { Button, Dialog, Field, Toggle } from "../glass/Glass";
 import { SkinHead } from "../glass/Sidebar";
 
@@ -91,7 +91,7 @@ export function NewCommunityDialog({ onClose, onChanged }: { onClose: () => void
 }
 
 /** A new channel, or the name and deletion of an existing one. */
-export function ChannelDialog({ community, channel, last, onClose, onChanged }: { community: number; channel?: CommunityChannel; last?: boolean; onClose: () => void; onChanged: Changed }) {
+export function ChannelDialog({ community, channel, last, voice = false, onClose, onChanged, onDeleted }: { community: number; channel?: { id: number; name: string }; last?: boolean; voice?: boolean; onClose: () => void; onChanged: Changed; onDeleted?: (id: number) => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { busy, error, run, clear } = useAction();
@@ -101,27 +101,38 @@ export function ChannelDialog({ community, channel, last, onClose, onChanged }: 
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (busy || !valid) return;
-    void run(channel ? { kind: "renameChannel", channelId: channel.id, name } : { kind: "createChannel", id: community, name }, (r) => {
+    const action: CommunityAction = channel
+      ? { kind: voice ? "renameVoice" : "renameChannel", channelId: channel.id, name }
+      : { kind: voice ? "createVoice" : "createChannel", id: community, name };
+    void run(action, (r) => {
       onClose();
-      onChanged({ community, channel: channel?.id ?? r.id });
+      // A voice channel is not somewhere to read, so the open text channel stays.
+      onChanged(voice ? undefined : { community, channel: channel?.id ?? r.id });
     });
   };
 
   if (removing && channel) {
+    const label = voice ? channel.name : `#${channel.name}`;
     return (
       <ConfirmDialog
-        title={t(`Delete #${channel.name}?`, `¿Borrar #${channel.name}?`)}
-        text={t("Its messages and files are deleted for everyone. This cannot be undone.", "Sus mensajes y archivos se borran para todos. No se puede deshacer.")}
+        title={t(`Delete ${label}?`, `¿Borrar ${label}?`)}
+        text={voice
+          ? t("Whoever is inside is disconnected.", "Se desconecta a quien esté adentro.")
+          : t("Its messages and files are deleted for everyone. This cannot be undone.", "Sus mensajes y archivos se borran para todos. No se puede deshacer.")}
         confirm={t("Delete channel", "Borrar canal")}
-        action={{ kind: "deleteChannel", channelId: channel.id }}
+        action={{ kind: voice ? "deleteVoice" : "deleteChannel", channelId: channel.id }}
         onClose={() => setRemoving(false)}
-        onDone={() => { onClose(); onChanged({ community }); }}
+        onDone={() => {
+          onClose();
+          onDeleted?.(channel.id);
+          onChanged(voice ? undefined : { community });
+        }}
       />
     );
   }
   return onTop(
     <Dialog
-      title={channel ? t("Edit channel", "Editar canal") : t("New channel", "Nuevo canal")}
+      title={channel ? (voice ? t("Edit voice channel", "Editar canal de voz") : t("Edit channel", "Editar canal")) : voice ? t("New voice channel", "Nuevo canal de voz") : t("New channel", "Nuevo canal")}
       onClose={onClose}
       footer={
         <>
@@ -132,7 +143,7 @@ export function ChannelDialog({ community, channel, last, onClose, onChanged }: 
       }
     >
       <form onSubmit={submit}>
-        <Field label={t("Name", "Nombre")} hint={valid ? `#${channelSlug(name)}` : t("Letters, numbers and dashes.", "Letras, números y guiones.")}>
+        <Field label={t("Name", "Nombre")} hint={valid ? `${voice ? "" : "#"}${channelSlug(name)}` : t("Letters, numbers and dashes.", "Letras, números y guiones.")}>
           <input className="input" value={name} maxLength={MAX_CHANNEL_NAME} onChange={(e) => { setName(e.target.value); clear(); }} aria-label={t("Channel name", "Nombre del canal")} autoFocus spellCheck={false} />
         </Field>
       </form>

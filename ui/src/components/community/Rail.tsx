@@ -6,6 +6,7 @@ import { tx, useLanguage } from "../../lib/language";
 import type { CommunityDetail } from "../../lib/types";
 import { BackIcon, PlusIcon } from "../glass/Icons";
 import type { OpenDialog } from "./CommunityScreen";
+import { VoiceList } from "./VoiceList";
 
 interface Props {
   detail: CommunityDetail | null;
@@ -64,6 +65,8 @@ export function Rail({ detail, selected, channel, onSelect, onBack, onDialog, on
                 {!open && !c.muted && unread(c.unread)}
               </button>
               {open && detail && (
+                <>
+                <p className="comm-kind">{t("Text", "Texto")}</p>
                 <ul>
                   {detail.channels.map((h) => (
                     <li key={h.id}>
@@ -83,6 +86,8 @@ export function Rail({ detail, selected, channel, onSelect, onBack, onDialog, on
                     </li>
                   )}
                 </ul>
+                <VoiceList detail={detail} onDialog={onDialog} />
+                </>
               )}
             </div>
           );
