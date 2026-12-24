@@ -6,6 +6,7 @@ pub mod calls;
 pub mod control;
 pub mod profiles;
 pub mod share;
+pub mod shared;
 pub mod auth;
 pub mod chat;
 pub mod communities;

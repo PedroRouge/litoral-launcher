@@ -16,6 +16,8 @@ const ALLOWED: ReadonlyArray<readonly [string, RegExp]> = [
   ["GET", /^\/mods\/\d{1,10}\/files\/\d{1,10}(?:\/download-url)?$/],
   ["POST", /^\/mods$/],
   ["POST", /^\/mods\/files$/],
+  // Recognises the mods of a shared server, so they are referenced instead of re-uploaded.
+  ["POST", /^\/fingerprints$/],
 ];
 const MAX_BODY = 64 * 1024;
 const MAX_QUERY = 1500;

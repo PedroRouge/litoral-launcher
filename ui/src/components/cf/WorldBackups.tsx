@@ -9,6 +9,7 @@ const REASON = {
   manual: { en: "Manual", es: "Manual" },
   auto: { en: "Automatic", es: "Automática" },
   "before-restore": { en: "Before a restore", es: "Antes de restaurar" },
+  "before-sync": { en: "Before a friend's changes", es: "Antes de los cambios de un amigo" },
 } as const;
 
 /** Where the worlds and copies come from: an instance or a server. */

@@ -3,6 +3,9 @@ import { ApiError, type Env } from "../util";
 import { FILE_TYPES, MAX_FILE_BYTES } from "./filetypes";
 
 export const BUCKET = "chat-files";
+/** Pieces of shared Minecraft servers, waiting to be downloaded. */
+export const WORLDS_BUCKET = "shared-worlds";
+const WORLD_OBJECT_LIMIT = 2 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
 
 export const filesEnabled = (env: Env): boolean => !!(env.SUPABASE_URL && env.SUPABASE_SERVICE_KEY);
@@ -32,8 +35,9 @@ async function call(env: Env, method: string, path: string, body?: BodyInit, hea
 }
 
 /** The bucket is private: no public URL exists, every read goes through `GET /v1/files/:id`. */
-async function createBucket(env: Env): Promise<void> {
-  const res = await call(env, "POST", "/bucket", JSON.stringify({ id: BUCKET, name: BUCKET, public: false, file_size_limit: MAX_FILE_BYTES, allowed_mime_types: FILE_TYPES.map((t) => t.mime) }), { "content-type": "application/json" });
+async function createBucket(env: Env, bucket: string): Promise<void> {
+  const limits = bucket === BUCKET ? { file_size_limit: MAX_FILE_BYTES, allowed_mime_types: FILE_TYPES.map((t) => t.mime) } : { file_size_limit: WORLD_OBJECT_LIMIT, allowed_mime_types: ["application/octet-stream"] };
+  const res = await call(env, "POST", "/bucket", JSON.stringify({ id: bucket, name: bucket, public: false, ...limits }), { "content-type": "application/json" });
   if (res.ok) return;
   const text = await res.text();
   if (res.status !== 409 && !/already exists|duplicate/i.test(text)) {
@@ -42,8 +46,8 @@ async function createBucket(env: Env): Promise<void> {
   }
 }
 
-export async function putObject(env: Env, path: string, bytes: Uint8Array, mime: string): Promise<void> {
-  const put = () => call(env, "POST", `/object/${BUCKET}/${path}`, bytes, { "content-type": mime, "x-upsert": "true" });
+export async function putObject(env: Env, path: string, bytes: Uint8Array, mime: string, bucket = BUCKET): Promise<void> {
+  const put = () => call(env, "POST", `/object/${bucket}/${path}`, bytes, { "content-type": mime, "x-upsert": "true" });
   let res = await put();
   if (!res.ok) {
     const text = await res.text();
@@ -51,7 +55,7 @@ export async function putObject(env: Env, path: string, bytes: Uint8Array, mime:
       console.error("upload refused", res.status, text);
       throw failed();
     }
-    await createBucket(env);
+    await createBucket(env, bucket);
     res = await put();
     if (!res.ok) {
       console.error("upload refused", res.status, await res.text());
@@ -60,8 +64,8 @@ export async function putObject(env: Env, path: string, bytes: Uint8Array, mime:
   }
 }
 
-export async function getObject(env: Env, path: string): Promise<Response> {
-  const res = await call(env, "GET", `/object/authenticated/${BUCKET}/${path}`);
+export async function getObject(env: Env, path: string, bucket = BUCKET): Promise<Response> {
+  const res = await call(env, "GET", `/object/authenticated/${bucket}/${path}`);
   if (res.ok) return res;
   const text = await res.text();
   if (res.status === 404 || /not.?found/i.test(text)) throw new ApiError(404, "file_gone", "That file is no longer available.");
@@ -69,9 +73,9 @@ export async function getObject(env: Env, path: string): Promise<Response> {
   throw failed();
 }
 
-export async function removeObjects(env: Env, paths: string[]): Promise<void> {
+export async function removeObjects(env: Env, paths: string[], bucket = BUCKET): Promise<void> {
   if (!paths.length) return;
-  const res = await call(env, "DELETE", `/object/${BUCKET}`, JSON.stringify({ prefixes: paths }), { "content-type": "application/json" });
+  const res = await call(env, "DELETE", `/object/${bucket}`, JSON.stringify({ prefixes: paths }), { "content-type": "application/json" });
   if (!res.ok) {
     console.error("delete refused", res.status, await res.text());
     throw failed();
