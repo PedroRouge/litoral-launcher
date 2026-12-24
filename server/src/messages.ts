@@ -68,12 +68,20 @@ export interface MessageRow {
   size: number | null;
   durationMs: number | null;
   clientId: string | null;
+  /** Set on the invitation to a shared server. */
+  sharedId?: string | null;
+  sharedName?: string | null;
+  sharedMc?: string | null;
+  sharedLoader?: string | null;
+  sharedSize?: number | null;
 }
 
 export function toMessage(m: MessageRow, me: number) {
   const mine = m.fromId === me;
   // Only the sender has a use for its own id.
   const base = { id: m.id, mine, kind: m.kind, createdAt: m.createdAt, replyTo: m.replyTo, ...(mine && m.clientId ? { clientId: m.clientId } : {}) };
+  // Kept as `text` so launchers that predate shared servers still show a sentence.
+  if (m.sharedId) return { ...base, text: m.body, server: { id: m.sharedId, name: m.sharedName ?? null, mcVersion: m.sharedMc ?? null, loader: m.sharedLoader ?? null, size: m.sharedSize ?? 0 } };
   if (m.kind === "instance") return { ...base, instance: JSON.parse(m.body) };
   if (m.kind !== "file" || m.fileId === null) return { ...base, text: m.body };
   return {
@@ -94,8 +102,9 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
   const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
   const { results } = await env.DB.prepare(
     `SELECT m.id AS id, m.from_id AS fromId, m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo, m.client_id AS clientId,
+            m.shared_id AS sharedId, sh.name AS sharedName, sh.mc_version AS sharedMc, sh.loader AS sharedLoader, sh.size AS sharedSize,
             a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
-       FROM messages m LEFT JOIN attachments a ON a.id = m.file_id
+       FROM messages m LEFT JOIN attachments a ON a.id = m.file_id LEFT JOIN shared_servers sh ON sh.id = m.shared_id
       WHERE ((m.from_id = ?1 AND m.to_id = ?2) OR (m.from_id = ?2 AND m.to_id = ?1)) AND m.id > ?3
       ORDER BY m.id ASC LIMIT 100`,
   )

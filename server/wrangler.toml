@@ -10,9 +10,9 @@ OPEN_REGISTRATION = "true"
 # Chat files. The key is a secret, never here: npx wrangler secret put SUPABASE_SERVICE_KEY
 SUPABASE_URL = "https://rxowototbepdgowqoctd.supabase.co"
 
-# Daily removal of chat files and messages older than 30 days.
+# Daily removal of chat files and messages older than 30 days; every 5 minutes, hung voice presence.
 [triggers]
-crons = ["17 4 * * *"]
+crons = ["17 4 * * *", "*/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

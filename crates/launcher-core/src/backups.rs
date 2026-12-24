@@ -10,6 +10,8 @@ use crate::error::{Error, Result};
 use crate::paths::Paths;
 
 const KEEP_AUTO: usize = 5;
+/// Copies made before a shared server was replaced with a friend's version.
+const KEEP_BEFORE_SYNC: usize = 3;
 /// Room that must stay free after a copy, counted against the uncompressed world.
 const SPARE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -269,7 +271,7 @@ fn prune(d: &Path, world: &str) {
         .filter(|b| b.world == world)
         .collect();
     mine.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
-    for (kind, keep) in [("auto", KEEP_AUTO), ("before-restore", KEEP_AUTO)] {
+    for (kind, keep) in [("auto", KEEP_AUTO), ("before-restore", KEEP_AUTO), ("before-sync", KEEP_BEFORE_SYNC)] {
         for b in mine.iter().filter(|b| b.reason == kind).skip(keep) {
             let _ = fs::remove_file(d.join(format!("{}.zip", b.id)));
             let _ = fs::remove_file(d.join(format!("{}.json", b.id)));

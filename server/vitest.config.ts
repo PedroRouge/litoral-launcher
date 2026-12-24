@@ -9,6 +9,8 @@ export default defineWorkersConfig(async () => {
   return {
     test: {
       setupFiles: ["./test/apply-migrations.ts"],
+      // The send-limit test makes many requests and passes 5 s on a loaded PC.
+      testTimeout: 30_000,
       poolOptions: {
         workers: {
           singleWorker: true,

@@ -4,10 +4,13 @@
  * In a plain browser (`npm run dev`) the same API is served by typed mocks,
  * so the whole UI can be reviewed without the Rust side.
  */
+import { createMockShared } from "./mockShared";
+import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgress, SharedTransfer } from "./types";
 import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockCalls } from "./mockCalls";
+import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
 import { mockDiagnosis, mockRamAdvice } from "./mockHelp";
 import { mockSkin } from "./mockSkin";
@@ -18,6 +21,8 @@ import type {
   UiSnapshot,
   CallPoll,
   CallSignalKind,
+  RelayPass,
+  Escalation,
   Accounts,
   AppSettings,
   CfFile,
@@ -397,12 +402,30 @@ for (const type of ["keydown", "keyup"] as const) {
   });
 }
 
+const mockShared = createMockShared(() => mockServers);
+
 const mockBackend = {
+  sharedList: () => mockShared.list(),
+  sharedPreview: (id: string) => mockShared.preview(id),
+  sharedShare: (id: string, username: string) => mockShared.share(id, username),
+  sharedSync: (id: string) => mockShared.sync(id),
+  sharedResolve: (id: string, choice: SharedChoice) => mockShared.resolve(id, choice),
+  sharedJoin: (sharedId: string, acceptEula: boolean) => mockShared.join(sharedId, acceptEula),
+  sharedRemoveMember: (sharedId: string, username: string) => mockShared.removeMember(sharedId, username),
+  sharedStop: (id: string) => mockShared.stop(id),
   callPoll: (after: number) => mockCalls.poll(after),
   callStart: (username: string) => mockCalls.start(username),
   callAccept: (id: number) => mockCalls.accept(id),
   callLeave: (id: number) => mockCalls.leave(id),
   callSignal: (id: number, to: string, kind: CallSignalKind, sdp: string) => mockCalls.signal(id, to, kind, sdp),
+  callEscalate: async (_id: number): Promise<Escalation> => "none",
+  callToken: async (_id: number): Promise<RelayPass> => { throw new Error("relay_unavailable: no relay in the preview"); },
+  voiceJoin: (channel: number) => mockVoice.join(channel),
+  voiceLeave: (channel: number) => mockVoice.leave(channel),
+  voicePoll: (channel: number, after: number) => mockVoice.poll(channel, after),
+  voiceSignal: (channel: number, to: string, kind: CallSignalKind, sdp: string) => mockVoice.signal(channel, to, kind, sdp),
+  voiceEscalate: async (_channel: number): Promise<Escalation> => "none",
+  voiceToken: async (_channel: number): Promise<RelayPass> => { throw new Error("relay_unavailable: no relay in the preview"); },
   callSetActive: async (_active: boolean): Promise<void> => undefined,
   callAnnounce: async (_from: string): Promise<void> => undefined,
   callPttKey: async (key: string | null): Promise<void> => {
@@ -596,6 +619,7 @@ const mockBackend = {
     mockServers = mockServers.filter((s) => s.id !== id);
   },
   serverStart: async (id: string): Promise<void> => {
+    mockShared.beforeStart(id);
     const set = (status: ServerInfo["status"]) => {
       const s = mockServers.find((x) => x.id === id);
       if (s) s.status = status;
@@ -922,6 +946,14 @@ const real = {
   callSetActive: (active: boolean) => tauriInvoke<void>("call_set_active", { active }),
   callAnnounce: (from: string) => tauriInvoke<void>("call_announce", { from }),
   callPttKey: (key: string | null) => tauriInvoke<void>("call_ptt_key", { key }),
+  callEscalate: (id: number) => tauriInvoke<Escalation>("call_escalate", { id }),
+  callToken: (id: number) => tauriInvoke<RelayPass>("call_token", { id }),
+  voiceJoin: (channel: number) => tauriInvoke<void>("voice_join", { channel }),
+  voiceLeave: (channel: number) => tauriInvoke<void>("voice_leave", { channel }),
+  voicePoll: (channel: number, after: number) => tauriInvoke<CallPoll>("voice_poll", { channel, after }),
+  voiceSignal: (channel: number, to: string, kind: CallSignalKind, sdp: string) => tauriInvoke<void>("voice_signal", { channel, to, kind, sdp }),
+  voiceEscalate: (channel: number) => tauriInvoke<Escalation>("voice_escalate", { channel }),
+  voiceToken: (channel: number) => tauriInvoke<RelayPass>("voice_token", { channel }),
   listInstances: () => tauriInvoke<Instance[]>("list_instances"),
   createInstance: (n: NewInstance) => tauriInvoke<Instance>("create_instance", { data: n }),
   deleteInstance: (id: string) => tauriInvoke<void>("delete_instance", { id }),
@@ -992,6 +1024,14 @@ const real = {
   serverCommand: (id: string, line: string) => tauriInvoke<void>("server_command", { id, line }),
   serverLogs: (id: string) => tauriInvoke<ServerLog[]>("server_logs", { id }),
   serverShare: (id: string) => tauriInvoke<string>("server_share", { id }),
+  sharedList: () => tauriInvoke<SharedList>("shared_list"),
+  sharedPreview: (id: string) => tauriInvoke<SharedPreview>("shared_preview", { id }),
+  sharedShare: (id: string, username: string) => tauriInvoke<SharedTransfer>("shared_share", { id, username }),
+  sharedSync: (id: string) => tauriInvoke<SharedTransfer>("shared_sync", { id }),
+  sharedResolve: (id: string, choice: SharedChoice) => tauriInvoke<void>("shared_resolve", { id, choice }),
+  sharedJoin: (sharedId: string, acceptEula: boolean) => tauriInvoke<SharedJoined>("shared_join", { sharedId, acceptEula }),
+  sharedRemoveMember: (sharedId: string, username: string) => tauriInvoke<void>("shared_remove_member", { sharedId, username }),
+  sharedStop: (id: string) => tauriInvoke<void>("shared_stop", { id }),
   serverUnshare: () => tauriInvoke<void>("server_unshare"),
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
   litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
@@ -1134,6 +1174,14 @@ export const ipc = {
   callSetActive: wrap((active: boolean) => backend().callSetActive(active)),
   callAnnounce: wrap((from: string) => backend().callAnnounce(from)),
   callPttKey: wrap((key: string | null) => backend().callPttKey(key)),
+  callEscalate: wrap((id: number) => backend().callEscalate(id)),
+  callToken: wrap((id: number) => backend().callToken(id)),
+  voiceJoin: wrap((channel: number) => backend().voiceJoin(channel)),
+  voiceLeave: wrap((channel: number) => backend().voiceLeave(channel)),
+  voicePoll: wrap((channel: number, after: number) => backend().voicePoll(channel, after)),
+  voiceSignal: wrap((channel: number, to: string, kind: CallSignalKind, sdp: string) => backend().voiceSignal(channel, to, kind, sdp)),
+  voiceEscalate: wrap((channel: number) => backend().voiceEscalate(channel)),
+  voiceToken: wrap((channel: number) => backend().voiceToken(channel)),
   onPtt: (cb: (down: boolean) => void) => listen<boolean>("ptt", cb),
   diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
@@ -1196,6 +1244,16 @@ export const ipc = {
   /** Opens a tunnel to the server's port and returns the address friends use. */
   serverShare: wrap((id: string) => backend().serverShare(id)),
   serverUnshare: wrap(() => backend().serverUnshare()),
+  sharedList: wrap(() => backend().sharedList()),
+  sharedPreview: wrap((id: string) => backend().sharedPreview(id)),
+  /** Uploads a server and invites a friend. */
+  sharedShare: wrap((id: string, username: string) => backend().sharedShare(id, username)),
+  sharedSync: wrap((id: string) => backend().sharedSync(id)),
+  sharedResolve: wrap((id: string, choice: SharedChoice) => backend().sharedResolve(id, choice)),
+  sharedJoin: wrap((sharedId: string, acceptEula: boolean) => backend().sharedJoin(sharedId, acceptEula)),
+  sharedRemoveMember: wrap((sharedId: string, username: string) => backend().sharedRemoveMember(sharedId, username)),
+  sharedStop: wrap((id: string) => backend().sharedStop(id)),
+  onSharedProgress: (cb: (p: SharedProgress) => void) => listen<SharedProgress>("shared-progress", cb),
   onServerLog: (cb: (l: ServerLog) => void) => listen<ServerLog>("server-log", cb),
   onServerState: (cb: (e: ServerStateEvent) => void) => listen<ServerStateEvent>("server-state", cb),
   litoralStatus: wrap(() => backend().litoralStatus()),

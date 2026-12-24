@@ -4,9 +4,13 @@ import type { CallMember } from "./types";
 export const STUN_SERVERS = [{ urls: "stun:stun.cloudflare.com:3478" }];
 export const MAX_PEOPLE = 4;
 /** Candidates travel inside the offer and the answer, so we wait for them this long at most. */
-export const GATHER_MS = 4_000;
-/** A connection that has not come up by now will not. */
-export const CONNECT_MS = 25_000;
+export const GATHER_MS = 2_500;
+/** Once a public address showed up, only this much longer: waiting for every adapter to give up took seconds. */
+export const GATHER_SETTLE_MS = 200;
+/** One direct attempt. The first that runs out is tried again; the second moves everyone to the relay. */
+export const ATTEMPT_MS = 8_000;
+/** For the side that only answers, in case no offer ever arrives. */
+export const GIVE_UP_MS = 2 * ATTEMPT_MS + 4_000;
 /** Ringing longer than this and then nothing means nobody answered. */
 export const UNANSWERED_MS = 40_000;
 
@@ -22,10 +26,10 @@ export function peerChanges(current: ReadonlyMap<string, number>, members: reado
   };
 }
 
-export type FailReason = "no_stun" | "nat";
+export type FailReason = "no_stun" | "nat" | "relay" | "outdated";
 
 /** Why a direct connection did not happen, from the addresses our own description managed to find. */
-export const failReason = (localSdp: string): FailReason => (/ typ (srflx|relay) /.test(localSdp) ? "nat" : "no_stun");
+export const failReason = (localSdp: string): "no_stun" | "nat" => (/ typ (srflx|relay) /.test(localSdp) ? "nat" : "no_stun");
 
 export type CallPhase = "idle" | "incoming" | "outgoing" | "active";
 
@@ -35,7 +39,8 @@ export type CallPhase = "idle" | "incoming" | "outgoing" | "active";
  */
 export function pollDelay(phase: CallPhase, settled: boolean, friendsOnline: boolean): number {
   if (phase === "idle") return friendsOnline ? 10_000 : 30_000;
-  return phase === "active" && settled ? 5_000 : 2_000;
+  if (!settled) return 1_000;
+  return phase === "active" ? 5_000 : 1_500;
 }
 
 /** Level above which someone counts as talking, and how long the mark stays after they stop. */
@@ -87,4 +92,11 @@ export function parsePrefs(raw: string | null): CallPrefs {
     for (const [name, n] of Object.entries(v.volumes)) if (typeof n === "number" && n >= 0 && n <= 1) volumes[name] = n;
   }
   return { mic: text(v.mic), speaker: text(v.speaker), ptt: v.ptt === true, pttKey: usableKey(text(v.pttKey)) ? text(v.pttKey) : DEFAULT_CALL_PREFS.pttKey, volumes };
+}
+
+/** `m:ss`, or `h:mm:ss` past the hour. */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
 }

@@ -11,7 +11,11 @@ import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
 import * as messages from "./messages";
 import * as relay from "./relay";
+import { cleanup as sharedCleanup } from "./shared/mailbox";
+import { sharedRoute } from "./shared/routes";
 import * as skins from "./skins";
+import * as voiceRooms from "./voice/rooms";
+import { voiceRoute } from "./voice/routes";
 import * as yggdrasil from "./yggdrasil";
 import { ApiError, type Env, json } from "./util";
 
@@ -35,7 +39,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/");
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
   const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
@@ -69,6 +73,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === "/v1/calls/accept" && m === "POST") return calls.accept(req, env, user);
   if (pathname === "/v1/calls/leave" && m === "POST") return calls.leave(req, env, user);
   if (pathname === "/v1/calls/signal" && m === "POST") return calls.signal(req, env, user);
+  if (pathname === "/v1/calls/escalate" && m === "POST") return calls.escalate(req, env, user);
+  if (pathname === "/v1/calls/token" && m === "POST") return calls.token(req, env, user);
   if (pathname === "/v1/relay/ticket" && m === "POST") return relay.ticket(env, user);
   if (pathname === "/v1/presence" && m === "PUT") return friends.setPresence(req, env, user);
   if (pathname === "/v1/friends" && m === "GET") return friends.list(env, user);
@@ -81,11 +87,19 @@ async function route(req: Request, env: Env): Promise<Response> {
   r = /^\/v1\/friends\/([A-Za-z0-9_]{3,16})$/.exec(pathname);
   if (r && m === "DELETE") return friends.remove(env, user, r[1]!);
 
+  const shared = sharedRoute(req, env, user, pathname);
+  if (shared) return shared;
+
   const community = communityRoute(req, env, user, url);
   if (community) return community;
+  const voice = voiceRoute(req, env, user, url);
+  if (voice) return voice;
 
   throw new ApiError(404, "not_found", "Not found.");
 }
+
+/** Frees hung presence (see wrangler.toml); the other schedule is the daily cleanup. */
+const PRESENCE_CRON = "*/5 * * * *";
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -97,8 +111,12 @@ export default {
       return json({ error: { code: "internal", message: "Something went wrong." } }, 500);
     }
   },
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    await calls.sweep(env);
+    await voiceRooms.sweep(env);
+    if (event.cron === PRESENCE_CRON) return;
     await calls.cleanup(env);
     await chatFiles.cleanup(env);
+    await sharedCleanup(env);
   },
 } satisfies ExportedHandler<Env>;

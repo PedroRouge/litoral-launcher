@@ -510,7 +510,7 @@ fn catalog_proxy(account: &yggdrasil::Account) -> Option<(String, String)> {
 static LAST_CATALOG_SYNC: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// Re-checks the account at most every 20 minutes, so a catalog call never uses a stale token.
-async fn ensure_catalog(app: &AppHandle) {
+pub(crate) async fn ensure_catalog(app: &AppHandle) {
     {
         let mut last = LAST_CATALOG_SYNC.lock().unwrap_or_else(|e| e.into_inner());
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(20 * 60)) {

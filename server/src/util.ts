@@ -18,6 +18,10 @@ export interface Env {
   SUPABASE_URL?: string;
   /** Secret (`sb_secret_…` or legacy `service_role` JWT). Without it chat works and files are off. */
   SUPABASE_SERVICE_KEY?: string;
+  /** Secrets of the LiveKit project that relays voice when a direct connection fails. Without them voice stays direct. */
+  LIVEKIT_URL?: string;
+  LIVEKIT_API_KEY?: string;
+  LIVEKIT_API_SECRET?: string;
 }
 
 export class ApiError extends Error {

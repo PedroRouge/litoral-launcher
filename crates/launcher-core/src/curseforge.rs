@@ -921,6 +921,21 @@ impl CfClient {
         Ok(v.get("data").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
     }
 
+    /// Which CurseForge file each fingerprint belongs to: `(fingerprint, project id, file id)`.
+    pub(crate) async fn fingerprint_matches(&self, prints: &[u32]) -> Result<Vec<(u32, u32, u32)>> {
+        let mut out = Vec::new();
+        for chunk in prints.chunks(BATCH) {
+            let v = self.call(Method::POST, "/fingerprints", &[], Some(&json!({ "fingerprints": chunk }))).await?;
+            for m in v["data"]["exactMatches"].as_array().into_iter().flatten() {
+                let n = |x: &Value| x.as_u64().and_then(|n| u32::try_from(n).ok());
+                if let (Some(print), Some(project), Some(file)) = (n(&m["file"]["fileFingerprint"]), n(&m["file"]["modId"]), n(&m["file"]["id"])) {
+                    out.push((print, project, file));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// File id of the server pack the author published for this modpack file.
     pub(crate) async fn server_pack_id(&self, project_id: u32, file_id: u32) -> Result<Option<u32>> {
         let v = self.call(Method::GET, &format!("/mods/{project_id}/files/{file_id}"), &[], None).await?;

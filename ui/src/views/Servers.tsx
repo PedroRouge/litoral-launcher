@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { WorldBackups } from "../components/cf/WorldBackups";
@@ -15,12 +15,16 @@ import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
 import { useUpdater } from "../hooks/useUpdater";
 import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
+import { sharedError } from "../lib/sharedText";
 import { isCancelled, FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import { ramCapMb } from "../lib/ram";
 import type { InstallProgress, AccessSaved, ServerAccess, ServerInfo, ServerLog, ServerStatus, SyncReport } from "../lib/types";
 
 const MAX_LINES = 1500;
+// Only loaded when someone opens sharing.
+const SharedDialog = lazy(() => import("../components/shared/SharedDialog"));
+const SharedChoiceDialog = lazy(() => import("../components/shared/SharedChoiceDialog"));
 
 function legacyCopy(text: string): boolean {
   const ta = document.createElement("textarea");
@@ -221,6 +225,8 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   const installing = useUpdater().state.kind === "restarting";
   const [confirm, setConfirm] = useState(false);
   const [helping, setHelping] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [choice, setChoice] = useState<{ code: "shared_conflict" | "shared_new_jars"; detail: string } | null>(null);
   const live = s.status !== "stopped";
   // Java or the loader being downloaded before the server can start.
   const [preparing, setPreparing] = useState<InstallProgress | null>(null);
@@ -252,7 +258,14 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
       const r = await sync(null).catch(() => null);
       if (r && r.added.length + r.updated.length + r.removed.length + r.conflicts.length > 0) setReport(r);
     }
-    await ipc.serverStart(s.id);
+    try {
+      await ipc.serverStart(s.id);
+    } catch (e) {
+      const { code, message } = sharedError(language, e);
+      if (code === "shared_conflict" || code === "shared_new_jars") return setChoice({ code, detail: toAppError(e).message });
+      if (s.sharedId) throw new Error(message);
+      throw e;
+    }
   };
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -275,7 +288,10 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
             <span title={s.skippedMods.join("\n")}>{t(`Client-only mods left out: ${s.skippedMods.length}`, `Mods solo de cliente no incluidos: ${s.skippedMods.length}`)}</span>
           )}
         </div>
-        <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+        <span className="srv-tags">
+          {s.sharedId && <span className="tag-pill" data-kind="dep">{t("Shared", "Compartido")}</span>}
+          <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+        </span>
       </div>
       <div className="srv-note">
         <RamAdvice quiet kind="server" id={s.id} currentMb={s.ramMb} disabled={live} onApplied={onChanged} />
@@ -362,19 +378,39 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
         <Button onClick={() => setHelping(true)}>{t("Diagnosis", "Diagnóstico")}</Button>
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
+        {/* Kept together so the bin never wraps to a line of its own. */}
+        <span className="srv-group">
+        <Button onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
           </button>
         )}
+        </span>
         {confirm && (
-          <>
-            <span className="srv-confirm">{t("Delete the server and its world?", "¿Eliminar el servidor y su mundo?")}</span>
+          <div className="srv-confirm-row">
+            <span className="srv-confirm">{s.sharedId ? t("Delete it and end the sharing?", "¿Eliminarlo y terminar de compartirlo?") : t("Delete the server and its world?", "¿Eliminar el servidor y su mundo?")}</span>
             <Button onClick={() => setConfirm(false)}>{t("Cancel", "Cancelar")}</Button>
             <Button variant="danger" disabled={busy} onClick={() => void run(async () => { await ipc.serverDelete(s.id); onRemoved(); })}>{t("Delete", "Eliminar")}</Button>
-          </>
+          </div>
         )}
       </div>
+      {(sharing || choice) && createPortal(
+        <Suspense fallback={null}>
+          {sharing && <SharedDialog s={s} onClose={() => setSharing(false)} onChanged={onChanged} />}
+          {choice && (
+            <SharedChoiceDialog
+              {...choice}
+              onClose={() => setChoice(null)}
+              onPick={(picked) => {
+                setChoice(null);
+                void run(async () => { await ipc.sharedResolve(s.id, picked); await start(); });
+              }}
+            />
+          )}
+        </Suspense>,
+        document.querySelector(".window") ?? document.body,
+      )}
       {helping && <HelpDialog target={{ kind: "server", id: s.id, name: s.name, server: s }} onClose={() => setHelping(false)} onChanged={onChanged} />}
       {choosing && createPortal(
         <SyncDialog s={s} onClose={() => setChoosing(false)} onPick={(id) => { setChoosing(false); void run(async () => setReport(await sync(id))); }} />,

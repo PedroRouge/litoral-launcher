@@ -684,3 +684,46 @@ pub async fn server_backup_restore(app: AppHandle, id: String, backup: String) -
 pub async fn server_backup_delete(app: AppHandle, id: String, backup: String) -> CmdResult<()> {
     bridge::server_backup_delete(&app, &id, backup).await
 }
+
+// ----- shared servers -----
+
+#[tauri::command]
+pub async fn shared_list(app: AppHandle) -> CmdResult<launcher_core::shared::SharedList> {
+    crate::shared::list(&app).await
+}
+
+#[tauri::command]
+pub async fn shared_preview(app: AppHandle, id: String) -> CmdResult<launcher_core::shared::Preview> {
+    crate::shared::preview(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn shared_share(app: AppHandle, id: String, username: String) -> CmdResult<launcher_core::shared::Transfer> {
+    crate::shared::share(&app, &id, &username).await
+}
+
+#[tauri::command]
+pub async fn shared_sync(app: AppHandle, id: String) -> CmdResult<launcher_core::shared::Transfer> {
+    crate::shared::sync(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn shared_resolve(app: AppHandle, id: String, choice: launcher_core::shared::Resolution) -> CmdResult<()> {
+    crate::shared::resolve(&app, &id, choice).await
+}
+
+#[tauri::command]
+pub async fn shared_join(app: AppHandle, shared_id: String, accept_eula: bool) -> CmdResult<crate::shared::Joined> {
+    crate::shared::join(&app, &shared_id, accept_eula).await
+}
+
+#[tauri::command]
+pub async fn shared_remove_member(app: AppHandle, shared_id: String, username: String) -> CmdResult<()> {
+    crate::shared::remove_member(&app, &shared_id, &username).await
+}
+
+/// Ends the link of a local server: the owner deletes the share, a friend leaves it.
+#[tauri::command]
+pub async fn shared_stop(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::shared::stop_sharing(&app, &id).await
+}

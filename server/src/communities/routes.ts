@@ -2,10 +2,11 @@
 import type { AuthUser } from "../auth";
 import * as chatFiles from "../chat/files";
 import type { Env } from "../util";
+import * as voice from "../voice/channels";
 import * as manage from "./manage";
 import * as messages from "./messages";
 
-const COMMUNITY = /^\/v1\/communities\/(\d{1,15})(?:\/(accept|decline|invites|leave|mute|channels)|\/members\/([A-Za-z0-9_]{3,16}))?$/;
+const COMMUNITY = /^\/v1\/communities\/(\d{1,15})(?:\/(accept|decline|invites|leave|mute|channels|voice)|\/members\/([A-Za-z0-9_]{3,16}))?$/;
 const CHANNEL = /^\/v1\/channels\/(\d{1,15})(?:\/(messages|reactions|typing|files))?$/;
 
 export function communityRoute(req: Request, env: Env, user: AuthUser, url: URL): Promise<Response> | null {
@@ -27,6 +28,7 @@ export function communityRoute(req: Request, env: Env, user: AuthUser, url: URL)
     if (action === "invites") return manage.invite(req, env, user, id);
     if (action === "leave") return manage.leave(env, user, id);
     if (action === "channels") return manage.createChannel(req, env, user, id);
+    if (action === "voice") return voice.create(req, env, user, id);
     return manage.respond(env, user, id, action === "accept");
   }
 

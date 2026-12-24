@@ -1,3 +1,5 @@
+import { forget as leaveCall } from "./calls";
+import { forget as leaveVoice } from "./voice/rooms";
 import { purgeUser } from "./chat/files";
 import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
 
@@ -135,6 +137,8 @@ export async function deleteAccount(req: Request, env: Env, user: AuthUser): Pro
   if (!row || !(await verifyPassword(typeof body.password === "string" ? body.password : "", row.password_hash))) {
     throw new ApiError(401, "bad_credentials", "Password is wrong.");
   }
+  await leaveCall(env, user.id);
+  await leaveVoice(env, user.id);
   await purgeUser(env, user.id);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM skins WHERE user_id = ?").bind(user.id),

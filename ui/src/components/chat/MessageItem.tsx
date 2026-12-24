@@ -11,6 +11,7 @@ import { ReplyIcon, SmileIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { Attachment } from "./Attachment";
 import { EmojiPicker } from "./EmojiPicker";
+import { SharedInviteCard } from "../shared/SharedInviteCard";
 import { InstanceCard } from "./InstanceCard";
 
 const QUICK = ["👍", "❤️", "😂"];
@@ -73,7 +74,9 @@ export function MessageItem({ row, author, skin, quoted, quotedAuthor, chips, on
             <time dateTime={at.toISOString()}>{time}</time>
           </header>
         )}
-        {m.kind === "instance" && m.instance ? (
+        {m.server ? (
+          <SharedInviteCard invite={m.server} mine={m.mine} />
+        ) : m.kind === "instance" && m.instance ? (
           <InstanceCard recipe={m.instance} mine={m.mine} />
         ) : m.kind === "file" && m.attachment ? (
           <>

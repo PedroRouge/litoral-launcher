@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from "react";
 
 /** Roving-tabindex arrow navigation shared by every radio-style group. */
@@ -120,6 +120,11 @@ export function Button({ variant = "glass", className = "", soon, children, onCl
   );
 }
 
+/** What opened the outermost dialog: where to go when what opened this one was inside another, now gone. */
+let outerOpener: HTMLElement | null = null;
+
+const canFocus = (el: HTMLElement | null): el is HTMLElement => !!el && el !== document.body && el.isConnected && !el.matches(":disabled");
+
 export function Dialog({
   title, onClose, children, footer, wide, className,
 }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean; className?: string }) {
@@ -129,9 +134,14 @@ export function Dialog({
   // (install progress re-renders dialogs many times a second).
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // Read while rendering: by the time effects run, an `autoFocus` field inside already has the focus.
+  const [prev] = useState(() => {
+    const at = document.activeElement as HTMLElement | null;
+    if (at && at !== document.body && !at.closest('[role="dialog"]')) outerOpener = at;
+    return at;
+  });
 
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), button:not([disabled])");
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -151,9 +161,9 @@ export function Dialog({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      prev?.focus();
+      (canFocus(prev) ? prev : canFocus(outerOpener) ? outerOpener : null)?.focus();
     };
-  }, []);
+  }, [prev]);
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>

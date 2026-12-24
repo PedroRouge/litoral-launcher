@@ -71,7 +71,7 @@ function end() {
   inbox = [];
 }
 
-const gathered = (pc: RTCPeerConnection) =>
+export const gathered = (pc: RTCPeerConnection) =>
   Promise.race([
     wait(GATHER_MS),
     new Promise<void>((r) => {
