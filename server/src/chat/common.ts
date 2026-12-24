@@ -34,13 +34,19 @@ export async function friendOf(env: Env, user: AuthUser, username: string): Prom
   return other;
 }
 
+/**
+ * Private messages and files sent up to this moment are hidden from this account: whoever reset its
+ * password must not read them. The other person keeps seeing everything.
+ */
+export const hiddenUpTo = (user: AuthUser): number => user.passwordResetAt ?? 0;
+
 /** A reply may only quote a message of the same conversation. */
-export async function parseReplyTo(env: Env, userId: number, peerId: number, v: unknown): Promise<number | null> {
+export async function parseReplyTo(env: Env, user: AuthUser, peerId: number, v: unknown): Promise<number | null> {
   if (v == null || v === "") return null;
   const id = Number(v);
   const ok =
     Number.isSafeInteger(id) && id > 0
-      ? await env.DB.prepare("SELECT 1 AS ok FROM messages WHERE id = ?1 AND ((from_id = ?2 AND to_id = ?3) OR (from_id = ?3 AND to_id = ?2))").bind(id, userId, peerId).first()
+      ? await env.DB.prepare("SELECT 1 AS ok FROM messages WHERE id = ?1 AND ((from_id = ?2 AND to_id = ?3) OR (from_id = ?3 AND to_id = ?2)) AND created_at > ?4").bind(id, user.id, peerId, hiddenUpTo(user)).first()
       : null;
   if (!ok) throw new ApiError(400, "bad_reply", "That message cannot be replied to.");
   return id;

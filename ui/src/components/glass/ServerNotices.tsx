@@ -21,6 +21,8 @@ export function ServerNotices() {
   const { call, voice, hangUp, leaveVoice } = useCall();
   const [dismissed, setDismissed] = useState(() => dismissedNotice(window.localStorage));
 
+  useEffect(() => serverStore.running(currentVersion), [currentVersion]);
+
   const outdated = refusedBelow !== null || versionBelow(currentVersion, status?.minVersion);
   const blocked = litoral && sanction ? "sanction" : outdated ? "update" : null;
   const [closed, setClosed] = useState<string | null>(null);

@@ -24,3 +24,13 @@ test("only account and launcher refusals change the state", () => {
   assert.equal(featureOn(null, "voice"), true);
   assert.equal(readNews({ getItem: () => "{broken" }), null);
 });
+
+test("a corrected minimum version lifts the refusal", () => {
+  const status = (minVersion) => ({ features: {}, minVersion, notice: null, newsRev: 0 });
+  serverStore.running("0.1.35");
+  serverStore.failed("launcher_outdated", "Update Litoral Launcher to version 0.2.0 or newer to use online features.");
+  serverStore.status(status("0.2.0"));
+  assert.equal(serverStore.get().refusedBelow, "0.2.0");
+  serverStore.status(status("0.1.0"));
+  assert.equal(serverStore.get().refusedBelow, null);
+});

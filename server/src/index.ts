@@ -1,6 +1,6 @@
 import * as admin from "./admin";
 import * as audit from "./audit";
-import { authenticate, changePassword, deleteAccount, deleteWithCredentials, login, logout, register, updateEmail } from "./auth";
+import { authenticate, changePassword, deleteAccount, deleteWithCredentials, login, logout, register, updateEmail, type AuthUser } from "./auth";
 import * as calls from "./calls";
 import * as cf from "./cf";
 import * as chatFiles from "./chat/files";
@@ -26,8 +26,9 @@ import { ApiError, type Env, json } from "./util";
 /**
  * The switches, enforced in one place. Leaving, hanging up and deleting always work; polls of a call that is
  * off answer "no call", so launchers that do not know about switches hang up quietly instead of erroring.
+ * Whoever is running a shared server can still upload it, or the world would fork.
  */
-function switchedOff(method: string, path: string, on: Settings["features"]): Response | null {
+async function switchedOff(env: Env, user: AuthUser, method: string, path: string, on: Settings["features"]): Promise<Response | null> {
   if (method === "DELETE" || path.endsWith("/leave")) return null;
   const voice = path === "/v1/calls" || path.startsWith("/v1/calls/") || path.startsWith("/v1/voice/") || /^\/v1\/communities\/\d+\/voice$/.test(path);
   const community = path === "/v1/communities" || path.startsWith("/v1/communities/") || path.startsWith("/v1/channels/") || path.startsWith("/v1/voice/");
@@ -38,6 +39,8 @@ function switchedOff(method: string, path: string, on: Settings["features"]): Re
     /^\/v1\/shared\/[^/]+\/(?:chunks\/[^/]+|plan|commit|members)$/.test(path) ||
     (/^\/v1\/shared\/[^/]+\/lock$/.test(path) && method === "POST");
   if (!(voice && !on.voice) && !(community && !on.communities) && !(upload && !on.uploads) && !(sharing && !on.sharing)) return null;
+  const publishing = method !== "GET" ? /^\/v1\/shared\/([^/]+)\/(?:chunks\/[^/]+|plan|commit)$/.exec(path) : null;
+  if (publishing && (await env.DB.prepare("SELECT 1 AS ok FROM shared_servers WHERE id = ? AND lock_user = ?").bind(publishing[1], user.id).first())) return null;
   if (method === "GET" && (path === "/v1/calls" || /^\/v1\/voice\/\d+$/.test(path))) return json({ call: null, signals: [] });
   throw disabled();
 }
@@ -72,7 +75,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   // `server` rides on what launchers already ask for, so news, notices and switches need no new polling.
   const server = forLauncher ? await publicStatus(env) : null;
   if (server) {
-    const off = switchedOff(m, pathname, server.features);
+    const off = await switchedOff(env, user, m, pathname, server.features);
     if (off) return off;
   }
 

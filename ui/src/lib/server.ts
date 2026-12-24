@@ -53,6 +53,8 @@ export function versionBelow(current: string, minimum: string | null | undefined
   return false;
 }
 
+/** This launcher's version, once known. */
+let running = "";
 let state: ServerState = { status: null, sanction: null, refusedBelow: null, passwordResetAt: null };
 const listeners = new Set<() => void>();
 
@@ -69,7 +71,11 @@ export const serverStore = {
     listeners.add(l);
     return () => void listeners.delete(l);
   },
-  status: (status: ServerStatus) => set({ status }),
+  running: (version: string) => {
+    running = version;
+  },
+  /** A status this launcher satisfies lifts an earlier refusal: the minimum was corrected. */
+  status: (status: ServerStatus) => set(running && !versionBelow(running, status.minVersion) ? { status, refusedBelow: null } : { status }),
   passwordReset: (at: number | null) => set({ passwordResetAt: at }),
   /** Fed by every failed command: only the codes about the account or the launcher matter. */
   failed: (code: string | null, message: string) => {

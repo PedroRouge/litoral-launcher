@@ -16,7 +16,7 @@ let admin = "";
 beforeEach(async () => {
   resetSettingsCache();
   admin = "";
-  await env.DB.batch(["settings", "admin_audit", "news", "communities", "calls", "friendships", "ygg_tokens", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["settings", "admin_audit", "news", "communities", "calls", "friendships", "banned_identities", "shared_servers", "messages", "attachments", "reactions", "ygg_tokens", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 async function user(name: string): Promise<string> {
@@ -87,6 +87,20 @@ describe("sanctions", () => {
     expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "correct-horse" } })).status).toBe(200);
   });
 
+  it("keeps a sanctioned name and email taken after the account is deleted", async () => {
+    await user("root");
+    await user("troll");
+    await env.DB.prepare("UPDATE users SET email = 'troll@example.com' WHERE username_lower = 'troll'").run();
+    await api("POST", "/v1/admin/users/troll/block", { token: admin, body: { reason: "x", days: 2 } });
+    expect((await api("POST", "/v1/account/delete", { body: { username: "troll", password: "correct-horse" } })).status).toBe(200);
+    const invite = (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0];
+    const join = (username: string, email?: string) => api("POST", "/v1/register", { body: { username, password: "correct-horse", email, invite } });
+    expect((await join("Troll")).body.error.code).toBe("identity_blocked");
+    expect((await join("another", "TROLL@example.com")).body.error.code).toBe("identity_blocked");
+    await env.DB.prepare("UPDATE banned_identities SET until = 1").run();
+    expect((await join("troll", "troll@example.com")).status).toBe(201);
+  });
+
   it("closes every session on demand, the launcher's included", async () => {
     await user("root");
     const web = await user("maria");
@@ -142,6 +156,42 @@ describe("password reset by an admin", () => {
     expect((await api("GET", "/v1/me", { token: session })).body.error.code).toBe("temp_password_expired");
   });
 
+  it("never reaches a former admin", async () => {
+    await user("root");
+    await user("other");
+    const role = (value: boolean) => api("PUT", "/v1/admin/users/other/role", { token: admin, body: { admin: value } });
+    await role(true);
+    await role(false);
+    expect((await reset("other")).body.error.code).toBe("target_is_admin");
+  });
+
+  it("hides earlier private messages and files from the reset account only", async () => {
+    const root = await user("root");
+    const maria = await user("maria");
+    await api("POST", "/v1/friends/requests", { token: root, body: { username: "maria" } });
+    const request = (await api("GET", "/v1/friends", { token: maria })).body.incoming[0].id;
+    await api("POST", `/v1/friends/requests/${request}/accept`, { token: maria });
+    const old = (await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "secreto" } })).body.id;
+    await api("POST", "/v1/messages/reactions", { token: root, body: { username: "maria", id: old, emoji: "👍" } });
+    const ids = await env.DB.prepare("SELECT a.id AS root, b.id AS maria FROM users a, users b WHERE a.username_lower = 'root' AND b.username_lower = 'maria'").first<{ root: number; maria: number }>();
+    await env.DB.prepare("INSERT INTO attachments (id, owner_id, peer_id, path, name, mime, size, created_at) VALUES (1, ?, ?, 'p', 'f.png', 'image/png', 1, ?)").bind(ids!.root, ids!.maria, Math.floor(Date.now() / 1000)).run();
+    const temp = (await reset("maria")).body.temporaryPassword as string;
+    const session = (await login("maria", temp)).body.token;
+    const fresh = (await api("POST", "/v1/me/password", { token: session, body: { password: temp, newPassword: "my-own-password" } })).body.token;
+    const seen = (await api("GET", "/v1/messages?with=root&v=2", { token: fresh })).body;
+    expect([seen.messages, seen.reactions]).toEqual([[], []]);
+    expect((await api("GET", "/v1/messages/unread", { token: fresh })).body.unread).toEqual([]);
+    expect((await api("GET", "/v1/files/1", { token: fresh })).body.error.code).toBe("file_gone");
+    expect((await api("POST", "/v1/messages/reactions", { token: fresh, body: { username: "root", id: old, emoji: "👍" } })).status).toBe(404);
+    expect((await api("POST", "/v1/messages", { token: fresh, body: { username: "root", text: "x", replyTo: old } })).body.error.code).toBe("bad_reply");
+    expect((await api("GET", "/v1/messages?with=maria", { token: root })).body.messages.map((m: any) => m.text)).toEqual(["secreto"]);
+    // Sent afterwards: visible. The reset is moved back so both are not in the same second.
+    await env.DB.prepare("UPDATE messages SET created_at = created_at - 20").run();
+    await env.DB.prepare("UPDATE users SET password_reset_at = password_reset_at - 10 WHERE username_lower = 'maria'").run();
+    await api("POST", "/v1/messages", { token: root, body: { username: "maria", text: "nuevo" } });
+    expect((await api("GET", "/v1/messages?with=root", { token: fresh })).body.messages.map((m: any) => m.text)).toEqual(["nuevo"]);
+  });
+
   it("never reaches another admin", async () => {
     await user("root");
     await user("other");
@@ -177,6 +227,20 @@ describe("settings", () => {
     expect((await api("POST", "/v1/calls/leave", { token: game, body: { id: 1 } })).status).toBe(200);
     const inbox = (await api("GET", "/v1/messages/unread", { token: game })).body;
     expect([inbox.communities, inbox.server.features.voice]).toEqual([[], false]);
+  });
+
+  it("lets whoever runs a shared server upload it while sharing is off", async () => {
+    await user("root");
+    const game = await gameToken("root");
+    const me = (await env.DB.prepare("SELECT id FROM users").first<{ id: number }>())!.id;
+    await env.DB.prepare("INSERT INTO shared_servers (id, owner_id, name, mc_version, loader, lock_user, lock_token, lock_until, created_at, updated_at) VALUES ('abcdefgh', ?, 's', '1.21', 'vanilla', ?, 't', 0, 0, 0)").bind(me, me).run();
+    await set({ features: { sharing: false } });
+    for (const path of ["plan", "commit"]) {
+      expect((await api("POST", `/v1/shared/abcdefgh/${path}`, { token: game, body: {} })).body.error?.code, path).not.toBe("feature_disabled");
+    }
+    expect((await api("POST", "/v1/shared/abcdefgh/lock", { token: game, body: {} })).body.error.code).toBe("feature_disabled");
+    await env.DB.prepare("UPDATE shared_servers SET lock_user = NULL").run();
+    expect((await api("POST", "/v1/shared/abcdefgh/commit", { token: game, body: {} })).body.error.code).toBe("feature_disabled");
   });
 
   it("validates limits against the hard caps and applies them", async () => {

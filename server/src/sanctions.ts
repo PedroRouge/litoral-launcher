@@ -1,6 +1,6 @@
 /** Suspensions and bans: how they are told to the sanctioned person, and how they end what is running. */
 import { forget as leaveCall } from "./calls";
-import { ApiError, type Env, now } from "./util";
+import { ApiError, type Env, now, sha256Hex } from "./util";
 import { forget as leaveVoice } from "./voice/rooms";
 
 export interface Blockable {
@@ -67,7 +67,32 @@ export const sessionStatements = (env: Env, userId: number) => [
   env.DB.prepare("DELETE FROM ygg_joins WHERE user_id = ?").bind(userId),
 ];
 
+const identityHash = (kind: "name" | "email", value: string) => sha256Hex(`${kind}:${value.toLowerCase()}`);
+
+/** A sanctioned account that deletes itself leaves only these hashes, so the sanction cannot be shed. */
+export async function keepBannedIdentity(env: Env, userId: number): Promise<void> {
+  const u = await env.DB.prepare("SELECT username_lower AS name, email, blocked_until AS blockedUntil FROM users WHERE id = ?").bind(userId).first<{ name: string; email: string | null; blockedUntil: number | null }>();
+  if (!u || !isBlocked(u)) return;
+  const hashes = [await identityHash("name", u.name), ...(u.email ? [await identityHash("email", u.email)] : [])];
+  await env.DB.batch(
+    hashes.map((h) =>
+      // A permanent ban (0) is never shortened by a later suspension.
+      env.DB.prepare("INSERT INTO banned_identities (hash, until) VALUES (?, ?) ON CONFLICT (hash) DO UPDATE SET until = CASE WHEN until = 0 OR excluded.until = 0 THEN 0 ELSE MAX(until, excluded.until) END").bind(h, u.blockedUntil),
+    ),
+  );
+}
+
+export async function requireIdentityFree(env: Env, username: string | null, email: string | null): Promise<void> {
+  const hashes = [...(username ? [await identityHash("name", username)] : []), ...(email ? [await identityHash("email", email)] : [])];
+  if (!hashes.length) return;
+  const hit = await env.DB.prepare(`SELECT 1 AS ok FROM banned_identities WHERE hash IN (${hashes.map(() => "?").join(",")}) AND (until = 0 OR until > ?)`).bind(...hashes, now()).first();
+  if (hit) throw new ApiError(403, "identity_blocked", "That username or email belongs to a sanctioned account.");
+}
+
 /** Daily: a suspension that ran out leaves no reason behind. */
 export async function cleanup(env: Env): Promise<void> {
-  await env.DB.prepare("UPDATE users SET blocked_until = NULL, blocked_reason = NULL WHERE blocked_until > 0 AND blocked_until <= ?").bind(now()).run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET blocked_until = NULL, blocked_reason = NULL WHERE blocked_until > 0 AND blocked_until <= ?").bind(now()),
+    env.DB.prepare("DELETE FROM banned_identities WHERE until > 0 AND until <= ?").bind(now()),
+  ]);
 }

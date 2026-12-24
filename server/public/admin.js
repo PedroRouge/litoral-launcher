@@ -80,9 +80,9 @@ const usersView = () => loader(() => api("GET", "/v1/admin/users"), ({ users }, 
           if (v) act(c, `${base}/block`, "POST", { reason: v.reason, ...(v.days ? { days: Number(v.days) } : {}) }, "Sanción aplicada");
         }, "btn-danger") : null,
       btn("Cerrar sesiones", async (e) => { const c = e.currentTarget; if (await ask({ title: `¿Cerrar las sesiones de ${u.username}?`, text: "Tiene que volver a entrar en la web y en el launcher.", ok: "Cerrar sesiones", danger: true })) act(c, `${base}/sessions/revoke`, "POST", undefined, "Sesiones cerradas"); }),
-      !u.isAdmin ? btn("Contraseña temporal", async (e) => {
+      !u.isAdmin && !u.wasAdmin ? btn("Contraseña temporal", async (e) => {
         const c = e.currentTarget;
-        if (!(await ask({ title: `¿Restablecer la contraseña de ${u.username}?`, text: "Vence a las 24 horas, solo sirve para elegir una nueva y queda un aviso con la fecha en su cuenta.", ok: "Restablecer", danger: true }))) return;
+        if (!(await ask({ title: `¿Restablecer la contraseña de ${u.username}?`, text: "Vence a las 24 horas y solo sirve para elegir una nueva. Sus mensajes privados y adjuntos anteriores dejan de verse en su cuenta para siempre (sus amigos los conservan). Queda un aviso con la fecha.", ok: "Restablecer", danger: true }))) return;
         run(c, async () => {
           const r = await api("POST", `${base}/reset-password`);
           await ask({ title: `Contraseña temporal de ${r.username}`, text: `Pasásela por un medio privado. Vence el ${when(r.expiresAt)} y no se vuelve a mostrar.`, ok: "Listo", cancel: null, fields: [

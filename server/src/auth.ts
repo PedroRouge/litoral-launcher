@@ -1,5 +1,5 @@
 import { purgeUser } from "./chat/files";
-import { BLOCK_COLUMNS, disconnect, PASSWORD_COLUMNS, requireNotBlocked, requireUnexpired, sessionStatements } from "./sanctions";
+import { BLOCK_COLUMNS, disconnect, keepBannedIdentity, requireIdentityFree, PASSWORD_COLUMNS, requireNotBlocked, requireUnexpired, sessionStatements } from "./sanctions";
 import { settings } from "./settings";
 import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
 
@@ -53,6 +53,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const email = parseEmail(body.email);
   const invite = typeof body.invite === "string" ? body.invite.trim().toUpperCase() : "";
   const lower = username.toLowerCase();
+  await requireIdentityFree(env, lower, email);
   const open = (await settings(env)).registrationOpen;
 
   // Before anyone exists, the SETUP_CODE secret stands in for an invite and the account becomes admin.
@@ -70,8 +71,8 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const hash = await hashPassword(password);
   let id: number;
   try {
-    const r = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, email, is_admin, uuid) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(username, lower, hash, now(), email, first ? 1 : 0, crypto.randomUUID().replaceAll("-", ""))
+    const r = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at, email, is_admin, was_admin, uuid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(username, lower, hash, now(), email, first ? 1 : 0, first ? 1 : 0, crypto.randomUUID().replaceAll("-", ""))
       .run();
     id = Number(r.meta.last_row_id);
   } catch {
@@ -195,6 +196,7 @@ async function erase(env: Env, userId: number): Promise<void> {
     "SELECT 1 AS ok FROM users WHERE id = ?1 AND is_admin = 1 AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1 AND id <> ?1) AND EXISTS (SELECT 1 FROM users WHERE id <> ?1)",
   ).bind(userId).first();
   if (alone) throw new ApiError(409, "last_admin", "Give someone else the admin role before deleting this account.");
+  await keepBannedIdentity(env, userId);
   await disconnect(env, userId);
   await purgeUser(env, userId);
   await env.DB.batch([
@@ -208,6 +210,7 @@ async function erase(env: Env, userId: number): Promise<void> {
 
 export async function updateEmail(req: Request, env: Env, user: AuthUser): Promise<Response> {
   const email = parseEmail((await readJson(req)).email);
+  await requireIdentityFree(env, null, email);
   await env.DB.prepare("UPDATE users SET email = ? WHERE id = ?").bind(email, user.id).run();
   return json({ ok: true, email });
 }

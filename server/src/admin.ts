@@ -79,12 +79,13 @@ async function target(env: Env, username: string): Promise<Target> {
 
 async function listUsers(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    "SELECT username, email, is_admin AS isAdmin, created_at AS createdAt, last_seen AS lastSeen, blocked_until AS blockedUntil, blocked_reason AS blockedReason FROM users ORDER BY username_lower",
-  ).all<{ username: string; email: string | null; isAdmin: number; createdAt: number; lastSeen: number; blockedUntil: number | null; blockedReason: string | null }>();
+    "SELECT username, email, is_admin AS isAdmin, was_admin AS wasAdmin, created_at AS createdAt, last_seen AS lastSeen, blocked_until AS blockedUntil, blocked_reason AS blockedReason FROM users ORDER BY username_lower",
+  ).all<{ username: string; email: string | null; isAdmin: number; wasAdmin: number; createdAt: number; lastSeen: number; blockedUntil: number | null; blockedReason: string | null }>();
   return json({
     users: results.map(({ blockedUntil, blockedReason, ...u }) => ({
       ...u,
       isAdmin: !!u.isAdmin,
+      wasAdmin: !!u.wasAdmin,
       blocked: isBlocked({ blockedUntil }) ? { until: blockedUntil || null, reason: blockedReason } : null,
     })),
   });
@@ -97,10 +98,10 @@ async function resetPassword(env: Env, user: AuthUser, username: string): Promis
   const at = now();
   const expiresAt = at + TEMP_PASSWORD_SECONDS;
   // One admin never gets into another's account.
-  const r = await env.DB.prepare("UPDATE users SET password_hash = ?, temp_password_until = ?, password_reset_at = ? WHERE id = ? AND is_admin = 0")
+  const r = await env.DB.prepare("UPDATE users SET password_hash = ?, temp_password_until = ?, password_reset_at = ? WHERE id = ? AND is_admin = 0 AND was_admin = 0")
     .bind(await hashPassword(temp), expiresAt, at, t.id)
     .run();
-  if (!r.meta.changes) throw new ApiError(409, "target_is_admin", "An administrator's password cannot be reset by another one.");
+  if (!r.meta.changes) throw new ApiError(409, "target_is_admin", "The password of an account that is or was an administrator cannot be reset.");
   await disconnect(env, t.id);
   await env.DB.batch(sessionStatements(env, t.id));
   await audit(env, user.id, "user.reset_password", { type: "user", id: t.id });
@@ -148,7 +149,7 @@ async function setRole(req: Request, env: Env, user: AuthUser, username: string)
   if (t.id === user.id) throw new ApiError(400, "self", "Another admin has to change your role.");
   if (admin && isBlocked(t)) throw new ApiError(409, "target_blocked", "That account is sanctioned.");
   // The condition on the actor keeps two admins who demote each other at once from leaving none.
-  const r = await env.DB.prepare("UPDATE users SET is_admin = ? WHERE id = ? AND (SELECT is_admin FROM users WHERE id = ?) = 1").bind(admin ? 1 : 0, t.id, user.id).run();
+  const r = await env.DB.prepare("UPDATE users SET is_admin = ?, was_admin = 1 WHERE id = ? AND (SELECT is_admin FROM users WHERE id = ?) = 1").bind(admin ? 1 : 0, t.id, user.id).run();
   if (!r.meta.changes) throw new ApiError(403, "forbidden", "Admins only.");
   await audit(env, user.id, admin ? "user.grant_admin" : "user.revoke_admin", { type: "user", id: t.id });
   return json({ username: t.username, isAdmin: admin });

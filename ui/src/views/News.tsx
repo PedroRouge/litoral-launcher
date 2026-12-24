@@ -1,4 +1,5 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import { Dialog } from "../components/glass/Glass";
 import { PlayButton } from "../components/glass/PlayButton";
 import { useLauncher } from "../hooks/useLauncher";
 import { useNews } from "../hooks/useServer";
@@ -16,10 +17,20 @@ export function NewsView() {
   const date = (s: number) => new Date(s * 1000).toLocaleDateString(language, { day: "numeric", month: "long" });
   const [first, ...rest] = news ?? [];
 
-  const link = (item: NewsItem) =>
-    item.link?.startsWith("https://") ? (
-      <button type="button" className="btn news-link" onClick={() => void ipc.openExternal(item.link!).catch(() => undefined)}>{t("Open link", "Abrir enlace")}</button>
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const host = (url: string) => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return null;
+    }
+  };
+  const link = (item: NewsItem) => {
+    const to = item.link?.startsWith("https://") ? host(item.link) : null;
+    return to ? (
+      <button type="button" className="btn news-link" onClick={() => setLeaving(item.link)}>{t("Open link", "Abrir enlace")} ({to})</button>
     ) : null;
+  };
 
   return (
     <div className="news-view">
@@ -83,6 +94,22 @@ export function NewsView() {
           </>
         )}
       </section>
+
+      {leaving && (
+        <Dialog
+          title={t("Open this link?", "¿Abrir este enlace?")}
+          onClose={() => setLeaving(null)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setLeaving(null)}>{t("Cancel", "Cancelar")}</button>
+              <button type="button" className="btn btn-primary" onClick={() => { void ipc.openExternal(leaving).catch(() => undefined); setLeaving(null); }}>{t("Open", "Abrir")}</button>
+            </>
+          }
+        >
+          <p>{t("It opens in your browser, on", "Se abre en tu navegador, en")} <strong>{host(leaving)}</strong></p>
+          <p style={{ overflowWrap: "anywhere" }}>{leaving}</p>
+        </Dialog>
+      )}
     </div>
   );
 }

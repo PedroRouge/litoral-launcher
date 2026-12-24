@@ -1,7 +1,7 @@
 # Admin, novedades y estado: contratos
 
 Base: la URL del Worker. JSON. Errores: `{"error": {"code", "message", ...extra}}`. Fechas en segundos Unix.
-Requiere las migraciones `0014_admin_news.sql` y `0015_password_reset.sql` (se aplican solas en el deploy desde `main`).
+Requiere las migraciones `0014_admin_news.sql`, `0015_password_reset.sql` y `0016_security_review.sql` (se aplican solas en el deploy desde `main`).
 
 ## Autenticación
 
@@ -35,7 +35,7 @@ interface NewsItem { id: number; title: string; body: string; link: string | nul
 | `POST /v1/account/delete` | `{username, password}` | `{ok:true}`. `401 bad_credentials`, `409 last_admin`, `429 rate_limited`. Para quien está sancionado y no puede entrar |
 
 Pantalla de inicio (novedades): pedir `/v1/news` al abrir; volver a pedir solo si `server.newsRev` difiere del `rev` guardado. Guardar en disco para mostrar sin conexión.
-`title` y `body` son texto plano (con `\n`): renderizar como texto, nunca como HTML. Abrir `link` (siempre https) en el navegador externo.
+`title` y `body` son texto plano (con `\n`): renderizar como texto, nunca como HTML. Antes de abrir `link` (siempre https) en el navegador externo, mostrar el dominio y pedir confirmación.
 Aviso: mostrar `notice` como banda; recordar el `id` descartado. Los launchers viejos ignoran los campos nuevos.
 
 ## Qué hacer ante cada código (launcher)
@@ -60,6 +60,12 @@ Versión mínima del launcher para mostrar aviso, novedades, sanciones y actuali
 - Aviso persistente obligatorio tras entrar: si hay `user.passwordResetAt` (web: login y `/v1/me`) o `passwordResetAt` (launcher: `GET /v1/messages/unread`, null si nunca), mostrar "Un administrador restableció tu contraseña el <fecha>". No se borra al cambiar la contraseña y no tiene botón para descartarlo.
 - `public/privacy.html`: cambiar la frase de la contraseña temporal por: "Una contraseña temporal vence a las 24 horas, solo sirve para elegir una nueva y queda un aviso con la fecha en tu cuenta. Un administrador no puede restablecer la de otro administrador."
 
+Corte de privacidad: desde un restablecimiento, los mensajes privados y adjuntos con `createdAt <= passwordResetAt` no existen para esa cuenta (conversación, no leídos, reacciones, respuestas, `GET /v1/files/:id` responde `404 file_gone`). La otra persona los conserva.
+
+`refusedBelow` del launcher se limpia al recibir un estado cuyo `minVersion` la versión instalada cumple.
+
+Una cuenta sancionada que se borra deja el hash de usuario y correo mientras dure la sanción: `POST /v1/register` y `PATCH /v1/me` responden `403 identity_blocked`.
+
 ## Efecto de una sanción o de cerrar sesiones
 
 Web, token del juego, `join`/`hasJoined`, chat, archivos, llamadas, voz (LiveKit: desconexión y cambio de sala), servidores compartidos (se libera el turno), ofertas para unirse e invitaciones pendientes que envió. Límites conocidos: un ticket de relay o un pase de LiveKit ya emitido dura hasta 120 s; una conexión de túnel ya abierta o una partida ya empezada no se corta.
@@ -69,19 +75,19 @@ Web, token del juego, `join`/`hasJoined`, chat, archivos, llamadas, voz (LiveKit
 Se ven al instante en el servidor que los guardó y en el resto en **hasta 30 s**. Siempre se puede borrar, salir y colgar.
 - `voice`: llamadas y voz. `GET /v1/calls` y `GET /v1/voice/:id` responden `{call:null,signals:[]}`; lo demás 503.
 - `communities`: comunidades, canales y sus voces; en `unread` llegan `communities: []`, `invites: []`.
-- `sharing`: servidores compartidos. Siguen: listar, manifest, have, latido y liberar el turno. Se apaga: crear, invitar, tomar turno, subir/bajar piezas, publicar versión. No afecta túnel ni "unirse a amigo".
+- `sharing`: servidores compartidos. Siguen: listar, manifest, have, latido y liberar el turno. Se apaga: crear, invitar, tomar turno, subir/bajar piezas, publicar versión. Excepción: quien tiene el turno en curso puede seguir con `plan`, subir piezas y `commit`. No afecta túnel ni "unirse a amigo".
 - `uploads`: subir archivos al chat (`files: false` en el chat). Descargar sigue.
 
 ## Endpoints de admin
 
 | Método y ruta | Request | Respuesta | Errores propios |
 | --- | --- | --- | --- |
-| `GET /v1/admin/users` | | `{users:[{username,email,isAdmin,createdAt,lastSeen,blocked:{until,reason}\|null}]}` | |
+| `GET /v1/admin/users` | | `{users:[{username,email,isAdmin,wasAdmin,createdAt,lastSeen,blocked:{until,reason}\|null}]}` | |
 | `POST /v1/admin/users/:name/block` | `{reason: 1..200, days?: 1..365}` (sin `days` = ban) | `{username, blocked, message}` | `400 bad_reason, bad_days, self`; `404 user_not_found`; `409 target_is_admin` |
 | `DELETE /v1/admin/users/:name/block` | | `{ok}` | `409 not_blocked` |
 | `POST /v1/admin/users/:name/sessions/revoke` | | `{ok}` | `404 user_not_found` |
 | `PUT /v1/admin/users/:name/role` | `{admin: boolean}` | `{username,isAdmin}` | `400 self`; `409 target_blocked` |
-| `POST /v1/admin/users/:name/reset-password` | | `{username,temporaryPassword,expiresAt}` (vence en 24 h; cierra web, launcher, llamadas y voz) | `404 user_not_found`; `409 target_is_admin` (nunca a un admin, ni a uno mismo) |
+| `POST /v1/admin/users/:name/reset-password` | | `{username,temporaryPassword,expiresAt}` (vence en 24 h; cierra web, launcher, llamadas y voz) | `404 user_not_found`; `409 target_is_admin` (nunca a quien es o fue admin, ni a uno mismo) |
 | `GET/POST/DELETE /v1/admin/invites[/:code]` | sin cambios | | |
 | `GET /v1/admin/settings` | | `{settings: Status, limitRules:{[k]:{min,max,def}}}` | |
 | `PATCH /v1/admin/settings` | cualquiera de `{registrationOpen, features:{…}, limits:{…}, minVersion: "x.y.z"\|null, notice: {text: 1..200, level?, hours?: 1..720}\|null}` | igual que GET | `400 bad_setting` |
