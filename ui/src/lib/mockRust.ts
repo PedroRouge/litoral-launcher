@@ -32,6 +32,8 @@ const CLIENT: RustClientInfo = {
   needsLitoralAccount: true,
   available: true,
   sizeBytes: 36 * MB,
+  sha256: "9f2c41a7d0b35e68c1f4a92b7d3e05186a4cf7e29b0d83a15c6e47f2b9a1d3c8",
+  buildUrl: "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v0.2.16-litoral.1/litoral-rust-client-windows-x86_64.zip",
   versions: [
     V("26.3", "native"),
     V("26.2", "translated"),
@@ -64,6 +66,8 @@ export function createMockRust(host: Host) {
     ...structuredClone(CLIENT),
     available: !has("unavailable") && !has("unsupported"),
     sizeBytes: has("unavailable") || has("unsupported") ? null : CLIENT.sizeBytes,
+    sha256: has("unavailable") || has("unsupported") ? null : CLIENT.sha256,
+    buildUrl: has("unavailable") || has("unsupported") ? null : CLIENT.buildUrl,
     versions: has("empty") ? [] : structuredClone(CLIENT.versions),
   });
 

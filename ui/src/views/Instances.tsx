@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { BlockedDialog } from "../components/cf/BlockedDialog";
 import { ExportInstanceDialog } from "../components/cf/ExportInstanceDialog";
 import { ImportPackDialog } from "../components/cf/ImportPackDialog";
 import { ImportInstancesDialog } from "../components/instances/ImportInstancesDialog";
 import { ScreenshotsDialog } from "../components/instances/ScreenshotsDialog";
+import { RustSection, rustPanelOf, useRustClient } from "../components/instances/RustSection";
 import { InstanceToolsDialog } from "../components/cf/InstanceToolsDialog";
 import { ShareInstanceDialog } from "../components/cf/ShareInstanceDialog";
 import { InstalledModsDialog } from "../components/cf/InstalledModsDialog";
@@ -19,7 +20,8 @@ import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatGb, formatMods } from "../lib/format";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { ramCapMb } from "../lib/ram";
-import type { Instance, Loader, LoaderVersion } from "../lib/types";
+import { defaultRustVersion, isRust, rustBlockReason } from "../lib/rust";
+import type { Instance, Loader, LoaderVersion, Runtime } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
 const LOADER_ORDER: Loader[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
@@ -33,7 +35,18 @@ interface Draft {
   /** "" = Latest stable. */
   loaderVersion: string;
   ramMb: number;
+  /** What plays the game. Fixed once the instance exists. */
+  runtime: Runtime;
+  /** Minecraft version of a Rust instance (Java keeps `mcVersion`). */
+  rustMc: string;
+  /** Catalog client of a Rust instance; filled in when the dialog submits. */
+  rustClient: string;
 }
+
+const RUNTIME_OPTIONS = (language: "en" | "es"): RadioOption<Runtime>[] => [
+  { value: "java", label: "Java" },
+  { value: "rust", label: "Rust", tag: tx(language, "Experimental", "Experimental") },
+];
 
 type LoaderVersions =
   | { status: "idle" }
@@ -69,9 +82,14 @@ function InstanceDialog({
   onClose: () => void;
   onSubmit: (d: Draft) => Promise<void>;
 }) {
-  const { totalRamMb } = useLauncher();
+  const { totalRamMb, useLitoral } = useLauncher();
   const { language } = useLanguage();
+  const es = language === "es";
   const [d, setD] = useState<Draft>(initial);
+  const hintId = useId();
+  const rust = d.runtime === "rust";
+  const rustState = useRustClient(rust);
+  const panel = rustPanelOf(rustState);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [releases, setReleases] = useState<string[]>(FALLBACK_VERSIONS);
@@ -89,8 +107,14 @@ function InstanceDialog({
     });
     return () => { alive = false; };
   }, [d.loader, mode]);
-  const lv = useLoaderVersions(d.loader, d.mcVersion);
-  const noBuilds = lv.state.status === "ready" && lv.state.list.length === 0;
+  const lv = useLoaderVersions(rust ? "vanilla" : d.loader, d.mcVersion);
+  const noBuilds = !rust && lv.state.status === "ready" && lv.state.list.length === 0;
+  // A Rust instance always starts on a version the client lists.
+  useEffect(() => {
+    if (panel.kind !== "ready" || panel.versions.some((v) => v.mc === d.rustMc)) return;
+    if (mode === "edit" && d.rustMc) return;
+    setD((cur) => ({ ...cur, rustMc: defaultRustVersion(panel.versions) }));
+  }, [panel, d.rustMc, mode]);
   const pinOptions = useMemo(() => {
     if (lv.state.status !== "ready") return [];
     const list = lv.state.list;
@@ -100,14 +124,23 @@ function InstanceDialog({
   }, [lv.state, d.loaderVersion]);
   const nameOk = d.name.trim().length >= 2;
   const cap = ramCapMb(totalRamMb);
+  // Why Create / Save is off in Rust mode: said out loud next to the button, never in silence.
+  const reason = !rust
+    ? null
+    : mode === "create"
+      ? rustBlockReason(panel, useLitoral, d.rustMc, es)
+      : d.rustMc === initial.rustMc || (panel.kind === "ready" && panel.versions.some((v) => v.mc === d.rustMc))
+        ? null
+        : tx(language, "The version list is not available right now. Keep the current version or retry.", "La lista de versiones no está disponible ahora. Dejá la versión actual o reintentá.");
+  const blocked = !nameOk || busy || noBuilds || reason !== null;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!nameOk || busy || noBuilds) return;
+    if (blocked) return;
     setBusy(true);
     setErr(null);
     try {
-      await onSubmit({ ...d, name: d.name.trim() });
+      await onSubmit({ ...d, name: d.name.trim(), rustClient: panel.kind === "ready" ? panel.client.id : d.rustClient });
       onClose();
     } catch (x) {
       setErr(toAppError(x).message);
@@ -119,10 +152,13 @@ function InstanceDialog({
     <Dialog
       title={mode === "create" ? tx(language, "New instance", "Nueva instancia") : tx(language, "Edit instance", "Editar instancia")}
       onClose={onClose}
+      wide={rust}
+      className="dialog-rt"
       footer={
         <>
+          {reason && <span className="foot-hint" id={hintId} role="status">{reason}</span>}
           <Button onClick={onClose}>{tx(language, "Cancel", "Cancelar")}</Button>
-          <Button variant="primary" disabled={!nameOk || busy || noBuilds} onClick={(e) => void submit(e as unknown as FormEvent)}>
+          <Button variant="primary" disabled={blocked} aria-describedby={reason ? hintId : undefined} onClick={(e) => void submit(e as unknown as FormEvent)}>
             {mode === "create" ? tx(language, "Create instance", "Crear instancia") : tx(language, "Save changes", "Guardar cambios")}
           </Button>
         </>
@@ -140,61 +176,88 @@ function InstanceDialog({
             autoComplete="off"
           />
         </Field>
-        <Field label={tx(language, "Loader", "Cargador de mods")}>
-          <Segmented
-            label="Loader"
-            value={d.loader}
-            options={LOADER_OPTIONS}
-            onChange={(loader) => setD({ ...d, loader, loaderVersion: "" })}
-          />
-        </Field>
-        <Field label={tx(language, "Minecraft version", "Versión de Minecraft")}>
-          <select
-            className="input"
-            value={d.mcVersion}
-            aria-label={tx(language, "Minecraft version", "Versión de Minecraft")}
-            onChange={(e) => setD({ ...d, mcVersion: e.target.value, loaderVersion: "" })}
-          >
-            {versions.map((v) => <option key={v} value={v}>{v}</option>)}
-          </select>
-        </Field>
-        {d.loader !== "vanilla" && (
-          <Field label="Loader version">
-            <select
-              className="input"
-              value={lv.state.status === "ready" ? d.loaderVersion : ""}
-              aria-label="Loader version"
-              aria-busy={lv.state.status === "loading"}
-              disabled={lv.state.status !== "ready" || noBuilds}
-              onChange={(e) => setD({ ...d, loaderVersion: e.target.value })}
-            >
-              {lv.state.status === "loading" && <option value="">Loading&hellip;</option>}
-              {lv.state.status === "error" && <option value="">Couldn&apos;t load versions</option>}
-              {lv.state.status === "ready" && (
-                <>
-                  <option value="">Latest stable</option>
-                  {pinOptions.map((v) => (
-                    <option key={v.version} value={v.version}>{v.stable ? v.version : `${v.version} (beta)`}</option>
-                  ))}
-                </>
-              )}
-            </select>
-            {lv.state.status === "error" && (
-              <p className="field-hint field-hint-err" role="alert">
-                {tx(language, "Latest stable will be used if you continue.", "Se usará la última versión estable si continuás.")}{" "}
-                <button type="button" className="link" onClick={lv.retry}>{tx(language, "Retry", "Reintentar")}</button>
-              </p>
-            )}
-            {noBuilds && (
-              <p className="field-hint field-hint-err" role="alert">
-                {tx(language, `No ${LOADER_LABEL[d.loader]} builds for Minecraft ${d.mcVersion}. Pick another version.`, `No hay versiones de ${LOADER_LABEL[d.loader]} para Minecraft ${d.mcVersion}. Elegí otra versión.`)}
-              </p>
-            )}
+        {mode === "create" ? (
+          <Field label={tx(language, "Game client", "Cliente del juego")}>
+            <Segmented
+              label={tx(language, "Game client", "Cliente del juego")}
+              value={d.runtime}
+              options={RUNTIME_OPTIONS(language)}
+              onChange={(runtime) => setD({ ...d, runtime })}
+            />
+            {!rust && <p className="field-hint">{tx(language, "The Minecraft you know: mods, loaders and memory.", "El Minecraft de siempre: mods, cargadores y memoria.")}</p>}
           </Field>
+        ) : rust ? (
+          <p className="rt-fixed"><span className="rt-flag">Rust</span>{tx(language, "Experimental client. Only the name and the version can change.", "Cliente experimental. Solo se pueden cambiar el nombre y la versión.")}</p>
+        ) : null}
+        {rust ? (
+          <RustSection
+            state={rustState}
+            panel={panel}
+            mode={mode}
+            version={d.rustMc}
+            onVersion={(rustMc) => setD({ ...d, rustMc })}
+            litoralActive={mode === "edit" || useLitoral}
+            onLeave={onClose}
+          />
+        ) : (
+          <>
+            <Field label={tx(language, "Loader", "Cargador de mods")}>
+              <Segmented
+                label="Loader"
+                value={d.loader}
+                options={LOADER_OPTIONS}
+                onChange={(loader) => setD({ ...d, loader, loaderVersion: "" })}
+              />
+            </Field>
+            <Field label={tx(language, "Minecraft version", "Versión de Minecraft")}>
+              <select
+                className="input"
+                value={d.mcVersion}
+                aria-label={tx(language, "Minecraft version", "Versión de Minecraft")}
+                onChange={(e) => setD({ ...d, mcVersion: e.target.value, loaderVersion: "" })}
+              >
+                {versions.map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </Field>
+            {d.loader !== "vanilla" && (
+              <Field label="Loader version">
+                <select
+                  className="input"
+                  value={lv.state.status === "ready" ? d.loaderVersion : ""}
+                  aria-label="Loader version"
+                  aria-busy={lv.state.status === "loading"}
+                  disabled={lv.state.status !== "ready" || noBuilds}
+                  onChange={(e) => setD({ ...d, loaderVersion: e.target.value })}
+                >
+                  {lv.state.status === "loading" && <option value="">Loading&hellip;</option>}
+                  {lv.state.status === "error" && <option value="">Couldn&apos;t load versions</option>}
+                  {lv.state.status === "ready" && (
+                    <>
+                      <option value="">Latest stable</option>
+                      {pinOptions.map((v) => (
+                        <option key={v.version} value={v.version}>{v.stable ? v.version : `${v.version} (beta)`}</option>
+                      ))}
+                    </>
+                  )}
+                </select>
+                {lv.state.status === "error" && (
+                  <p className="field-hint field-hint-err" role="alert">
+                    {tx(language, "Latest stable will be used if you continue.", "Se usará la última versión estable si continuás.")}{" "}
+                    <button type="button" className="link" onClick={lv.retry}>{tx(language, "Retry", "Reintentar")}</button>
+                  </p>
+                )}
+                {noBuilds && (
+                  <p className="field-hint field-hint-err" role="alert">
+                    {tx(language, `No ${LOADER_LABEL[d.loader]} builds for Minecraft ${d.mcVersion}. Pick another version.`, `No hay versiones de ${LOADER_LABEL[d.loader]} para Minecraft ${d.mcVersion}. Elegí otra versión.`)}
+                  </p>
+                )}
+              </Field>
+            )}
+              <div className="field">
+                <RamSlider title={tx(language, "Memory", "Memoria")} valueMb={Math.min(d.ramMb, cap)} totalMb={totalRamMb} onChange={(ramMb) => setD({ ...d, ramMb })} />
+              </div>
+          </>
         )}
-          <div className="field">
-            <RamSlider title={tx(language, "Memory", "Memoria")} valueMb={Math.min(d.ramMb, cap)} totalMb={totalRamMb} onChange={(ramMb) => setD({ ...d, ramMb })} />
-          </div>
         {err && <p className="form-err" role="alert">{err}</p>}
         <button type="submit" hidden />
       </form>
@@ -293,8 +356,10 @@ export function InstancesView() {
       </header>
 
       <div className="igrid">
-        {instances.map((i, n) => (
-          <article key={i.id} className="gcard enter" style={{ "--i": n + 1 } as CSSProperties}>
+        {instances.map((i, n) => {
+          const rust = isRust(i);
+          return (
+          <article key={i.id} className="gcard enter" data-runtime={rust ? "rust" : undefined} style={{ "--i": n + 1 } as CSSProperties}>
             <button
               type="button"
               className="gcard-art"
@@ -303,27 +368,30 @@ export function InstancesView() {
             >
               <Scene scene={i.scene} />
             </button>
+            {rust && <span className="rt-tag-card">Rust</span>}
             <div className="gcard-body">
               <div className="gcard-title">
                 <strong title={i.name}>{i.name}</strong>
-                <span>v{i.mcVersion} &middot; {LOADER_LABEL[i.loader]}</span>
+                <span>v{i.mcVersion} &middot; {rust ? "Rust" : LOADER_LABEL[i.loader]}</span>
                 {job?.instanceId === i.id
                   ? <DownloadStatus title={tx(language, "Downloading", "Descargando")} />
-                  : <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb, language)}</span>}
+                  : rust
+                    ? <span>{tx(language, "Experimental \u00b7 Litoral account", "Experimental \u00b7 cuenta Litoral")}</span>
+                    : <span>{formatMods(i.loader, i.modCount, language) ? `${formatMods(i.loader, i.modCount, language)} \u00b7 ` : ""}{formatGb(i.ramMb, language)}</span>}
               </div>
               <div className="gcard-actions">
                 <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Edit ${i.name}`, `Editar ${i.name}`)} title={tx(language, "Edit", "Editar")} onClick={() => setDialog({ kind: "edit", inst: i })}>
                   <PencilIcon width={16} height={16} />
                 </button>
-                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Tools for ${i.name}`, `Herramientas de ${i.name}`)} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
+                {!rust && <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Tools for ${i.name}`, `Herramientas de ${i.name}`)} title={tx(language, "Performance and world backups", "Rendimiento y copias de mundos")} onClick={() => setDialog({ kind: "tools", inst: i })}>
                   <GaugeIcon width={16} height={16} />
-                </button>
-                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Share ${i.name}`, `Compartir ${i.name}`)} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
+                </button>}
+                {!rust && <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Share ${i.name}`, `Compartir ${i.name}`)} title={tx(language, "Share with a friend through chat", "Compartir con un amigo por chat")} onClick={() => setDialog({ kind: "share", inst: i })}>
                   <ShareIcon width={16} height={16} />
-                </button>
-                <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Export ${i.name}`, `Exportar ${i.name}`)} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
+                </button>}
+                {!rust && <button type="button" className="icon-btn" disabled={job?.instanceId === i.id} aria-label={tx(language, `Export ${i.name}`, `Exportar ${i.name}`)} title={tx(language, "Export to a file", "Exportar a un archivo")} onClick={() => setDialog({ kind: "export", inst: i })}>
                   <ImportIcon width={16} height={16} style={{ transform: "scaleY(-1)" }} />
-                </button>
+                </button>}
                 <button type="button" className="icon-btn" aria-label={tx(language, `Delete ${i.name}`, `Eliminar ${i.name}`)} title={tx(language, "Delete", "Eliminar")} disabled={job?.instanceId === i.id || (launch.phase !== "idle" && launch.instanceId === i.id)} onClick={() => setDialog({ kind: "delete", inst: i })}>
                   <TrashIcon width={16} height={16} />
                 </button>
@@ -353,7 +421,8 @@ export function InstancesView() {
               </button>
             </div>
           </article>
-        ))}
+          );
+        })}
         {job?.pack && !instances.some((i) => i.id === job.instanceId) && (
           <article className="gcard gcard-new gcard-loading">
             <strong title={job.title}>{job.title}</strong>
@@ -370,18 +439,26 @@ export function InstancesView() {
       {dialog?.kind === "create" && (
         <InstanceDialog
           mode="create"
-          initial={{ name: "", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: "", ramMb: 6144 }}
+          initial={{ name: "", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: "", ramMb: 6144, runtime: "java", rustMc: "", rustClient: "" }}
           onClose={() => setDialog(null)}
-          onSubmit={(d) => createInstance({ ...d, loaderVersion: d.loader === "vanilla" ? "" : d.loaderVersion })}
+          onSubmit={(d) =>
+            d.runtime === "rust"
+              ? createInstance({ name: d.name, mcVersion: d.rustMc, loader: "vanilla", ramMb: 1024, runtime: "rust", rustClient: d.rustClient })
+              : createInstance({ name: d.name, mcVersion: d.mcVersion, loader: d.loader, ramMb: d.ramMb, loaderVersion: d.loader === "vanilla" ? "" : d.loaderVersion })}
         />
       )}
       {dialog?.kind === "edit" && (
         <InstanceDialog
           mode="edit"
-          initial={{ name: dialog.inst.name, mcVersion: dialog.inst.mcVersion, loader: dialog.inst.loader, loaderVersion: dialog.inst.loaderVersion ?? "", ramMb: dialog.inst.ramMb }}
+          initial={{
+            name: dialog.inst.name, mcVersion: dialog.inst.mcVersion, loader: dialog.inst.loader, loaderVersion: dialog.inst.loaderVersion ?? "", ramMb: dialog.inst.ramMb,
+            runtime: isRust(dialog.inst) ? "rust" : "java", rustMc: isRust(dialog.inst) ? dialog.inst.mcVersion : "", rustClient: dialog.inst.rustClient ?? "",
+          }}
           onClose={() => setDialog(null)}
           onSubmit={(d) => {
-            const { loader, loaderVersion, ...rest } = d;
+            // A Rust instance has no loader or memory: only the name and the version go to the backend.
+            if (d.runtime === "rust") return updateInstance(dialog.inst.id, { name: d.name, mcVersion: d.rustMc });
+            const { loader, loaderVersion, runtime: _r, rustMc: _m, rustClient: _c, ...rest } = d;
             const pin = loader === "vanilla" ? "" : loaderVersion;
             return updateInstance(dialog.inst.id, loader === dialog.inst.loader ? { ...rest, loaderVersion: pin } : { ...rest, loader, loaderVersion: pin });
           }}

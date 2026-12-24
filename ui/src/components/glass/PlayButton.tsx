@@ -3,19 +3,26 @@ import type { CSSProperties } from "react";
 import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
+import { ipc, toAppError } from "../../lib/ipc";
+import { FIX_LABEL, VCREDIST_URL, isRust, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
 export function PlayButton({ instanceId }: { instanceId: string }) {
-  const { launch, play, kill, launchError, setView, instances } = useLauncher();
+  const { launch, play, kill, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
   const { language } = useLanguage();
-  const failed = launch.phase === "idle" && launchError?.instanceId === instanceId ? launchError : null;
+  const staleAccount = needsLitoralAccount(launchError?.code) && useLitoral;
+  const failed = launch.phase === "idle" && launchError?.instanceId === instanceId && !staleAccount ? launchError : null;
   const mine = launch.phase !== "idle" && launch.instanceId === instanceId;
   const busyElsewhere = launch.phase !== "idle" && !mine;
   const phase = launch.phase;
   const pct = launch.phase === "idle" ? 0 : Math.round(launch.progress * 100);
   const [helping, setHelping] = useState(false);
-  const name = instances.find((i) => i.id === instanceId)?.name ?? "";
+  const inst = instances.find((i) => i.id === instanceId);
+  const name = inst?.name ?? "";
+  // A Rust instance plays only with the Litoral account in use: the Play screen says so and offers the way out.
+  const rustNoAccount = !!inst && isRust(inst) && !useLitoral;
+  const advice = rustExitAdvice(failed?.code);
 
   let label = tx(language, "PLAY", "JUGAR");
   let status = tx(language, "Ready to launch", "Listo para iniciar");
@@ -43,6 +50,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
     if (tone === "run") void kill();
     else if (tone === "ready" && !busyElsewhere) void play(instanceId);
   };
+  const openVcredist = () => ipc.openExternal(VCREDIST_URL).catch((e) => notify(toAppError(e).message, "err"));
 
   return (
     <div className="play">
@@ -63,7 +71,35 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
         )}
         <span className="play-label">{label}</span>
       </button>
-      {failed ? (
+      {rustNoAccount && tone === "ready" && !busyElsewhere && !advice ? (
+        <div className="play-fail" role="alert">
+          <p className="play-status play-status-err" data-tone="err">
+            <i /> <span className="clamp2">{tx(language, "Rust instances play only with a Litoral account.", "Las instancias Rust se juegan solo con una cuenta Litoral.")}</span>
+          </p>
+          <div className="play-fail-links">
+            {litoral ? (
+              <button type="button" className="link link-err" onClick={() => chooseLitoral(true)}>{tx(language, "Use my Litoral account", "Usar mi cuenta Litoral")}</button>
+            ) : (
+              <button type="button" className="link link-err" onClick={openAccountMenu}>{tx(language, "Sign in with Litoral", "Iniciar sesión con Litoral")}</button>
+            )}
+          </div>
+        </div>
+      ) : failed && advice ? (
+        <div className="play-fail" role="alert">
+          <p className="play-status play-status-err" data-tone="err">
+            <i /> <span className="clamp4" title={status}>{status}</span>
+          </p>
+          <div className="play-fail-links">
+            {advice.fixes.map((f) => f === "log" ? (
+              <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
+            ) : f === "vcredist" ? (
+              <button key={f} type="button" className="link link-err" onClick={openVcredist}>{tx(language, FIX_LABEL.vcredist[0], FIX_LABEL.vcredist[1])}</button>
+            ) : (
+              <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
+            ))}
+          </div>
+        </div>
+      ) : failed ? (
         <div className="play-fail" role="alert">
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp2" title={status}>{status}</span>
@@ -93,6 +129,16 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
 
 function messageText(language: "en" | "es", message: string): string {
   if (language === "en") return message;
+  const rust: Record<string, string> = {
+    "Signing in": "Iniciando sesión",
+    "Verifying the Rust client": "Verificando el cliente Rust",
+    "Downloading the Rust client": "Descargando el cliente Rust",
+    "Unpacking the Rust client": "Descomprimiendo el cliente Rust",
+    "Rust client ready": "Cliente Rust listo",
+    "Starting the Rust client": "Iniciando el cliente Rust",
+  };
+  if (rust[message]) return rust[message];
+  if (message.startsWith("First start:")) return "Primer inicio: el cliente baja los recursos del juego de Mojang. Puede tardar unos minutos.";
   if (message === "Verifying files") return "Verificando archivos";
   if (message === "Starting Java") return "Iniciando Java";
   if (message.startsWith("Verifying ")) return `Verificando ${message.slice("Verifying ".length)}`;

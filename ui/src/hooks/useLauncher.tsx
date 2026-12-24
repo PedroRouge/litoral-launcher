@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { AppError, ipc, isCancelled, prefs, toAppError } from "../lib/ipc";
 import { cache } from "../lib/cache";
+import { codeText } from "../lib/errorText";
 import { skinImage } from "../lib/skinImage";
 import { tx, useLanguage } from "../lib/language";
 import { useInstallQueue } from "./useInstallQueue";
@@ -45,6 +46,8 @@ export interface Toast {
 export interface LaunchError {
   instanceId: string;
   message: string;
+  /** Stable backend code (`rust_needs_litoral_account`, `rust_no_vulkan`...) when there is one. */
+  code?: string | null;
 }
 
 export type View = "news" | "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
@@ -215,6 +218,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const ramTimer = useRef<number>(0);
   const logsRef = useRef<GameLog[]>([]);
   logsRef.current = logs;
+  const instancesRef = useRef(instances);
+  instancesRef.current = instances;
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
   // Only honour the choice while an account is actually signed in.
@@ -430,9 +435,26 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       else if (e.state === "done") flash(`Java ${e.major} is ready.`);
       else flash(`Could not install Java ${e.major}: ${e.message}`, "err");
     });
+    // The Rust client reports its own install while a download job is open: feed the shared bar.
+    const offRust = ipc.onRustInstallProgress((p) => {
+      if (!jobRef.current) return;
+      setInstall((cur) => ({
+        instanceId: null,
+        stage: "rust",
+        progress: cur ? Math.max(cur.progress, p.progress) : p.progress,
+        message: p.message,
+      }));
+    });
     const offExit = ipc.onGameExit((e) => {
       setLaunch({ phase: "idle" });
       ipc.listInstances().then(setInstances).catch(() => undefined);
+      // A Rust client that ended badly says why: show that instead of "exited with code 1".
+      const rustWhy = e.reason ? codeText(e.reason, "", languageRef.current === "es") : null;
+      if (e.reason && rustWhy) {
+        setLaunchError({ instanceId: e.instanceId, message: rustWhy, code: e.reason });
+        flash(rustWhy, "err");
+        return;
+      }
       if (e.code !== null && e.code !== 0) {
         const fail = [...logsRef.current, ...logBuf.current]
           .reverse()
@@ -449,6 +471,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       offInstall();
       offLog();
       offExit();
+      offRust();
       offJava();
       window.clearTimeout(logTimer.current);
     };
@@ -512,6 +535,15 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       return;
     }
     const online = server !== undefined || useLitoralRef.current;
+    // Rust instances play only with a Litoral account: say so here, with the way out on the Play screen.
+    if (!online && instancesRef.current.find((i) => i.id === id)?.runtime === "rust") {
+      const text = codeText("rust_needs_litoral_account", "", languageRef.current === "es") ?? "";
+      setView("play");
+      setSelectedId(id);
+      setLaunchError({ instanceId: id, message: text, code: "rust_needs_litoral_account" });
+      flash(text, "err");
+      return;
+    }
     if (!online && !accountsRef.current.active) {
       const text = "Sign in or add a username first (bottom left).";
       setView("play");
@@ -529,7 +561,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       setLaunch({ phase: "idle" });
       const full = msg(e);
-      setLaunchError({ instanceId: id, message: full });
+      setLaunchError({ instanceId: id, message: full, code: e instanceof AppError ? e.code : null });
       // Rejections never reach the game log on their own; keep the full text for the Console.
       const entry: GameLog = { line: `[launcher] Launch failed: ${full}`, level: "error", ts: Date.now() };
       setLogs((prev) => [...prev, entry].slice(-2000));

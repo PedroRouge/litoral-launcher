@@ -10,6 +10,7 @@ import { JobProgress } from "./JobProgress";
 import { Problems } from "./PackResult";
 import { ProjectLogo } from "./ProjectLogo";
 import { useLanguage, tx } from "../../lib/language";
+import { isJava } from "../../lib/rust";
 
 type FilesState =
   | { status: "idle" }
@@ -33,12 +34,14 @@ export function ProjectDialog({
   onClose: () => void;
   onBlocked: (instanceId: string) => void;
 }) {
-  const { instances, selected, select, setView, gameBusy, job, queued, runInstall, addPending, refreshInstances } = useLauncher();
+  const { instances: all, selected, select, setView, gameBusy, job, queued, runInstall, addPending, refreshInstances } = useLauncher();
+  // Rust instances take no mods.
+  const instances = all.filter(isJava);
   const { language } = useLanguage();
   // Mods, resource packs and shaders install into an instance; only mods need a loader.
   const isMod = kind !== "modpacks";
   const usesLoader = kind === "mods";
-  const [targetId, setTargetId] = useState<string>(selected?.id ?? instances[0]?.id ?? "");
+  const [targetId, setTargetId] = useState<string>((selected && isJava(selected) ? selected.id : instances[0]?.id) ?? "");
   const target: Instance | undefined = instances.find((i) => i.id === targetId);
   const vanilla = usesLoader && target?.loader === "vanilla";
   const [files, setFiles] = useState<FilesState>({ status: "idle" });

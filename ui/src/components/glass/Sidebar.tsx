@@ -10,6 +10,7 @@ import { AppError, ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 import { communityBadge } from "../../lib/community";
 import { skinImage, skinReady } from "../../lib/skinImage";
+import { OPEN_ACCOUNT_EVENT } from "../../lib/rust";
 
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
 export function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
@@ -270,6 +271,12 @@ export function Sidebar() {
     if (refocus) profileBtn.current?.focus();
   }, []);
   const running = launch.phase === "running";
+  // "Open my profile" from a dialog or the Play screen (Rust instances need the Litoral account).
+  useEffect(() => {
+    const openMenu = () => setOpen(true);
+    window.addEventListener(OPEN_ACCOUNT_EVENT, openMenu);
+    return () => window.removeEventListener(OPEN_ACCOUNT_EVENT, openMenu);
+  }, []);
   const hosting = useHostedServers().length > 0;
 
   return (

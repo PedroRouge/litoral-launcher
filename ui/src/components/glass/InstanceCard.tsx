@@ -3,6 +3,7 @@ import { useLauncher } from "../../hooks/useLauncher";
 import { formatMods } from "../../lib/format";
 import { useLanguage } from "../../lib/language";
 import type { Instance } from "../../lib/types";
+import { isRust } from "../../lib/rust";
 import { PlayIcon } from "./Icons";
 import { Scene } from "./Scene";
 
@@ -18,7 +19,7 @@ export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: numb
         </div>
         <div className="icard-body">
           <strong title={inst.name}>{inst.name}</strong>
-          <span>v{inst.mcVersion}{formatMods(inst.loader, inst.modCount, language) && ` \u00b7 ${formatMods(inst.loader, inst.modCount, language)}`}</span>
+          <span>v{inst.mcVersion}{isRust(inst) ? " \u00b7 Rust" : formatMods(inst.loader, inst.modCount, language) && ` \u00b7 ${formatMods(inst.loader, inst.modCount, language)}`}</span>
         </div>
       </button>
       <button

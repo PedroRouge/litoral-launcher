@@ -404,7 +404,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "java" | "server" | "loader" | "configs" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "java" | "server" | "loader" | "configs" | "rust" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;
@@ -1101,6 +1101,12 @@ export interface RustClientInfo {
   available: boolean;
   /** Bytes to download for this computer. */
   sizeBytes: number | null;
+  /**
+   * Optional, shown in the download confirmation when the backend sends them: the SHA-256 the catalog pins for this
+   * computer's build and the https address it is downloaded from. Without them the confirmation names the repository.
+   */
+  sha256?: string | null;
+  buildUrl?: string | null;
   /** Newest first. */
   versions: RustVersion[];
   notes: LocalizedText | null;
