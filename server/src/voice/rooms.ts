@@ -61,8 +61,8 @@ export async function join(req: Request, env: Env, user: AuthUser, channelId: nu
   await drop(env, user.id);
   await purgeStale(env, channelId);
   const t = now();
-  // The last one out left the relay on: an empty room starts direct again.
-  await env.DB.prepare("UPDATE voice_channels SET sfu = 0 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM voice_members WHERE channel_id = ?1)").bind(channelId).run();
+  // The last one out left the relay on: an empty room starts direct again, and its clock starts now.
+  await env.DB.prepare("UPDATE voice_channels SET sfu = 0, active_since = ?2 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM voice_members WHERE channel_id = ?1)").bind(channelId, t).run();
   const max = relayConfigured(env) ? ROOM_MAX : MESH_MAX;
   // Membership is part of the insert: someone expelled a moment ago cannot slip back in. Going above the
   // mesh, or into a relayed room, needs a launcher that can use the relay (mine and everyone's).
@@ -128,7 +128,8 @@ export async function poll(env: Env, user: AuthUser, channelId: number, url: URL
       id: channelId,
       state: "joined",
       from: "",
-      joinedAt: me.joinedAt,
+      // In a channel the clock is the room's, not mine.
+      joinedAt: channel.activeSince ?? me.joinedAt,
       sfu: !!channel.sfu,
       epoch: channel.epoch,
       members: members.results.map((m) => ({ ...m, state: "joined" })),

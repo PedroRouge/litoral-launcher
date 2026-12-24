@@ -596,6 +596,8 @@ export interface CommunityMember {
 export interface VoiceChannel {
   id: number;
   name: string;
+  /** How long the channel has been in use; null or absent while empty. */
+  seconds?: number | null;
   members: Array<{ username: string; seconds: number }>;
 }
 

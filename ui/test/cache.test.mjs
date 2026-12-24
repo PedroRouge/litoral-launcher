@@ -23,6 +23,17 @@ test("what was seen survives a restart, without who was in voice", () => {
   assert.equal(next.skin(), "data:skin");
 });
 
+test("a community that is no longer mine is erased from disk", () => {
+  const disk = storage();
+  const cache = createCache(disk);
+  cache.setOwner("s|ana");
+  cache.putDetail(detail(1));
+  cache.putDetail(detail(2));
+  cache.putInbox([{ id: 2 }], []);
+  assert.equal(cache.detail(1), null);
+  assert.deepEqual(JSON.parse(disk.data.get("litoral.cache")).details.map((d) => d.id), [2]);
+});
+
 test("another account, or signing out, starts empty", () => {
   const disk = storage();
   const cache = createCache(disk);

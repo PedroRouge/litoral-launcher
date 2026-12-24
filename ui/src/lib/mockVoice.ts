@@ -63,6 +63,7 @@ export const mockVoice = {
     if (!target) throw new Error("channel_gone: That channel is not available.");
     room = channel;
     since = clock();
+    if (!target.members.length) target.seconds = 0;
     target.members.push({ username: myName(), seconds: 0 });
     if (window.sessionStorage.getItem("mockCallFail")) return;
     for (const m of inside()) if (shouldOffer(m.username, myName())) void describe(m.username, connect(m.username), "offer");
@@ -75,7 +76,7 @@ export const mockVoice = {
     if (channel !== room || !mockVoiceRoom(channel)) return { call: null, signals: [] };
     const now = clock();
     const members = inside().map((m) => ({ username: m.username, state: "joined" as const, joinedAt: now - m.seconds - (now - since) }));
-    return { now, call: { id: channel, state: "joined", from: "", joinedAt: since, members }, signals: [...inbox] };
+    return { now, call: { id: channel, state: "joined", from: "", joinedAt: since - (mockVoiceRoom(channel)?.seconds ?? 0), members }, signals: [...inbox] };
   },
   signal: async (channel: number, to: string, kind: CallSignalKind, sdp: string): Promise<void> => {
     if (channel !== room || window.sessionStorage.getItem("mockCallFail")) return;

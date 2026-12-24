@@ -50,7 +50,7 @@ export function createCache(store: CacheStore | null) {
   const save = () => {
     if (!disk.owner) return;
     // Who was in a voice channel is only true at the moment it was asked.
-    const text = JSON.stringify({ ...disk, details: disk.details.map((d) => ({ ...d, voice: d.voice?.map((v) => ({ ...v, members: [] })) })) });
+    const text = JSON.stringify({ ...disk, details: disk.details.map((d) => ({ ...d, voice: d.voice?.map((v) => ({ ...v, members: [], seconds: null })) })) });
     if (text === written) return;
     try {
       store?.setItem(KEY, text);
@@ -81,6 +81,8 @@ export function createCache(store: CacheStore | null) {
     putInbox(communities: CommunitySummary[], invites: CommunityInvite[]): void {
       disk.communities = communities;
       disk.invites = invites;
+      // Deleted, left or expelled: nothing of that community stays on disk.
+      disk.details = disk.details.filter((d) => communities.some((c) => c.id === d.id));
       save();
     },
     detail: (id: number): CommunityDetail | null => disk.details.find((d) => d.id === id) ?? null,

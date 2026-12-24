@@ -32,7 +32,7 @@
 .comm-inside li[data-talking] .comm-head { box-shadow: 0 0 0 2px var(--green), 0 0 12px rgba(212, 255, 0, 0.45); }
 .comm-inside li[data-talking] .comm-head::after { content: ""; position: absolute; inset: -3px; border: 2px solid var(--green); border-radius: 9px; animation: aura-far 0.9s ease-out infinite; }
 .comm-who { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.comm-inside .elapsed { flex: none; font-size: 11px; color: var(--ink-3); }
+.comm-channel .elapsed { flex: none; font-size: 11px; color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { .comm-inside .comm-head::after { animation: none !important; opacity: 0; } }
 .comm-new { flex: none; }
 

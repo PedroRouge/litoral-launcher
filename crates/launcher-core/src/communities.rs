@@ -71,6 +71,9 @@ pub struct VoiceMember {
 pub struct VoiceChannel {
     pub id: i64,
     pub name: String,
+    /// How long the channel has been in use; `None` while empty.
+    #[serde(default)]
+    pub seconds: Option<i64>,
     pub members: Vec<VoiceMember>,
 }
 

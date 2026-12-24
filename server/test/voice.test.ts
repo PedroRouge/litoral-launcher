@@ -100,6 +100,31 @@ describe("voice channels", { timeout: 30_000 }, () => {
     expect((await state(beto, voice)).call).toBeNull();
   });
 
+  it("keeps one clock per channel: from the first one in until it empties", async () => {
+    const { ana, beto, id, voice } = await world();
+    const clock = async () => (await api("GET", `/v1/communities/${id}`, { token: ana })).body.voice[0].seconds as number | null;
+    const age = (s: number) => env.DB.prepare("UPDATE voice_channels SET active_since = active_since - ?").bind(s).run();
+    expect(await clock()).toBeNull();
+    await join(ana, voice);
+    await age(100);
+    await join(beto, voice);
+    expect(await clock()).toBeGreaterThanOrEqual(100);
+    await api("POST", `/v1/voice/${voice}/leave`, { token: ana });
+    expect(await clock()).toBeGreaterThanOrEqual(100);
+    const poll = await state(beto, voice);
+    expect(poll.now - poll.call.joinedAt).toBeGreaterThanOrEqual(100);
+    await api("POST", `/v1/voice/${voice}/leave`, { token: beto });
+    expect(await clock()).toBeNull();
+    await join(beto, voice);
+    expect(await clock()).toBeLessThan(10);
+    // Hung presence does not keep the clock running.
+    await age(500);
+    await env.DB.prepare("UPDATE voice_members SET seen_at = seen_at - ?").bind(STALE_SECONDS + 1).run();
+    expect(await clock()).toBeNull();
+    await join(ana, voice);
+    expect(await clock()).toBeLessThan(10);
+  });
+
   it("an expelled member is out and the relay room changes", async () => {
     const { ana, beto, id, voice } = await world();
     await join(ana, voice);

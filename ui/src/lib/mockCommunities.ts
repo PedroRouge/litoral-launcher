@@ -36,7 +36,7 @@ function all(): Group[] {
     {
       id: 1, name: "Los pibes del río", owner: true, muted: false,
       channels: [{ id: 11, name: "general", unread: 0 }, { id: 12, name: "coordenadas", unread: 2 }],
-      voice: [{ id: 111, name: "general", members: [{ username: "Alex_Lit", seconds: 754 }, { username: "Notch_fan", seconds: 62 }] }, { id: 112, name: "minería", members: [] }],
+      voice: [{ id: 111, name: "general", seconds: 754, members: [{ username: "Alex_Lit", seconds: 754 }, { username: "Notch_fan", seconds: 62 }] }, { id: 112, name: "minería", members: [] }],
       members: [member(me(), { owner: true, me: true, online: true }), member("Alex_Lit", { online: true }), member("Notch_fan"), member("Creeper99", { invited: true })],
     },
     { id: 2, name: "SMP de los viernes", owner: false, muted: false, channels: [{ id: 21, name: "general", unread: 3 }], members: [member("Alex_Lit", { owner: true, online: true }), member(me(), { me: true, online: true })] },
