@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { MouseEvent } from "react";
 import type { ReactionChip, Row } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
 import { toAppError } from "../../lib/ipc";
@@ -48,6 +49,12 @@ export function MessageItem({ row, author, skin, quoted, quotedAuthor, chips, on
     return chatError(language, e.code, e.message);
   };
   const percent = sending?.file ? Math.min(99, Math.round((sending.progress / Math.max(1, sending.file.bytes.length)) * 100)) : null;
+  // The button goes away with its notice: typing carries on instead of the focus falling to the page.
+  const thenType = (e: MouseEvent<HTMLElement>, action: () => void) => {
+    const box = e.currentTarget.closest(".conv")?.querySelector<HTMLTextAreaElement>(".composer textarea");
+    action();
+    box?.focus();
+  };
   const toggle = (emoji: string) => onReact(m, emoji, !chips.some((c) => c.emoji === emoji && c.mine));
 
   return (
@@ -88,15 +95,19 @@ export function MessageItem({ row, author, skin, quoted, quotedAuthor, chips, on
         {sending?.status === "failed" && (
           <p className="cfail" role="alert">
             <span>{t("Not sent.", "No se envió.")} {reason(sending.error)}</span>
-            {!isFinalError(sending.error) && <button type="button" className="clink" onClick={() => outbox.retry(sending.clientId)}>{t("Try again", "Reintentar")}</button>}
-            <button type="button" className="clink" onClick={() => outbox.discard(sending.clientId)}>{t("Discard", "Descartar")}</button>
+            <span className="cfail-actions">
+              {!isFinalError(sending.error) && <button type="button" className="clink" onClick={(e) => thenType(e, () => outbox.retry(sending.clientId))}>{t("Try again", "Reintentar")}</button>}
+              <button type="button" className="clink" onClick={(e) => thenType(e, () => outbox.discard(sending.clientId))}>{t("Discard", "Descartar")}</button>
+            </span>
           </p>
         )}
         {ops.filter((o) => o.status === "failed").map((o) => (
           <p className="cfail" role="alert" key={o.opId}>
             <span>{t(`Reaction ${o.emoji} not saved.`, `No se guardó la reacción ${o.emoji}.`)} {reason(o.error)}</span>
-            <button type="button" className="clink" onClick={() => outbox.retryReaction(o.opId)}>{t("Try again", "Reintentar")}</button>
-            <button type="button" className="clink" onClick={() => outbox.dropReaction(o.opId)}>{t("Discard", "Descartar")}</button>
+            <span className="cfail-actions">
+              <button type="button" className="clink" onClick={(e) => thenType(e, () => outbox.retryReaction(o.opId))}>{t("Try again", "Reintentar")}</button>
+              <button type="button" className="clink" onClick={(e) => thenType(e, () => outbox.dropReaction(o.opId))}>{t("Discard", "Descartar")}</button>
+            </span>
           </p>
         ))}
       </div>

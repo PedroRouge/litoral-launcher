@@ -71,6 +71,8 @@ export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelR
   const unavailable = () => setError(chatError(language, "files_unavailable", ""));
 
   const take = async (f: File) => {
+    // From the clip the focus would stay on it, and Enter would open the picker again instead of sending.
+    input.current?.focus();
     if (!filesEnabled) return unavailable();
     const check = checkFile(f.name, f.size);
     if ("problem" in check) return setError(chatError(language, check.problem, ""));
