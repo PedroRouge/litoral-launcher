@@ -74,6 +74,13 @@ pub struct Instance {
     /// `.jar` files in `minecraft/mods`. Computed on read, never trusted from disk.
     #[serde(default)]
     pub mod_count: u32,
+    /// What runs the game. Computed on read from `rust.json`; never written to `instance.json`, so a
+    /// launcher that rewrites that file cannot lose it.
+    #[serde(default, skip_serializing)]
+    pub runtime: crate::rust_client::Runtime,
+    /// Rust instances: the client of the catalog that plays them. Computed like `runtime`.
+    #[serde(default, skip_serializing)]
+    pub rust_client: Option<String>,
 }
 
 /// Number of `.jar` files directly inside `mods/`.
@@ -171,6 +178,7 @@ pub async fn list(paths: &Paths) -> Result<Vec<Instance>> {
         };
         match serde_json::from_slice::<Instance>(&bytes) {
             Ok(mut i) => {
+                crate::rust_client::apply_runtime(paths, &mut i).await;
                 i.mod_count = count_mods(paths, &i.id).await;
                 out.push(i);
             }
@@ -189,6 +197,7 @@ pub async fn get(paths: &Paths, id: &str) -> Result<Instance> {
             _ => e.into(),
         })?;
     let mut inst: Instance = serde_json::from_slice(&bytes)?;
+    crate::rust_client::apply_runtime(paths, &mut inst).await;
     inst.mod_count = count_mods(paths, &inst.id).await;
     Ok(inst)
 }
@@ -237,6 +246,8 @@ pub async fn create(
         playtime_secs: 0,
         last_played: None,
         mod_count: 0,
+        runtime: crate::rust_client::Runtime::Java,
+        rust_client: None,
     };
     tokio::fs::create_dir_all(paths.game_dir(&inst.id)?).await?;
     save(paths, &inst).await?;
@@ -273,6 +284,11 @@ pub async fn update(paths: &Paths, new: Instance) -> Result<Instance> {
     }
     cur.name = new.name;
     cur.mc_version = new.mc_version;
+    if cur.runtime == crate::rust_client::Runtime::Rust {
+        // No loader, memory or Java to choose: only the name and the version change.
+        save(paths, &cur).await?;
+        return Ok(cur);
+    }
     cur.loader = new.loader;
     cur.loader_version = loader_version;
     cur.ram_mb = new.ram_mb.max(512);

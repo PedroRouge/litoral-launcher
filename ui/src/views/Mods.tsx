@@ -9,6 +9,7 @@ import { Button, Segmented } from "../components/glass/Glass";
 import { AlertIcon, DownloadIcon, KeyIcon, ModsIcon, SearchIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatCount } from "../lib/format";
+import { isJava } from "../lib/rust";
 import { FALLBACK_VERSIONS, ipc, toAppError } from "../lib/ipc";
 import { tx, useLanguage } from "../lib/language";
 import type { CatalogSource, CfKind, CfProject, CfSort, Loader, MrProject } from "../lib/types";
@@ -90,7 +91,10 @@ function Skeleton() {
 }
 
 export function ModsView() {
-  const { instances, selected, select, cfConnected, setCfConnected } = useLauncher();
+  const { instances: all, selected: picked, select, cfConnected, setCfConnected } = useLauncher();
+  // Rust instances take no mods: they never show up as a target.
+  const instances = all.filter(isJava);
+  const selected = picked && isJava(picked) ? picked : instances[0] ?? null;
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [kind, setKind] = useState<CfKind>("mods");

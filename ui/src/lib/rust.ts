@@ -1,0 +1,177 @@
+/**
+ * Pure rules of the Rust client UI (no React, no IPC): what each state means for the player.
+ * Kept apart so `test/rust-ui.test.mjs` can check them without a browser.
+ */
+import type {
+  Instance,
+  LocalizedText,
+  RustCatalog,
+  RustClientInfo,
+  RustInstallStatus,
+  RustSupport,
+  RustVersion,
+} from "./types";
+
+/** One noun for the client everywhere (dialog, sidebar, pause label). */
+export const rustJobTitle = (es: boolean): string => (es ? "cliente Rust" : "Rust client");
+
+export const isRust = (i: Pick<Instance, "runtime">): boolean => i.runtime === "rust";
+
+/** Instances that can take mods, loaders, memory and sharing. */
+export const isJava = (i: Pick<Instance, "runtime">): boolean => i.runtime !== "rust";
+
+export const localized = (text: LocalizedText | null | undefined, es: boolean): string => (text ? (es ? text.es || text.en : text.en || text.es) : "");
+
+const SUPPORT: Record<RustSupport, { en: string; es: string; hintEn: string; hintEs: string }> = {
+  native: { en: "Native", es: "Nativa", hintEn: "The protocol the client was written for.", hintEs: "El protocolo para el que se escribió el cliente." },
+  translated: { en: "Translated", es: "Traducida", hintEn: "Runs through a protocol translation: expect rough edges.", hintEs: "Funciona con una traducción de protocolo: puede tener detalles sin pulir." },
+  untested: { en: "Untested", es: "Sin probar", hintEn: "Listed by the client; nobody has tried it yet.", hintEs: "La lista el cliente, pero todavía nadie la probó." },
+};
+
+export const supportLabel = (s: RustSupport, es: boolean): string => (es ? SUPPORT[s].es : SUPPORT[s].en);
+export const supportHint = (s: RustSupport, es: boolean): string => (es ? SUPPORT[s].hintEs : SUPPORT[s].hintEn);
+
+/** The version to preselect: the newest `native` one, else the first of the list (newest first). */
+export function defaultRustVersion(versions: RustVersion[]): string {
+  return (versions.find((v) => v.support === "native") ?? versions[0])?.mc ?? "";
+}
+
+/** `9f2c41a7d0b3...d3c8` -> `9f2c41a7…d3c8`: enough to compare by eye, short enough to fit. */
+export function shortHash(hash: string | null | undefined): string | null {
+  const h = (hash ?? "").trim().toLowerCase();
+  if (!/^[0-9a-f]{16,}$/.test(h)) return null;
+  return `${h.slice(0, 8)}\u2026${h.slice(-4)}`;
+}
+
+/** `https://github.com/Mates-Labs/litoral-rust-client/releases/download/...` -> `github.com/Mates-Labs/litoral-rust-client`. */
+export function originOf(client: Pick<RustClientInfo, "buildUrl" | "sourceUrl" | "homepage">): string | null {
+  for (const raw of [client.buildUrl, client.sourceUrl, client.homepage]) {
+    if (!raw) continue;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== "https:") continue;
+      const parts = u.pathname.split("/").filter(Boolean);
+      return [u.host, ...parts.slice(0, 2)].join("/");
+    } catch {
+      /* not a URL: try the next one */
+    }
+  }
+  return null;
+}
+
+/** What the "Rust" half of the dialog shows. */
+export type RustPanel =
+  | { kind: "loading" }
+  /** Nothing to show and no saved copy to fall back on (the request failed). */
+  | { kind: "error"; message: string }
+  /** The catalog has no client, or the client lists no Minecraft versions. */
+  | { kind: "empty" }
+  /** The catalog lists the client but nothing is published yet ("coming soon"). */
+  | { kind: "unavailable" }
+  /** No build for this computer's system. */
+  | { kind: "unsupported" }
+  | {
+      kind: "ready";
+      client: RustClientInfo;
+      versions: RustVersion[];
+      installed: boolean;
+      tag: string | null;
+      /** The saved copy is older than it should be (could not refresh). */
+      stale: boolean;
+      source: RustCatalog["source"];
+    };
+
+export interface RustData {
+  catalog: RustCatalog;
+  client: RustClientInfo | null;
+  versions: RustVersion[];
+  status: RustInstallStatus;
+}
+
+export function rustPanel(data: RustData | null, error: string | null): RustPanel {
+  if (!data) return error ? { kind: "error", message: error } : { kind: "loading" };
+  if (!data.client) return { kind: "empty" };
+  if (data.status.state === "unsupported") return { kind: "unsupported" };
+  if (data.status.state === "unavailable" || !data.client.available) return { kind: "unavailable" };
+  if (data.versions.length === 0) return { kind: "empty" };
+  return {
+    kind: "ready",
+    client: data.client,
+    versions: data.versions,
+    installed: data.status.state === "installed",
+    tag: data.status.state === "installed" ? data.status.tag : null,
+    stale: data.catalog.stale,
+    source: data.catalog.source,
+  };
+}
+
+/** Why the Create button is off in Rust mode, in the player's language; null when it can be pressed. */
+export function rustBlockReason(
+  panel: RustPanel,
+  litoralActive: boolean,
+  version: string,
+  es: boolean,
+): string | null {
+  if (!litoralActive) {
+    return es
+      ? "Necesitás tu cuenta Litoral activa para crear una instancia Rust."
+      : "You need your Litoral account active to create a Rust instance.";
+  }
+  switch (panel.kind) {
+    case "loading": return es ? "Esperá a que cargue la lista de versiones." : "Wait for the version list to load.";
+    case "error": return es ? "No se pudo cargar la lista de versiones. Reintentá." : "The version list could not be loaded. Retry.";
+    case "empty": return es ? "No hay versiones de Minecraft disponibles para el cliente Rust." : "There are no Minecraft versions available for the Rust client.";
+    case "unavailable": return es ? "El cliente Rust todavía no está publicado." : "The Rust client is not published yet.";
+    case "unsupported": return es ? "El cliente Rust todavía no está disponible para tu sistema." : "The Rust client is not available for your system yet.";
+    case "ready":
+      return panel.versions.some((v) => v.mc === version) ? null : es ? "Elegí una versión de Minecraft." : "Pick a Minecraft version.";
+  }
+}
+
+/** What the player can do after a Rust client ended badly. */
+export type ExitFix = "log" | "vcredist" | "vulkan" | "retry" | "reinstall";
+
+export interface RustExitAdvice {
+  code: string;
+  /** Actions worth offering, most useful first. */
+  fixes: ExitFix[];
+}
+
+const EXITS: Record<string, ExitFix[]> = {
+  rust_no_vulkan: ["retry", "vulkan", "log"],
+  rust_missing_library: ["reinstall", "vcredist", "log"],
+  rust_missing_binary: ["reinstall", "retry", "log"],
+  rust_hash_mismatch: ["reinstall", "retry", "log"],
+  rust_zip_unsafe: ["reinstall", "retry", "log"],
+  rust_spawn_failed: ["reinstall", "log"],
+  rust_early_exit: ["retry", "log"],
+  rust_crashed: ["retry", "log"],
+  rust_assets_download_failed: ["retry", "log"],
+};
+
+/** `GameExit.reason` -> advice; null for anything that is not a Rust client failure. */
+export function rustExitAdvice(reason: string | undefined | null): RustExitAdvice | null {
+  if (!reason || !(reason in EXITS)) return null;
+  return { code: reason, fixes: EXITS[reason]! };
+}
+
+export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
+  log: ["View console", "Ver consola"],
+  reinstall: ["Reinstall client", "Reinstalar cliente"],
+  vulkan: ["Update the graphics driver", "Actualizar el driver de video"],
+  vcredist: ["Get the Visual C++ runtime", "Obtener el runtime de Visual C++"],
+  retry: ["Try again", "Reintentar"],
+};
+
+/** True when the error text of a launch is the "needs a Litoral account" refusal. */
+export const needsLitoralAccount = (code: string | null | undefined): boolean => code === "rust_needs_litoral_account";
+
+/** Official page of the Visual C++ runtime, for `rust_missing_library`. */
+export const VULKAN_URL = "https://www.vulkan.org/tools#vulkan-gpu-resources";
+export const VCREDIST_URL = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
+
+/** Asks the sidebar to open the account menu (sign in, or pick the Litoral account). */
+export const OPEN_ACCOUNT_EVENT = "litoral:open-account";
+export const openAccountMenu = (): void => {
+  window.dispatchEvent(new Event(OPEN_ACCOUNT_EVENT));
+};

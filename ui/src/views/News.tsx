@@ -5,6 +5,7 @@ import { useHostedServers } from "../hooks/useHostedServers";
 import { useLauncher } from "../hooks/useLauncher";
 import { useNews } from "../hooks/useServer";
 import { LOADER_LABEL } from "../lib/format";
+import { isRust } from "../lib/rust";
 import { ipc } from "../lib/ipc";
 import { useLanguage, tx } from "../lib/language";
 import type { NewsItem } from "../lib/server";
@@ -95,7 +96,7 @@ export function NewsView() {
           <>
             <button type="button" className="news-instance" onClick={() => setView("play")} title={t("See the instance", "Ver la instancia")}>
               <strong>{selected.name}</strong>
-              <span>v{selected.mcVersion} &middot; {LOADER_LABEL[selected.loader]}</span>
+              <span>v{selected.mcVersion} &middot; {isRust(selected) ? "Rust" : LOADER_LABEL[selected.loader]}</span>
             </button>
             <PlayButton instanceId={selected.id} />
           </>

@@ -235,6 +235,7 @@ impl LauncherCore {
         kind: CfKind,
         tx: Option<ProgressTx>,
     ) -> Result<MrInstallResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
         let out = self.mr_install_into(instance_id, project, version_id, kind, true, tx, &mut set).await;
         self.commit_backup(instance_id, set).await;
@@ -388,6 +389,7 @@ impl LauncherCore {
 
     /// Deletes a tracked Modrinth file and forgets it. Other mods that need it may stop loading.
     pub async fn mr_remove(&self, instance_id: &str, project: &str) -> Result<MrInstalled> {
+        self.require_java_instance(instance_id, "mods").await?;
         if !ident_ok(project) {
             return Err(Error::Invalid("bad Modrinth project id".into()));
         }
@@ -435,6 +437,7 @@ impl LauncherCore {
     /// Updates every Modrinth file with a newer release, as one backup set. Progress stages:
     /// `update` (message "i/n name") plus the download stages.
     pub async fn mr_update_all(&self, instance_id: &str, tx: Option<ProgressTx>) -> Result<MrUpdateResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         let updates = self.mr_check_updates(instance_id).await?;
         let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
         let mut out = MrUpdateResult::default();

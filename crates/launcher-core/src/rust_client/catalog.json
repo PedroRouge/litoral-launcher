@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "updated": "2026-12-24",
+  "clients": [
+    {
+      "id": "litoral-rust-client",
+      "name": "Litoral Rust Client",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://github.com/PedroRouge/litoral-launcher",
+      "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.1/rust-client",
+      "basedOn": "Pomme (PommeMC/Client)",
+      "tag": "v0.2.16-litoral.1",
+      "stability": "experimental",
+      "needsLitoralAccount": true,
+      "builds": [
+        {
+          "os": "windows",
+          "arch": "x86_64",
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.1/litoral-rust-client-0.2.16-litoral.1-windows-x64.zip",
+          "sha256": "c826dfe88cb59da6d3e65daa7d50406453150b00063f5d4ca130366576b80603",
+          "size": 34511074,
+          "exe": "litoral-rust-client/litoral-rust-client.exe"
+        }
+      ],
+      "versions": [
+        { "mc": "26.3", "support": "native" },
+        { "mc": "26.2", "support": "translated" },
+        { "mc": "26.1.2", "support": "translated" },
+        { "mc": "26.1.1", "support": "translated" },
+        { "mc": "26.1", "support": "translated" },
+        { "mc": "1.21.11", "support": "untested" },
+        { "mc": "1.21.10", "support": "untested" },
+        { "mc": "1.21.9", "support": "untested" },
+        { "mc": "1.21.8", "support": "untested" },
+        { "mc": "1.21.7", "support": "untested" },
+        { "mc": "1.21.6", "support": "untested" },
+        { "mc": "1.21.5", "support": "untested" },
+        { "mc": "1.21.4", "support": "untested" },
+        { "mc": "1.21.3", "support": "untested" },
+        { "mc": "1.21.2", "support": "untested" },
+        { "mc": "1.21.1", "support": "untested" },
+        { "mc": "1.21", "support": "untested" },
+        { "mc": "1.20.6", "support": "untested" },
+        { "mc": "1.20.5", "support": "untested" },
+        { "mc": "1.20.4", "support": "untested" },
+        { "mc": "1.20.3", "support": "untested" },
+        { "mc": "1.20.2", "support": "untested" },
+        {
+          "mc": "1.20.1",
+          "support": "translated",
+          "caveat": {
+            "es": "Probada contra un servidor Litoral: el cliente puede desconectarse por un error de traducción de protocolo.",
+            "en": "Tested against a Litoral server: the client may drop the connection because of a protocol translation bug."
+          }
+        },
+        { "mc": "1.20", "support": "untested" }
+      ],
+      "notes": {
+        "es": "Experimental. Cliente de Minecraft reescrito en Rust, basado en Pomme (GPL-3.0). Sin mods. Solo servidores Litoral y partidas LAN.",
+        "en": "Experimental. Minecraft client rewritten in Rust, based on Pomme (GPL-3.0). No mods. Litoral servers and LAN games only."
+      }
+    }
+  ]
+}

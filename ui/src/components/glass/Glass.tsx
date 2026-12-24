@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from "react";
 
 /** Roving-tabindex arrow navigation shared by every radio-style group. */
-function radioKeys(e: ReactKeyEvent<HTMLElement>) {
+export function radioKeys(e: ReactKeyEvent<HTMLElement>) {
   const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
   if (!keys.includes(e.key)) return;
   const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
@@ -25,6 +25,8 @@ export interface RadioOption<T extends string> {
   label: string;
   /** Not selectable yet; shows a visible "Soon" tag. */
   soon?: boolean;
+  /** A small always-visible tag next to the label ("Experimental"). */
+  tag?: string;
 }
 
 function RadioGroup<T extends string>({
@@ -55,6 +57,7 @@ function RadioGroup<T extends string>({
           onClick={() => onChange(o.value)}
         >
           <span className="opt-label">{o.label}</span>
+          {o.tag && <span className="opt-tag">{o.tag}</span>}
           {o.soon && <span className="soon">Soon</span>}
         </button>
       ))}

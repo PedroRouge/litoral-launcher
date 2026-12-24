@@ -1,0 +1,183 @@
+From 02e526f422d7ef9680f8a09c515a90e029c808c1 Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 14:46:15 -0300
+Subject: [PATCH 5/9] Fix serverbound use_item_on/use_item for wire versions up
+ to 1.21.1
+
+1.21.2 inserted worldBorderHit before the sequence in use_item_on and
+appended rotation floats to use_item. The translation only stripped the
+latter for 1.20.6 and older and never the former, so a vanilla server of
+1.21.1 or older kicked the player on the first block interaction:
+'Packet 0/49 was larger than I expected, found 1 bytes extra'.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/net/translate/mod.rs      |   8 ++
+ pomme-client/src/net/translate/outbound.rs |   6 ++
+ pomme-client/src/net/translate/tables.rs   |   4 +
+ pomme-client/src/net/translate/v767.rs     | 101 +++++++++++++++++++++
+ 4 files changed, 119 insertions(+)
+
+diff --git a/pomme-client/src/net/translate/mod.rs b/pomme-client/src/net/translate/mod.rs
+index 0ce3c55..a1db7fe 100644
+--- a/pomme-client/src/net/translate/mod.rs
++++ b/pomme-client/src/net/translate/mod.rs
+@@ -585,6 +585,14 @@ struct Ids767 {
+     /// The four `move_player_*` ids whose flags byte must drop to onGround.
+     move_player_ids: [u32; 4],
+     client_information_id: u32,
++    /// Serverbound `use_item_on`: 1.21.2 inserted the `worldBorderHit` bool
++    /// before the sequence; 1.21.1 and older servers reject the extra byte.
++    use_item_on_id: u32,
++    use_item_on_old_id: u32,
++    /// Serverbound `use_item`: 1.21.2 appended the rotation floats, so 1.21.1
++    /// (which `Ids766` doesn't cover) needs them stripped too.
++    use_item_id: u32,
++    use_item_old_id: u32,
+ }
+ 
+ /// Native-space dispatch ids for the frame rewrites protocol 766 needs.
+diff --git a/pomme-client/src/net/translate/outbound.rs b/pomme-client/src/net/translate/outbound.rs
+index b7f7ab2..4cbbacf 100644
+--- a/pomme-client/src/net/translate/outbound.rs
++++ b/pomme-client/src/net/translate/outbound.rs
+@@ -168,6 +168,12 @@ impl Translation {
+             if id == v767.player_input_id {
+                 return translate_player_input(v767.player_input_old_id, &frame[pos..]);
+             }
++            if id == v767.use_item_on_id {
++                return translate_use_item_on_767(v767.use_item_on_old_id, &frame[pos..]);
++            }
++            if id == v767.use_item_id {
++                return translate_use_item(v767.use_item_old_id, &frame[pos..]);
++            }
+             if id == v767.client_information_id
+                 && let Some(old) = old
+             {
+diff --git a/pomme-client/src/net/translate/tables.rs b/pomme-client/src/net/translate/tables.rs
+index 60caa82..a8aeab7 100644
+--- a/pomme-client/src/net/translate/tables.rs
++++ b/pomme-client/src/net/translate/tables.rs
+@@ -322,6 +322,10 @@ impl GameIds {
+                 ]
+                 .map(|n| id(Serverbound, n)),
+                 client_information_id: id(Serverbound, "client_information"),
++                use_item_on_id: id(Serverbound, "use_item_on"),
++                use_item_on_old_id: required_id(table, Phase::Game, Serverbound, "use_item_on"),
++                use_item_id: id(Serverbound, "use_item"),
++                use_item_old_id: required_id(table, Phase::Game, Serverbound, "use_item"),
+             }),
+             v766: (protocol <= 766).then(|| Ids766 {
+                 projectile_power_id: id(Clientbound, "projectile_power"),
+diff --git a/pomme-client/src/net/translate/v767.rs b/pomme-client/src/net/translate/v767.rs
+index 5a4ebd4..10b0ceb 100644
+--- a/pomme-client/src/net/translate/v767.rs
++++ b/pomme-client/src/net/translate/v767.rs
+@@ -156,3 +156,104 @@ pub(super) fn translate_player_input(old_id: u32, payload: &[u8]) -> Vec<Vec<u8>
+     out.push((bits >> 4) & 3); // jump, shift
+     vec![out]
+ }
++
++/// Rewrites serverbound `use_item_on` for 1.21.1 and older: 1.21.2 inserted
++/// the `worldBorderHit` bool between `inside` and the sequence, so a vanilla
++/// server of 1.21.1 or older reads one byte more than its layout holds and
++/// kicks the player ("Packet 0/49 ... found 1 bytes extra") on the first
++/// block placement or interaction. Layout: hand varint, block pos (8 bytes),
++/// direction varint, three cursor floats, `inside`, `worldBorderHit`, sequence.
++pub(super) fn translate_use_item_on_767(old_id: u32, payload: &[u8]) -> Vec<Vec<u8>> {
++    let mut p = 0;
++    let Some(_hand) = wire::read_varint(payload, &mut p) else {
++        return Vec::new();
++    };
++    p += 8;
++    if wire::read_varint(payload, &mut p).is_none() {
++        return Vec::new();
++    }
++    p += 12;
++    // `inside` stays, the byte after it (`worldBorderHit`) goes.
++    let hit = p + 1;
++    let (Some(head), Some(tail)) = (payload.get(..hit), payload.get(hit + 1..)) else {
++        return Vec::new();
++    };
++    let mut out = Vec::with_capacity(payload.len() + 4);
++    wire::write_varint(&mut out, old_id);
++    out.extend_from_slice(head);
++    out.extend_from_slice(tail);
++    vec![out]
++}
++
++#[cfg(test)]
++mod use_item_on_tests {
++    use pomme_protocol::serverbound::{BlockHit, Direction as Face, GamePacket, InteractionHand};
++
++    use super::*;
++
++    #[test]
++    fn use_item_on_drops_world_border_byte_up_to_1_21_1() {
++        let native = GamePacket::UseItemOn {
++            hand: InteractionHand::OffHand,
++            hit: BlockHit {
++                pos: (-3, 71, 345),
++                direction: Face::Up,
++                location: DVec3::new(-2.5, 71.5, 345.25),
++                inside: true,
++                world_border: true,
++            },
++            sequence: 300,
++        }
++        .encode();
++        for protocol in [763, 764, 765, 766, 767] {
++            let session = TranslationSession::for_protocol(protocol).unwrap();
++            let frames = session.translate_outbound_game_frame(native.clone());
++            assert_eq!(frames.len(), 1, "protocol {protocol}");
++            let frame = &frames[0];
++            let table = PacketTable::for_protocol(protocol).unwrap();
++            let mut p = 0;
++            assert_eq!(
++                wire::read_varint(frame, &mut p),
++                table.id(Phase::Game, Direction::Serverbound, "use_item_on"),
++                "protocol {protocol}"
++            );
++            // hand, pos, face, cursor x3, inside, sequence (300 = 2 bytes).
++            assert_eq!(
++                frame.len() - p,
++                1 + 8 + 1 + 12 + 1 + 2,
++                "protocol {protocol}"
++            );
++            assert_eq!(
++                frame[frame.len() - 3],
++                1,
++                "inside survives, protocol {protocol}"
++            );
++            let mut seq = frame.len() - 2;
++            assert_eq!(
++                wire::read_varint(frame, &mut seq),
++                Some(300),
++                "protocol {protocol}"
++            );
++        }
++    }
++
++    #[test]
++    fn use_item_loses_rotation_up_to_1_21_1() {
++        let native = GamePacket::UseItem {
++            hand: InteractionHand::MainHand,
++            sequence: 300,
++            y_rot: 90.0,
++            x_rot: -10.0,
++        }
++        .encode();
++        for protocol in [763, 766, 767] {
++            let session = TranslationSession::for_protocol(protocol).unwrap();
++            let frames = session.translate_outbound_game_frame(native.clone());
++            let frame = &frames[0];
++            let mut p = 0;
++            wire::read_varint(frame, &mut p).unwrap();
++            // hand (1 byte) + sequence (300 = 2 bytes), nothing else.
++            assert_eq!(frame.len() - p, 3, "protocol {protocol}");
++        }
++    }
++}
+-- 
+2.56.0.windows.4
+

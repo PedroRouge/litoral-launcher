@@ -1,0 +1,388 @@
+From 4f7a78346387cc1f142f7b9f1d4c62dee672b11f Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 15:21:06 -0300
+Subject: [PATCH 6/9] Render older servers properly: native-assets fallback
+ pack, legacy sky/fog environment, cache follows --game-dir
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/app/core.rs                  |   4 +
+ pomme-client/src/app/install.rs               |  27 ++--
+ pomme-client/src/dirs.rs                      |  26 +++-
+ pomme-client/src/net/environment_wire.rs      |  15 ++
+ .../src/resources/packs/sources/builtin.rs    |  48 ++++++
+ pomme-client/src/world/environment.rs         | 140 ++++++++++++++++++
+ 6 files changed, 250 insertions(+), 10 deletions(-)
+
+diff --git a/pomme-client/src/app/core.rs b/pomme-client/src/app/core.rs
+index b6fba59..8e27086 100644
+--- a/pomme-client/src/app/core.rs
++++ b/pomme-client/src/app/core.rs
+@@ -1404,6 +1404,10 @@ impl AppCore {
+             .is_installed(&self.version)
+             .then(|| self.data_dirs.installation_location(&self.version));
+         self.builtin_resources.set_installation(installation);
++        let native = pomme_protocol::version::NATIVE.name;
++        let fallback = (self.version != native && self.data_dirs.is_installed(native))
++            .then(|| self.data_dirs.installation_location(native));
++        self.builtin_resources.set_fallback_installation(fallback);
+         let target = self.builtin_resources.target_format();
+         self.folder_resources.set_target_format(target);
+         self.registered_resources.set_target_format(target);
+diff --git a/pomme-client/src/app/install.rs b/pomme-client/src/app/install.rs
+index 04aabb8..530e282 100644
+--- a/pomme-client/src/app/install.rs
++++ b/pomme-client/src/app/install.rs
+@@ -50,7 +50,7 @@ impl Install {
+     /// The boot screen's work, or `None` when the normal startup can go
+     /// straight ahead. The job starts once the window is up.
+     pub fn new(core: &AppCore, update: bool) -> Option<Self> {
+-        let needs_assets = !core.data_dirs.is_installed(&core.version);
++        let needs_assets = core.data_dirs.needs_assets(&core.version);
+         let job = match (update, needs_assets) {
+             (true, _) => Job::Update,
+             (false, true) => Job::Assets,
+@@ -87,14 +87,23 @@ impl Install {
+                 let dirs = core.data_dirs.clone();
+                 let version = core.version.clone();
+                 Box::pin(async move {
+-                    let result = pomme_install::install(
+-                        crate::net::http::client(),
+-                        &dirs.assets_dir,
+-                        &dirs.versions_dir,
+-                        &version,
+-                        &report,
+-                    )
+-                    .await;
++                    let mut result = Ok(());
++                    for wanted in dirs.assets_wanted(&version) {
++                        if dirs.is_installed(&wanted) {
++                            continue;
++                        }
++                        result = pomme_install::install(
++                            crate::net::http::client(),
++                            &dirs.assets_dir,
++                            &dirs.versions_dir,
++                            &wanted,
++                            &report,
++                        )
++                        .await;
++                        if result.is_err() {
++                            break;
++                        }
++                    }
+                     result.map_or_else(
+                         |reason| {
+                             tracing::warn!("Asset download failed: {reason}");
+diff --git a/pomme-client/src/dirs.rs b/pomme-client/src/dirs.rs
+index 5af62a3..628794f 100644
+--- a/pomme-client/src/dirs.rs
++++ b/pomme-client/src/dirs.rs
+@@ -26,6 +26,12 @@ impl DataDirs {
+             .map(PathBuf::from)
+             .unwrap_or_else(|| layout.minecraft_assets());
+ 
++        // The rebuildable block/model cache follows an explicit game dir
++        // instead of landing in the user's own Pomme folder, so a launcher
++        // that owns the folders owns everything the client writes.
++        let cache_dir = game_dir
++            .map(|dir| PathBuf::from(dir).join(".litoral-cache").join(version))
++            .unwrap_or_else(|| layout.cache(version));
+         let game_dir = game_dir
+             .map(PathBuf::from)
+             .unwrap_or_else(|| layout.default_profile());
+@@ -48,10 +54,28 @@ impl DataDirs {
+             pomme_assets_dir: layout.pomme_assets(),
+             bedrock_assets_dir: layout.bedrock_assets(),
+             game_dir,
+-            cache_dir: layout.cache(version),
++            cache_dir,
+         }
+     }
+ 
++    /// The versions whose assets the client needs for `version`: itself, and
++    /// the native version as a fallback for what an older jar lacks (HUD
++    /// sprites, item definitions the translated UI draws with).
++    pub fn assets_wanted(&self, version: &str) -> Vec<String> {
++        let native = pomme_protocol::version::NATIVE.name;
++        let mut wanted = vec![version.to_owned()];
++        if version != native {
++            wanted.push(native.to_owned());
++        }
++        wanted
++    }
++
++    pub fn needs_assets(&self, version: &str) -> bool {
++        self.assets_wanted(version)
++            .iter()
++            .any(|v| !self.is_installed(v))
++    }
++
+     pub fn ensure_game_dir(&self) -> std::io::Result<()> {
+         pomme_dirs::create_profile(&self.game_dir)
+     }
+diff --git a/pomme-client/src/net/environment_wire.rs b/pomme-client/src/net/environment_wire.rs
+index 71b89aa..7ebffbc 100644
+--- a/pomme-client/src/net/environment_wire.rs
++++ b/pomme-client/src/net/environment_wire.rs
+@@ -303,6 +303,21 @@ pub(super) fn environment(
+                 .collect()
+         })
+         .unwrap_or_default();
++    let plains = biome_registry
++        .and_then(|registry| {
++            registry
++                .map
++                .get_index_of(&Identifier::new("minecraft:plains"))
++        })
++        .unwrap_or_default() as u32;
++    // A server older than 26.1 syncs no attributes or timelines.
++    if attributes.is_none() && timelines.is_empty() {
++        let effects = extra
++            .string("effects")
++            .map(|name| name.to_string())
++            .unwrap_or_else(|| "minecraft:overworld".to_owned());
++        return Environment::legacy(&effects, has_weather, plains);
++    }
+     let rgb = |attribute| layers::<Vec3>(attribute, attributes, &biomes, &timelines);
+     let argb = |attribute| layers::<Vec4>(attribute, attributes, &biomes, &timelines);
+     let float = |attribute| layers::<f32>(attribute, attributes, &biomes, &timelines);
+diff --git a/pomme-client/src/resources/packs/sources/builtin.rs b/pomme-client/src/resources/packs/sources/builtin.rs
+index 5fd58d3..3127707 100644
+--- a/pomme-client/src/resources/packs/sources/builtin.rs
++++ b/pomme-client/src/resources/packs/sources/builtin.rs
+@@ -97,6 +97,11 @@ struct Installation {
+ struct BuiltinState {
+     pomme_id: PackId,
+     installation: Option<Installation>,
++    /// The native version's install, below the selected version's, so a
++    /// resource the older jar lacks (HUD sprites before 1.20.2, item
++    /// definitions before 1.21.4) still resolves rather than drawing as
++    /// missingno.
++    fallback: Option<Installation>,
+     theme: Option<(ThemeSpecification, PackId)>,
+     bedrock_ui: Option<(BedrockUi, PackId)>,
+     target: Option<PackFormat>,
+@@ -116,6 +121,7 @@ impl BuiltinRepositorySource {
+             state: Rc::new(RefCell::new(BuiltinState {
+                 pomme_id: PackId::allocate(),
+                 installation: None,
++                fallback: None,
+                 theme: None,
+                 bedrock_ui: None,
+                 target,
+@@ -153,6 +159,24 @@ impl BuiltinRepositorySource {
+         state.target = format;
+     }
+ 
++    /// Sets (or clears) the fallback install of the native version. It never
++    /// counts as the core pack: a server is not told it is there.
++    pub(crate) fn set_fallback_installation(&self, location: Option<InstallationLocation>) {
++        let mut state = self.state.borrow_mut();
++        state.fallback = location.map(|location| {
++            let id = state
++                .fallback
++                .as_ref()
++                .filter(|old| old.location == location)
++                .map_or_else(PackId::allocate, |old| old.id.clone());
++            Installation {
++                location,
++                id,
++                verified_format: None,
++            }
++        });
++    }
++
+     pub(crate) fn target_format(&self) -> Option<PackFormat> {
+         self.state.borrow().target
+     }
+@@ -198,6 +222,30 @@ impl RepositorySource for BuiltinRepositorySource {
+             required(PackPosition::Bottom, true),
+             Rc::new(EmbeddedResourcesSupplier::new()),
+         )];
++        if let Some(fallback) = &state.fallback {
++            let input = &fallback.location;
++            let assets = input.extracted_root.join("assets");
++            if assets.is_dir() {
++                let resources = Rc::new(VanillaResourcesSupplier::new(
++                    input.extracted_root.clone(),
++                    &input.index_file,
++                    &input.objects_dir,
++                    vanilla_metadata(None),
++                ));
++                packs.push(Pack::with_id(
++                    fallback.id.clone(),
++                    builtin_location(
++                        "litoral/native-fallback",
++                        Component::text("Native version fallback assets"),
++                    ),
++                    computed_metadata("Native version fallback assets", PackCompat::Compatible),
++                    required(PackPosition::Bottom, false),
++                    resources,
++                ));
++            } else {
++                tracing::warn!(path = %assets.display(), "Fallback assets are not extracted");
++            }
++        }
+         if let Some(installation) = &state.installation {
+             let input = &installation.location;
+             let load = || -> io::Result<Pack> {
+diff --git a/pomme-client/src/world/environment.rs b/pomme-client/src/world/environment.rs
+index 45bfee0..957fa1a 100644
+--- a/pomme-client/src/world/environment.rs
++++ b/pomme-client/src/world/environment.rs
+@@ -730,6 +730,130 @@ impl Default for EnvironmentProbe {
+     }
+ }
+ 
++/// Vanilla's overworld, nether and end environments for servers older than
++/// 26.1, whose dimension types carry no `attributes` or `timelines` (their
++/// sky, fog and light colours lived in code and in each biome's `effects`).
++/// Without this every colour resolves to black. Per-biome tints are not
++/// reproduced: the overworld uses the plains values.
++impl Environment {
++    pub fn legacy(effects: &str, has_weather: bool, plains: u32) -> Self {
++        let mut env = match effects.strip_prefix("minecraft:").unwrap_or(effects) {
++            "the_nether" => Self {
++                fog_color: legacy_constant(rgb_hex(0x330808)),
++                skybox: Skybox::None,
++                ..Default::default()
++            },
++            "the_end" => Self {
++                fog_color: legacy_constant(rgb_hex(0x181318)),
++                skybox: Skybox::End,
++                ..Default::default()
++            },
++            _ => Self::legacy_overworld(),
++        };
++        env.has_weather = has_weather;
++        env.plains = plains;
++        env
++    }
++
++    fn legacy_overworld() -> Self {
++        let multiply = ModifierOp::Multiply;
++        let linear = Ease::Linear;
++        let timeline = |frames: &[(i64, f32)]| AttributeLayers {
++            tracks: vec![(legacy_track(multiply, linear, frames), Some(24000))],
++            ..Default::default()
++        };
++        let day_night =
++            |day: f32, night: f32| [(133, day), (11867, day), (13670, night), (22330, night)];
++        let colour = |base: u32, night: u32| {
++            let frames = [
++                (133, Vec3::ONE),
++                (11867, Vec3::ONE),
++                (13670, rgb_hex(night)),
++                (22330, rgb_hex(night)),
++            ];
++            AttributeLayers {
++                dimension: legacy_constant(rgb_hex(base)).dimension,
++                tracks: vec![(legacy_track(multiply, linear, &frames), Some(24000))],
++                ..Default::default()
++            }
++        };
++        let night_light = night_sky_light_color();
++        Self {
++            sky_light_factor: timeline(&[(730, 1.0), (11270, 1.0), (13140, 0.24), (22860, 0.24)]),
++            sky_light_color: AttributeLayers {
++                tracks: vec![(
++                    legacy_track(
++                        multiply,
++                        linear,
++                        &[
++                            (730, Vec3::ONE),
++                            (11270, Vec3::ONE),
++                            (13140, night_light),
++                            (22860, night_light),
++                        ],
++                    ),
++                    Some(24000),
++                )],
++                ..Default::default()
++            },
++            ambient_light_color: legacy_constant(rgb_hex(0x0A0A0A)),
++            sky_color: colour(0x78A7FF, 0x000000),
++            fog_color: colour(0xC0D8FF, 0x0F0F16),
++            cloud_color: AttributeLayers {
++                dimension: legacy_constant(Vec4::new(1.0, 1.0, 1.0, 0.8)).dimension,
++                tracks: vec![(
++                    legacy_track(
++                        multiply,
++                        linear,
++                        &[
++                            (133, Vec4::ONE),
++                            (11867, Vec4::ONE),
++                            (13670, rgb_hex(0x191926).extend(1.0)),
++                            (22330, rgb_hex(0x191926).extend(1.0)),
++                        ],
++                    ),
++                    Some(24000),
++                )],
++                ..Default::default()
++            },
++            sun_angle: AttributeLayers {
++                tracks: vec![(
++                    legacy_track(
++                        ModifierOp::Override,
++                        Ease::CubicBezier([0.362, 0.241, 0.638, 0.759]),
++                        &[(6000, 360.0), (6000, 0.0)],
++                    ),
++                    Some(24000),
++                )],
++                ..Default::default()
++            },
++            sky_light_level: timeline(&day_night(1.0, 0.266_666_68)),
++            ..Default::default()
++        }
++    }
++}
++
++fn legacy_constant<T: AttributeValue>(value: T) -> AttributeLayers<T> {
++    AttributeLayers {
++        dimension: Some(Modifier {
++            op: ModifierOp::Override,
++            argument: Argument::opaque(value),
++        }),
++        ..Default::default()
++    }
++}
++
++fn legacy_track<T: AttributeValue>(op: ModifierOp, ease: Ease, frames: &[(i64, T)]) -> Track<T> {
++    Track {
++        op,
++        ease,
++        keyframes: frames
++            .iter()
++            .map(|&(t, v)| (t, Argument::opaque(v)))
++            .collect(),
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -1033,4 +1157,20 @@ mod tests {
+         assert_eq!(probe.at(0.5).sun_angle, probe.current().sun_angle);
+         assert_eq!(probe.at(0.5).moon_phase, probe.current().moon_phase);
+     }
++
++    #[test]
++    fn a_legacy_overworld_has_a_blue_day_sky_and_a_dark_night() {
++        let env = Environment::legacy("minecraft:overworld", true, 0);
++        let noon = resolve(&env, 6000, 0.0, 0.0);
++        assert_eq!(noon.sky_color, rgb_hex(0x78A7FF));
++        let midnight = resolve(&env, 18000, 0.0, 0.0);
++        assert_eq!(midnight.sky_color, Vec3::ZERO);
++        assert_eq!(
++            Environment::legacy("minecraft:the_nether", false, 0)
++                .fog_color
++                .dimension
++                .map(|m| m.argument.value),
++            Some(rgb_hex(0x330808))
++        );
++    }
+ }
+-- 
+2.56.0.windows.4
+

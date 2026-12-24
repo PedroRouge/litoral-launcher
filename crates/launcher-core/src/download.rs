@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
@@ -135,6 +136,12 @@ impl Downloader {
 
     pub fn with_resume_dir(mut self, dir: PathBuf) -> Self {
         self.resume_dir = Some(dir);
+        self
+    }
+
+    /// Same downloader (control, resume folder) over another HTTP client, e.g. one with a stricter redirect policy.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
         self
     }
 
@@ -282,6 +289,91 @@ impl Downloader {
             .into_iter()
             .filter_map(|(t, r)| r.err().map(|e| (t, e)))
             .collect()
+    }
+
+    /// One file verified by SHA-256 while it streams: nothing is placed at `path` unless the hash matches,
+    /// and the transfer stops as soon as it goes past `max_bytes`. Obeys pause and cancel; a refused or
+    /// altered file is never retried.
+    pub async fn download_sha256(
+        &self,
+        url: &str,
+        path: &Path,
+        sha256: &str,
+        expected_size: u64,
+        max_bytes: u64,
+        tracker: &Tracker,
+    ) -> Result<()> {
+        tracker.set_totals(1, expected_size);
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let tmp = part_path(path);
+        let mut attempt = 0;
+        loop {
+            self.control.ready().await?;
+            let mut added = 0u64;
+            let done = tokio::select! {
+                r = self.stream_sha256(url, &tmp, sha256, max_bytes, tracker, &mut added) => Some(r),
+                _ = self.control.interrupted() => None,
+            };
+            let failed = match done {
+                Some(Ok(())) => {
+                    tokio::fs::rename(&tmp, path).await?;
+                    tracker.file_done();
+                    tracker.finish();
+                    return Ok(());
+                }
+                Some(Err(e)) => Some(e),
+                None => None,
+            };
+            tracker.sub_bytes(added);
+            let _ = tokio::fs::remove_file(&tmp).await;
+            match failed {
+                Some(e) if attempt < MAX_RETRIES && retryable(&e) && !matches!(e, Error::HashMismatch { .. } | Error::Rust(_)) => {
+                    tracing::warn!("download {url} failed ({e}), retry {attempt}");
+                    backoff(attempt).await;
+                    attempt += 1;
+                }
+                Some(e) => return Err(e),
+                None => {}
+            }
+        }
+    }
+
+    async fn stream_sha256(
+        &self,
+        url: &str,
+        tmp: &Path,
+        sha256: &str,
+        max_bytes: u64,
+        tracker: &Tracker,
+        added: &mut u64,
+    ) -> Result<()> {
+        let resp = self.client.get(url).send().await?.error_for_status()?;
+        if resp.content_length().is_some_and(|n| n > max_bytes) {
+            return Err(Error::rust("rust_download_too_large", "the file is larger than the catalog says"));
+        }
+        let mut file = tokio::fs::File::create(tmp).await?;
+        let mut hasher = Sha256::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            let n = chunk.len() as u64;
+            if *added + n > max_bytes {
+                return Err(Error::rust("rust_download_too_large", "the file is larger than the catalog says"));
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).await?;
+            *added += n;
+            tracker.add_bytes(n);
+        }
+        file.flush().await?;
+        drop(file);
+        let actual = hex::encode(hasher.finalize());
+        if !actual.eq_ignore_ascii_case(sha256) {
+            return Err(Error::HashMismatch { path: tmp.to_path_buf(), expected: sha256.to_string(), actual });
+        }
+        Ok(())
     }
 
     async fn download_one(&self, t: &DownloadTask, tracker: &Tracker) -> Result<()> {

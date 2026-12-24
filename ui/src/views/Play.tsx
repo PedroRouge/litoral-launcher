@@ -8,6 +8,7 @@ import { Scene } from "../components/glass/Scene";
 import { useLauncher } from "../hooks/useLauncher";
 import { LOADER_LABEL, formatLastPlayed, formatMods, formatPlaytime } from "../lib/format";
 import { useLanguage, tx } from "../lib/language";
+import { isRust } from "../lib/rust";
 
 export function PlayView() {
   const { selected, instances, totalRamMb, setRam, launch, setView, loading, error, reload } = useLauncher();
@@ -45,8 +46,8 @@ export function PlayView() {
             <p className="hero-eyebrow" title={selected.fullName}>{selected.fullName}</p>
             <h1 className="hero-title" title={selected.name}>{selected.name}</h1>
             <span className="pill">
-              v{selected.mcVersion} &middot; {LOADER_LABEL[selected.loader]}
-              {formatMods(selected.loader, selected.modCount, language) && <> &middot; {formatMods(selected.loader, selected.modCount, language)}</>}
+              v{selected.mcVersion} &middot; {isRust(selected) ? "Rust" : LOADER_LABEL[selected.loader]}
+              {!isRust(selected) && formatMods(selected.loader, selected.modCount, language) && <> &middot; {formatMods(selected.loader, selected.modCount, language)}</>}
             </span>
             <p className="hero-meta">
               {tx(language, "Playtime:", "Tiempo jugado:")} <b>{formatPlaytime(selected.playtimeMin)}</b>
@@ -57,13 +58,22 @@ export function PlayView() {
         </div>
         <div className="hero-bar">
           <div className="ram-col">
-            <RamSlider
-              valueMb={selected.ramMb}
-              totalMb={totalRamMb}
-              disabled={active}
-              onChange={(mb) => setRam(selected.id, mb)}
-            />
-            <RamAdvice quiet key={selected.id} kind="instance" id={selected.id} currentMb={selected.ramMb} disabled={active} />
+            {isRust(selected) ? (
+              <p className="rt-note">
+                <span className="rt-flag">{tx(language, "Experimental", "Experimental")}</span>
+                {tx(language, "Rust client: no mods, no memory settings. Litoral account only.", "Cliente Rust: sin mods ni ajuste de memoria. Solo con cuenta Litoral.")}
+              </p>
+            ) : (
+              <>
+                <RamSlider
+                  valueMb={selected.ramMb}
+                  totalMb={totalRamMb}
+                  disabled={active}
+                  onChange={(mb) => setRam(selected.id, mb)}
+                />
+                <RamAdvice quiet key={selected.id} kind="instance" id={selected.id} currentMb={selected.ramMb} disabled={active} />
+              </>
+            )}
           </div>
           <PlayButton instanceId={selected.id} />
         </div>

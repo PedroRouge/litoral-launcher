@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { AppError, ipc, isCancelled, prefs, toAppError } from "../lib/ipc";
 import { cache } from "../lib/cache";
+import { codeText } from "../lib/errorText";
 import { skinImage } from "../lib/skinImage";
 import { tx, useLanguage } from "../lib/language";
 import { useInstallQueue } from "./useInstallQueue";
@@ -45,6 +46,8 @@ export interface Toast {
 export interface LaunchError {
   instanceId: string;
   message: string;
+  /** Stable backend code (`rust_needs_litoral_account`, `rust_no_vulkan`...) when there is one. */
+  code?: string | null;
 }
 
 export type View = "news" | "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
@@ -70,6 +73,8 @@ interface LauncherCtx {
   deleteInstance: (id: string) => Promise<void>;
   launch: LaunchState;
   launchError: LaunchError | null;
+  /** The Rust client was fixed (reinstalled): its start-up or exit error no longer applies. */
+  clearRustError: () => void;
   /** `server` opens the game straight into it (joining a friend), signed in with the Litoral account. */
   play: (id: string, server?: string) => Promise<void>;
   kill: () => Promise<void>;
@@ -183,6 +188,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => prefs.loadSettings());
   const [accounts, setAccounts] = useState<Accounts>(() => prefs.loadAccounts());
   const [litoral, setLitoral] = useState<LitoralAccount | null>(null);
+  const litoralRef = useRef<LitoralAccount | null>(null);
+  litoralRef.current = litoral;
   const [litoralSkin, setLitoralSkin] = useState<string | null>(null);
   const [unreadBy, setUnreadBy] = useState<Record<string, number>>({});
   const chatUnread = Object.values(unreadBy).reduce((n, c) => n + c, 0);
@@ -215,6 +222,8 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const ramTimer = useRef<number>(0);
   const logsRef = useRef<GameLog[]>([]);
   logsRef.current = logs;
+  const instancesRef = useRef(instances);
+  instancesRef.current = instances;
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
   // Only honour the choice while an account is actually signed in.
@@ -426,20 +435,37 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       }, 90);
     });
     const offJava = ipc.onJavaPrefetch((e) => {
-      if (e.state === "installing") flash(`Installing Java ${e.major}\u2026 you can keep using the launcher.`);
-      else if (e.state === "done") flash(`Java ${e.major} is ready.`);
-      else flash(`Could not install Java ${e.major}: ${e.message}`, "err");
+      if (e.state === "installing") flash(tx(languageRef.current, `Installing Java ${e.major}\u2026 you can keep using the launcher.`, `Instalando Java ${e.major}\u2026 podés seguir usando el launcher.`));
+      else if (e.state === "done") flash(tx(languageRef.current, `Java ${e.major} is ready.`, `Java ${e.major} está listo.`));
+      else flash(tx(languageRef.current, `Could not install Java ${e.major}: ${e.message}`, `No se pudo instalar Java ${e.major}: ${e.message}`), "err");
+    });
+    // The Rust client reports its own install while a download job is open: feed the shared bar.
+    const offRust = ipc.onRustInstallProgress((p) => {
+      if (!jobRef.current) return;
+      setInstall((cur) => ({
+        instanceId: null,
+        stage: "rust",
+        progress: cur ? Math.max(cur.progress, p.progress) : p.progress,
+        message: p.message,
+      }));
     });
     const offExit = ipc.onGameExit((e) => {
       setLaunch({ phase: "idle" });
       ipc.listInstances().then(setInstances).catch(() => undefined);
+      // A Rust client that ended badly says why: show that instead of "exited with code 1".
+      const rustWhy = e.reason ? codeText(e.reason, "", languageRef.current === "es") : null;
+      if (e.reason && rustWhy) {
+        setLaunchError({ instanceId: e.instanceId, message: rustWhy, code: e.reason });
+        flash(rustWhy, "err");
+        return;
+      }
       if (e.code !== null && e.code !== 0) {
         const fail = [...logsRef.current, ...logBuf.current]
           .reverse()
           .find((l) => l.line.startsWith("[launcher] Launch failed:"));
         const message = fail
           ? fail.line.replace("[launcher] Launch failed:", "").trim()
-          : `The game exited with code ${e.code}.`;
+          : tx(languageRef.current, `The game exited with code ${e.code}.`, `El juego terminó con el código ${e.code}.`);
         setLaunchError({ instanceId: e.instanceId, message });
         flash(toastText(message), "err");
       }
@@ -449,6 +475,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       offInstall();
       offLog();
       offExit();
+      offRust();
       offJava();
       window.clearTimeout(logTimer.current);
     };
@@ -484,7 +511,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const created = await ipc.createInstance(n);
     setInstances((prev) => [...prev, created]);
     setSelectedId(created.id);
-    flash(`${created.name} created`);
+    flash(tx(languageRef.current, `${created.name} created`, `${created.name} creada`));
   }, [flash]);
 
   const updateInstance = useCallback(async (id: string, p: InstancePatch) => {
@@ -503,8 +530,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setSelectedId((cur) => (cur === id ? next[0]?.id ?? null : cur));
       return next;
     });
-    flash("Instance deleted");
+    flash(tx(languageRef.current, "Instance deleted", "Instancia eliminada"));
   }, [flash, setPending, setFailures, isInstalling, dropQueued]);
+
+  const clearRustError = useCallback(() => {
+    setLaunchError((cur) => (cur?.code?.startsWith("rust_") && cur.code !== "rust_needs_litoral_account" ? null : cur));
+  }, []);
 
   const play = useCallback(async (id: string, server?: string) => {
     if (isInstalling(id)) {
@@ -512,8 +543,21 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       return;
     }
     const online = server !== undefined || useLitoralRef.current;
+    // Rust instances play only with a Litoral account: say so here, with the way out on the Play screen.
+    if (!online && instancesRef.current.find((i) => i.id === id)?.runtime === "rust") {
+      const es = languageRef.current === "es";
+      // Signed in but playing as an offline user: say to switch, not to sign in again.
+      const text = litoralRef.current
+        ? tx(languageRef.current, "Switch to your Litoral account to play Rust instances.", "Cambiá a tu cuenta Litoral para jugar instancias Rust.")
+        : codeText("rust_needs_litoral_account", "", es) ?? "";
+      setView("play");
+      setSelectedId(id);
+      setLaunchError({ instanceId: id, message: text, code: "rust_needs_litoral_account" });
+      flash(text, "err");
+      return;
+    }
     if (!online && !accountsRef.current.active) {
-      const text = "Sign in or add a username first (bottom left).";
+      const text = tx(languageRef.current, "Sign in or add a username first (bottom left).", "Iniciá sesión o agregá un usuario primero (abajo a la izquierda).");
       setView("play");
       setLaunchError({ instanceId: id, message: text });
       flash(text, "err");
@@ -529,10 +573,15 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       setLaunch({ phase: "idle" });
       const full = msg(e);
-      setLaunchError({ instanceId: id, message: full });
+      setLaunchError({ instanceId: id, message: full, code: e instanceof AppError ? e.code : null });
       // Rejections never reach the game log on their own; keep the full text for the Console.
       const entry: GameLog = { line: `[launcher] Launch failed: ${full}`, level: "error", ts: Date.now() };
-      setLogs((prev) => [...prev, entry].slice(-2000));
+      const lines = [entry];
+      // The raw backend text belongs to the Console, marked as such; the player reads the translated one.
+      if (e instanceof AppError && e.code?.startsWith("rust_") && e.detail && e.detail.trim() && e.detail.trim() !== full) {
+        lines.push({ line: `[launcher] ${tx(languageRef.current, "[technical detail]", "[detalle técnico]")} ${e.detail.trim()}`, level: "error", ts: Date.now() });
+      }
+      setLogs((prev) => [...prev, ...lines].slice(-2000));
       flash(toastText(full), "err");
     }
   }, [flash, isInstalling]);
@@ -748,12 +797,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LauncherCtx>(
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
-      createInstance, updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs,
+      createInstance, updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs,
       settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
-      updateInstance, deleteInstance, launch, launchError, play, kill, logs, clearLogs, settings, updateSettings,
+      updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs, settings, updateSettings,
       accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );

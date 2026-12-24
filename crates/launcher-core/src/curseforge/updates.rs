@@ -107,6 +107,7 @@ impl LauncherCore {
         project_ids: Option<Vec<u32>>,
         tx: Option<ProgressTx>,
     ) -> Result<ModUpdateResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         let mut updates = self.cf_check_mod_updates(instance_id).await?;
         if let Some(want) = &project_ids {
             updates.retain(|u| want.contains(&u.project_id));

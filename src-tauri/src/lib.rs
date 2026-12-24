@@ -13,6 +13,7 @@ mod hosting_offer;
 mod ingame;
 mod invite_links;
 mod model;
+mod rust_client;
 mod server_copies;
 mod server_extras;
 mod server_timers;
@@ -119,6 +120,11 @@ pub fn run() {
             calls::voice_signal,
             calls::voice_escalate,
             calls::voice_token,
+            rust_client::rust_catalog,
+            rust_client::rust_list_versions,
+            rust_client::rust_status,
+            rust_client::rust_install,
+            rust_client::rust_reinstall,
             commands::list_instances,
             commands::create_instance,
             commands::delete_instance,

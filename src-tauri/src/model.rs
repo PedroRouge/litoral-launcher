@@ -14,6 +14,15 @@ pub enum Loader {
     Neoforge,
 }
 
+/// What runs an instance: Java (the default) or the Litoral Rust client.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Java,
+    Rust,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum SceneId {
@@ -42,6 +51,12 @@ pub struct Instance {
     /// `light`, `balanced` or `max`; absent = memory chosen by hand.
     pub perf_profile: Option<String>,
     pub scene: SceneId,
+    /// `java` or `rust`.
+    #[serde(default)]
+    pub runtime: Runtime,
+    /// Rust instances: id of the client of the catalog that plays them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust_client: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -53,6 +68,11 @@ pub struct NewInstance {
     #[serde(default)]
     pub loader_version: Option<String>,
     pub ram_mb: u32,
+    /// Absent = Java. `rust` needs `rustClient` and takes no loader nor memory.
+    #[serde(default)]
+    pub runtime: Option<Runtime>,
+    #[serde(default)]
+    pub rust_client: Option<String>,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -117,6 +137,9 @@ pub struct GameLog {
 pub struct GameExit {
     pub instance_id: String,
     pub code: Option<i32>,
+    /// Stable code of why a Rust client ended badly (`rust_no_vulkan`, ...); absent for a clean exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -428,4 +451,77 @@ pub struct MrInstalledOut {
     /// Newest compatible release, when it differs from the installed one.
     pub update_version_id: Option<String>,
     pub update_name: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Rust client
+// ---------------------------------------------------------------------------
+
+/// A text in both languages of the launcher; the interface picks.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct LocalizedText {
+    pub es: String,
+    pub en: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RustVersionView {
+    pub mc: String,
+    /// `native`, `translated` or `untested`.
+    pub support: String,
+    pub caveat: Option<LocalizedText>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RustClientInfo {
+    pub id: String,
+    pub name: String,
+    pub license: String,
+    pub homepage: String,
+    pub source_url: Option<String>,
+    pub based_on: Option<String>,
+    pub tag: String,
+    /// `experimental` or `beta`.
+    pub stability: String,
+    /// Plays only with a Litoral account, on Litoral servers and LAN worlds.
+    pub needs_litoral_account: bool,
+    /// A build for this computer is published.
+    pub available: bool,
+    /// Size of the download for this computer, in bytes.
+    pub size_bytes: Option<u64>,
+    /// SHA-256 pinned by the catalog for this computer's build; absent when nothing is published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Where that build is downloaded from; absent when nothing is published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_url: Option<String>,
+    pub versions: Vec<RustVersionView>,
+    pub notes: Option<LocalizedText>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RustCatalogView {
+    pub clients: Vec<RustClientInfo>,
+    /// `embedded`, `cache`, `remote` or `local`.
+    pub source: String,
+    /// The copy shown is older than it should be because it could not be refreshed.
+    pub stale: bool,
+    pub updated: String,
+}
+
+/// Event `rust-install-progress`.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RustInstallProgress {
+    pub client: String,
+    /// `download` | `verify` | `extract` | `done`
+    pub phase: String,
+    pub received: u64,
+    pub total: u64,
+    /// 0.0 ..= 1.0, monotonic.
+    pub progress: f32,
+    pub message: String,
 }

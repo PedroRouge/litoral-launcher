@@ -1,0 +1,143 @@
+From 435d2e9e54b1a9474aa62f97fae94cd2dbd362cb Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 12:45:21 -0300
+Subject: [PATCH 1/9] Add auth_server module, --auth-server flag and
+ litoral-only feature
+
+---
+ pomme-client/Cargo.toml             |  3 ++
+ pomme-client/src/args.rs            |  7 +++
+ pomme-client/src/net/auth_server.rs | 78 +++++++++++++++++++++++++++++
+ pomme-client/src/net/mod.rs         |  1 +
+ 4 files changed, 89 insertions(+)
+ create mode 100644 pomme-client/src/net/auth_server.rs
+
+diff --git a/pomme-client/Cargo.toml b/pomme-client/Cargo.toml
+index 4ce004a..5e38c01 100644
+--- a/pomme-client/Cargo.toml
++++ b/pomme-client/Cargo.toml
+@@ -18,6 +18,9 @@ cpu-bench = ["dep:criterion"]
+ # Debug test harness (`just ingame-test`, tests/ingame/README.md): drives the client
+ # from scripts or a localhost socket. Never enabled in release builds.
+ test-harness = ["dep:toml"]
++# Litoral Labs build: the account server defaults to the Litoral Yggdrasil root
++# (override at build time with POMME_AUTH_SERVER) and no Microsoft sign-in is asked.
++litoral-only = []
+ 
+ [build-dependencies]
+ flate2 = "1"
+diff --git a/pomme-client/src/args.rs b/pomme-client/src/args.rs
+index 37c4b2a..60af267 100644
+--- a/pomme-client/src/args.rs
++++ b/pomme-client/src/args.rs
+@@ -25,6 +25,13 @@ pub struct LaunchArgs {
+     #[arg(long)]
+     pub access_token: Option<String>,
+ 
++    /// Yggdrasil (authlib-injector) API root of the account server the
++    /// account flags belong to, e.g. `https://host/yggdrasil/`. Makes a
++    /// release build take `--username/--uuid/--access-token` and send the
++    /// session join to that server instead of Mojang.
++    #[arg(long)]
++    pub auth_server: Option<String>,
++
+     /// Passed by the old launcher, which keeps its own copies of the client
+     /// up to date; it turns off the client's own update.
+     #[arg(long)]
+diff --git a/pomme-client/src/net/auth_server.rs b/pomme-client/src/net/auth_server.rs
+new file mode 100644
+index 0000000..42f0f2a
+--- /dev/null
++++ b/pomme-client/src/net/auth_server.rs
+@@ -0,0 +1,78 @@
++//! An alternative Yggdrasil account server (authlib-injector compatible), set
++//! once at startup with `--auth-server`. When set, the session join, profile
++//! and skin lookups go to it instead of Mojang, and nothing that carries the
++//! account's token may reach a Mojang host.
++
++use std::sync::OnceLock;
++
++static AUTH_ROOT: OnceLock<String> = OnceLock::new();
++
++/// Compile-time default of the `litoral-only` build.
++#[cfg(feature = "litoral-only")]
++const DEFAULT_ROOT: Option<&str> = Some(match option_env!("POMME_AUTH_SERVER") {
++    Some(url) => url,
++    None => "https://litoral-launcher-api.pedrorouge2022.workers.dev/yggdrasil/",
++});
++#[cfg(not(feature = "litoral-only"))]
++const DEFAULT_ROOT: Option<&str> = None;
++
++/// Records the API root (trailing slash added). Only `https://` roots, or
++/// `http://` on a loopback host for local testing, are accepted.
++pub fn init(root: Option<&str>) -> Result<(), String> {
++    let Some(root) = root.or(DEFAULT_ROOT) else {
++        return Ok(());
++    };
++    let url = reqwest::Url::parse(root).map_err(|e| format!("invalid --auth-server: {e}"))?;
++    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
++    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
++        return Err("--auth-server must be https (http only on localhost)".to_owned());
++    }
++    let mut root = url.to_string();
++    if !root.ends_with('/') {
++        root.push('/');
++    }
++    AUTH_ROOT.set(root).map_err(|_| "auth server already set".to_owned())
++}
++
++/// The root of the alternative account server, if one is active.
++pub fn root() -> Option<&'static str> {
++    AUTH_ROOT.get().map(String::as_str)
++}
++
++pub fn is_active() -> bool {
++    root().is_some()
++}
++
++/// `https://sessionserver.mojang.com` or the auth server's `sessionserver/`.
++pub fn session_base() -> String {
++    match root() {
++        Some(root) => format!("{root}sessionserver"),
++        None => "https://sessionserver.mojang.com".to_owned(),
++    }
++}
++
++/// `https://api.mojang.com` or the auth server's `api/` (authlib-injector).
++pub fn api_base() -> String {
++    match root() {
++        Some(root) => format!("{root}api"),
++        None => "https://api.mojang.com".to_owned(),
++    }
++}
++
++/// The host skin textures may be fetched from besides `textures.minecraft.net`.
++pub fn texture_host() -> Option<String> {
++    reqwest::Url::parse(root()?)
++        .ok()?
++        .host_str()
++        .map(str::to_owned)
++}
++
++/// Guard for calls to Mojang-only services (chat certificates, friends): with
++/// an auth server active they would leak its token to Mojang and always fail.
++pub fn deny_mojang_services() -> Result<(), String> {
++    if is_active() {
++        Err("not available with Litoral accounts".to_owned())
++    } else {
++        Ok(())
++    }
++}
+diff --git a/pomme-client/src/net/mod.rs b/pomme-client/src/net/mod.rs
+index a0b15c4..ad14c4e 100644
+--- a/pomme-client/src/net/mod.rs
++++ b/pomme-client/src/net/mod.rs
+@@ -1,4 +1,5 @@
+ pub mod address;
++pub(crate) mod auth_server;
+ mod advancement_wire;
+ mod block_wire;
+ mod border_wire;
+-- 
+2.56.0.windows.4
+

@@ -18,6 +18,10 @@ export interface Instance {
   /** Performance profile applied to this instance; absent = memory set by hand. */
   perfProfile?: PerfProfile | null;
   scene: SceneId;
+  /** What runs the game. Absent = "java" (instances from before the Rust client). */
+  runtime?: Runtime;
+  /** Rust instances: id of the catalog client that plays them. */
+  rustClient?: string | null;
 }
 
 export type PerfProfile = "light" | "balanced" | "max";
@@ -50,6 +54,9 @@ export interface NewInstance {
   /** Omit or "" = Latest stable. */
   loaderVersion?: string;
   ramMb: number;
+  /** Omit = "java". "rust" needs `rustClient`, is always vanilla and takes no loader or memory. */
+  runtime?: Runtime;
+  rustClient?: string;
 }
 
 export type InstancePatch = Partial<Pick<Instance, "name" | "mcVersion" | "loader" | "ramMb">> & {
@@ -70,7 +77,10 @@ export interface LaunchProgress {
   /** 0..1 */
   progress: number;
   message: string;
-  /** Backend stage while downloading: loader, libraries, assets, java. */
+  /**
+   * Backend stage. Java: loader, libraries, assets, java. Rust client (stable codes to translate):
+   * rust-account, rust-client, rust-download, rust-verify, rust-extract, rust-first-start, rust-start.
+   */
   stage?: string;
 }
 
@@ -85,6 +95,8 @@ export interface GameLog {
 export interface GameExit {
   instanceId: string;
   code: number | null;
+  /** Why a Rust client ended badly: a `rust_*` code (see `RustExitReason`). Absent for a clean exit or a Java game. */
+  reason?: string;
 }
 
 export type JvmPreset = "aikar" | "zgc" | "custom";
@@ -395,7 +407,7 @@ export interface ManualImportResult {
   remaining: BlockedFile[];
 }
 
-export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "java" | "server" | "loader" | "configs" | "done";
+export type InstallStage = "pack" | "instance" | "mods" | "overrides" | "update" | "export" | "import" | "java" | "server" | "loader" | "configs" | "rust" | "done";
 
 export interface InstallProgress {
   instanceId: string | null;
@@ -1049,3 +1061,98 @@ export interface FriendInviteRedeemed {
   username: string;
   already: boolean;
 }
+
+/* ------------------------------------------------------------------ */
+/* Rust client                                                         */
+/* ------------------------------------------------------------------ */
+
+export type Runtime = "java" | "rust";
+
+/** A text in both languages of the launcher; show `es` or `en` by the interface language. */
+export interface LocalizedText {
+  es: string;
+  en: string;
+}
+
+export type RustStability = "experimental" | "beta";
+
+/**
+ * How well the client plays a Minecraft version:
+ * `native` = the protocol it was written for, `translated` = through a protocol translation (rough edges),
+ * `untested` = listed by the client, nobody tried it yet.
+ */
+export type RustSupport = "native" | "translated" | "untested";
+
+export interface RustVersion {
+  mc: string;
+  support: RustSupport;
+  caveat: LocalizedText | null;
+}
+
+export interface RustClientInfo {
+  id: string;
+  name: string;
+  license: string;
+  homepage: string;
+  sourceUrl: string | null;
+  basedOn: string | null;
+  tag: string;
+  stability: RustStability;
+  /** Plays only with a Litoral account: Litoral servers and LAN worlds. Always true today. */
+  needsLitoralAccount: boolean;
+  /** A build for this computer's system is published. */
+  available: boolean;
+  /** Bytes to download for this computer. */
+  sizeBytes: number | null;
+  /**
+   * Optional, shown in the download confirmation when the backend sends them: the SHA-256 the catalog pins for this
+   * computer's build and the https address it is downloaded from. Without them the confirmation names the repository.
+   */
+  sha256?: string | null;
+  buildUrl?: string | null;
+  /** Newest first. */
+  versions: RustVersion[];
+  notes: LocalizedText | null;
+}
+
+/** `embedded` = the list built into the launcher, `cache` = a saved copy, `remote` = fresh, `local` = a development file. */
+export type RustCatalogSource = "embedded" | "cache" | "remote" | "local";
+
+export interface RustCatalog {
+  clients: RustClientInfo[];
+  source: RustCatalogSource;
+  /** The copy shown is older than it should be because it could not be refreshed ("catalog not updated"). */
+  stale: boolean;
+  /** ISO date of the catalog. */
+  updated: string;
+}
+
+/**
+ * `notInstalled` = download needed. `unsupported` = no build for this system. `unavailable` = the catalog
+ * lists the client but nothing is published yet (today's state: show it as "coming soon").
+ */
+export type RustInstallStatus =
+  | { state: "notInstalled" }
+  | { state: "installed"; tag: string }
+  | { state: "unsupported" }
+  | { state: "unavailable" };
+
+/** Event `rust-install-progress`. */
+export interface RustInstallProgress {
+  client: string;
+  phase: "download" | "verify" | "extract" | "done";
+  received: number;
+  total: number;
+  /** 0..1, monotonic. */
+  progress: number;
+  message: string;
+}
+
+/** `GameExit.reason` values of the Rust client. Texts are in `errorText.ts` under the same codes. */
+export type RustExitReason =
+  | "rust_no_vulkan"
+  | "rust_missing_library"
+  | "rust_early_exit"
+  | "rust_crashed"
+  | "rust_spawn_failed"
+  | "rust_assets_download_failed";

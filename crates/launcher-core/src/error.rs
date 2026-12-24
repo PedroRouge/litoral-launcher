@@ -48,6 +48,9 @@ pub enum Error {
     /// Tunnel (playit.gg) failures: stable code (`tunnel_not_linked`, `tunnel_timeout`, ...) then `: detail`.
     #[error("{0}")]
     Tunnel(String),
+    /// Rust client failures: stable code (`rust_hash_mismatch`, `rust_unsupported_platform`, ...) then `: detail`.
+    #[error("{0}")]
+    Rust(String),
 }
 
 impl Error {
@@ -65,6 +68,15 @@ impl Error {
 
     pub fn tunnel(code: &str, detail: impl std::fmt::Display) -> Self {
         Error::Tunnel(format!("{code}: {detail}"))
+    }
+
+    pub fn rust(code: &str, detail: impl std::fmt::Display) -> Self {
+        Error::Rust(format!("{code}: {detail}"))
+    }
+
+    /// True for a `Rust` error with the given machine code.
+    pub fn is_rust(&self, code: &str) -> bool {
+        matches!(self, Error::Rust(s) if s.split(':').next() == Some(code))
     }
 
     /// True for a `Tunnel` error with the given machine code.

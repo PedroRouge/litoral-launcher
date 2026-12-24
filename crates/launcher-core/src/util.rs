@@ -41,3 +41,11 @@ pub fn no_window(cmd: &mut tokio::process::Command) {
         let _ = cmd;
     }
 }
+
+/// A folder name no other test uses, even one started in the same millisecond.
+#[cfg(test)]
+pub fn scratch(tag: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!("ll-{tag}-{}-{}", now_ms(), N.fetch_add(1, Ordering::Relaxed)))
+}

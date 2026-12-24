@@ -1,0 +1,65 @@
+From fd4ef520ccddcb87c998b979d831694fa2250ec6 Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 12:46:07 -0300
+Subject: [PATCH 4/9] Never send auth-server tokens to Mojang services (chat
+ certificates, friends)
+
+---
+ pomme-client/src/net/chat_security.rs | 5 +++++
+ pomme-client/src/ui/friends.rs        | 3 +++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/pomme-client/src/net/chat_security.rs b/pomme-client/src/net/chat_security.rs
+index 696d1b2..cb4730a 100644
+--- a/pomme-client/src/net/chat_security.rs
++++ b/pomme-client/src/net/chat_security.rs
+@@ -187,6 +187,7 @@ struct KeyPairResponse {
+ 
+ impl ProfileKeyPair {
+     async fn fetch(access_token: &str) -> Result<Self, String> {
++        super::auth_server::deny_mojang_services()?;
+         let response: CertificatesResponse = fetch_json(
+             http_client()?
+                 .post(PLAYER_CERTIFICATES_URL)
+@@ -581,6 +582,10 @@ static SERVICES: Mutex<ServicesState> = Mutex::new(ServicesState::NotStarted);
+ 
+ impl ProfileKeyServices {
+     pub fn prefetch() {
++        if super::auth_server::is_active() {
++            *SERVICES.lock() = ServicesState::Loaded(None);
++            return;
++        }
+         {
+             let mut state = SERVICES.lock();
+             if !matches!(*state, ServicesState::NotStarted) {
+diff --git a/pomme-client/src/ui/friends.rs b/pomme-client/src/ui/friends.rs
+index 167db95..7fd519b 100644
+--- a/pomme-client/src/ui/friends.rs
++++ b/pomme-client/src/ui/friends.rs
+@@ -253,6 +253,7 @@ fn request_view(f: Friend) -> FriendView {
+ }
+ 
+ async fn get_friends(access_token: &str) -> Result<FriendsList, String> {
++    crate::net::auth_server::deny_mojang_services()?;
+     let resp = crate::net::http::client()
+         .get(FRIENDS_URL)
+         .bearer_auth(access_token)
+@@ -268,6 +269,7 @@ async fn get_friends(access_token: &str) -> Result<FriendsList, String> {
+ /// Posts our presence ("ONLINE", idle) and reads back friends' presence,
+ /// returned keyed by undashed profile id.
+ async fn get_presence(access_token: &str) -> Result<HashMap<String, FriendStatus>, String> {
++    crate::net::auth_server::deny_mojang_services()?;
+     let resp = crate::net::http::client()
+         .post(PRESENCE_URL)
+         .bearer_auth(access_token)
+@@ -343,6 +345,7 @@ async fn put_action(
+     body: FriendActionRequest<'_>,
+     by_name: bool,
+ ) -> Result<(), String> {
++    crate::net::auth_server::deny_mojang_services()?;
+     let resp = crate::net::http::client()
+         .put(FRIENDS_URL)
+         .bearer_auth(access_token)
+-- 
+2.56.0.windows.4
+

@@ -235,6 +235,20 @@ describe("sessionserver", () => {
     expect((await ygg("POST", "/api/minecraft/profile/lookup/bulk/byname", { body: ["steve"] })).body).toEqual([{ id, name: "Steve" }]);
   });
 
+  it("answers the old name lookup the Rust client makes: {id, name}, 404 when there is no such player", async () => {
+    const { a } = await playerWithSkin();
+    const id = a.selectedProfile.id;
+    const before = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM ygg_tokens) t, (SELECT COUNT(*) FROM ygg_joins) j").first();
+    const hit = await ygg("GET", "/api/users/profiles/minecraft/sTeVe");
+    expect(hit.status).toBe(200);
+    expect(hit.body).toEqual({ id, name: "Steve" });
+    expect((await ygg("GET", "/api/users/profiles/minecraft/ghost")).status).toBe(404);
+    expect((await ygg("GET", "/api/users/profiles/minecraft/" + "a".repeat(17))).status).toBe(404); // longer than a name
+    expect((await ygg("GET", "/api/users/profiles/minecraft/st%20eve")).status).toBe(404);
+    expect((await ygg("POST", "/api/users/profiles/minecraft/steve", { body: {} })).status).toBe(404); // reading only
+    expect(await env.DB.prepare("SELECT (SELECT COUNT(*) FROM ygg_tokens) t, (SELECT COUNT(*) FROM ygg_joins) j").first()).toEqual(before);
+  });
+
   it("gives profiles to accounts created before the uuid column existed", async () => {
     await newUser("legacy");
     await env.DB.prepare("UPDATE users SET uuid = NULL").run();

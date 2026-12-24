@@ -13,6 +13,7 @@ const STAGE_LABEL: Record<InstallStage, [string, string]> = {
   server: ["Downloading server", "Descargando el servidor"],
   loader: ["Installing loader", "Instalando el loader"],
   configs: ["Copying configs", "Copiando configuración"],
+  rust: ["Downloading the Rust client", "Descargando el cliente Rust"],
   done: ["Finishing up", "Terminando"],
 };
 
@@ -56,7 +57,7 @@ const esMessage = (m: string) => {
   return m;
 };
 
-const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, update: 1, export: 1, import: 1, java: 0, server: 0, loader: 0, configs: 2, done: 3 };
+const ORDER: Record<InstallStage, number> = { pack: 0, instance: 0, mods: 1, overrides: 2, update: 1, export: 1, import: 1, java: 0, server: 0, loader: 0, configs: 2, rust: 0, done: 3 };
 
 /** Global progress for a pack/mod install. The value is monotonic: the provider never lets it go back. */
 export function InstallBar({ progress, steps = false, idleLabel }: { progress: InstallProgress | null; steps?: boolean; idleLabel?: string }) {

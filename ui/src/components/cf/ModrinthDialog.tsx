@@ -9,16 +9,19 @@ import { AlertIcon, CheckIcon, DownloadIcon } from "../glass/Icons";
 import { ExternalLink } from "./ExternalLink";
 import { JobProgress } from "./JobProgress";
 import { ProjectLogo } from "./ProjectLogo";
+import { isJava } from "../../lib/rust";
 
 const REL = { release: "Release", beta: "Beta", alpha: "Alpha" } as const;
 
 export function ModrinthDialog({ project, kind, mcVersion, onClose }: { project: MrProject; kind: CfKind; mcVersion?: string; onClose: () => void }) {
-  const { instances, selected, select, setView, gameBusy, job, queued, runInstall, refreshInstances } = useLauncher();
+  const { instances: all, selected, select, setView, gameBusy, job, queued, runInstall, refreshInstances } = useLauncher();
+  // Rust instances take no mods.
+  const instances = all.filter(isJava);
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const isMod = kind !== "modpacks";
   const usesLoader = kind === "mods";
-  const [targetId, setTargetId] = useState(selected?.id ?? instances[0]?.id ?? "");
+  const [targetId, setTargetId] = useState((selected && isJava(selected) ? selected.id : instances[0]?.id) ?? "");
   const target = instances.find((i) => i.id === targetId);
   const vanilla = usesLoader && target?.loader === "vanilla";
   const [versions, setVersions] = useState<MrVersion[] | null>(null);

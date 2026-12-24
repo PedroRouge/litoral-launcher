@@ -8,6 +8,7 @@ import { createMockShared } from "./mockShared";
 import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgress, SharedTransfer } from "./types";
 import { createMockCf } from "./mockCf";
 import { createMockImport } from "./mockImport";
+import { createMockRust } from "./mockRust";
 import { mockScreenshots } from "./mockScreenshots";
 import { createMockInvites } from "./mockInvites";
 import { mockChat } from "./mockChat";
@@ -105,6 +106,10 @@ import type {
   SentFriendInvite,
   RamAdvice,
   TargetKind,
+  RustCatalog,
+  RustInstallProgress,
+  RustInstallStatus,
+  RustVersion,
 } from "./types";
 
 export interface GameSettingsPayload {
@@ -118,7 +123,7 @@ export type Unlisten = () => void;
 
 /** Backend errors arrive as `<code>: <message>`; the code is stable, the message is for humans. */
 export class AppError extends Error {
-  constructor(message: string, readonly code: string | null) {
+  constructor(message: string, readonly code: string | null, /** What the backend said, untranslated: for the Console only. */ readonly detail?: string) {
     super(message);
     this.name = "AppError";
   }
@@ -147,7 +152,7 @@ export function toAppError(e: unknown): AppError {
     const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
     if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
     const es = window.localStorage.getItem("mcl.language.v1") === "es";
-    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!);
+    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!, m[2]!);
   }
   return new AppError(raw, null);
 }
@@ -289,7 +294,7 @@ let mockInstances: Instance[] = [
 let mockTimers: number[] = [];
 let mockRunning: string | null = null;
 let mockLogs: GameLog[] = [
-  { line: "[launcher] Core ready. Offline profile active.", level: "info", ts: Date.now() },
+  { line: "[launcher] Core ready.", level: "info", ts: Date.now() },
 ];
 
 const clearMockTimers = () => {
@@ -297,6 +302,15 @@ const clearMockTimers = () => {
   mockTimers = [];
 };
 
+/** The Litoral account the mock is signed in with (the Play call carries no username for it). */
+const mockLitoralName = (): string => {
+  try {
+    const raw = window.sessionStorage.getItem("mockLitoral");
+    return raw ? (JSON.parse(raw) as { name?: string }).name ?? "" : "";
+  } catch {
+    return "";
+  }
+};
 const pushLog = (line: string, level: GameLog["level"] = "info") => {
   const entry: GameLog = { line, level, ts: Date.now() };
   mockLogs = [...mockLogs.slice(-1999), entry];
@@ -384,6 +398,15 @@ const mockImport = createMockImport({
   add: (instance) => {
     mockInstances = [instance, ...mockInstances];
   },
+  begin: () => {
+    mockControl.begin();
+    return mockControl.step;
+  },
+});
+
+const mockRust = createMockRust({
+  delay: mockDelay,
+  emit: (event, payload) => mockBus.emit<RustInstallProgress>(event, payload),
   begin: () => {
     mockControl.begin();
     return mockControl.step;
@@ -529,7 +552,17 @@ const mockBackend = {
       lastPlayedAt: null,
       ramMb: n.ramMb,
       scene: n.loader === "vanilla" ? "forest" : n.loader === "fabric" || n.loader === "quilt" ? "castle" : n.loader === "forge" ? "gear" : "atm",
+      runtime: n.runtime ?? "java",
+      rustClient: n.runtime === "rust" ? n.rustClient ?? null : null,
     };
+    if (n.runtime === "rust") {
+      if (!n.rustClient) throw new Error("rust_unknown_client: pick the Rust client to use");
+      const listed = (await mockRust.listVersions(n.rustClient)).some((v) => v.mc === n.mcVersion);
+      if (!listed) throw new Error(`rust_version_unavailable: Litoral Rust Client has no build for Minecraft ${n.mcVersion}`);
+      inst.loader = "vanilla";
+      inst.loaderVersion = null;
+      inst.scene = "forest";
+    }
     mockInstances = [...mockInstances, inst];
     return structuredClone(inst);
   },
@@ -552,17 +585,75 @@ const mockBackend = {
     return structuredClone(updated);
   },
   systemRamMb: async (): Promise<number> => 16 * 1024,
-  play: async (instanceId: string, username: string, _online?: boolean, server?: string): Promise<void> => {
+  play: async (instanceId: string, username: string, online?: boolean, server?: string): Promise<void> => {
     if (mockRunning) throw new Error("A game is already running");
     devFail("play");
     const inst = mockInstances.find((i) => i.id === instanceId);
     if (!inst) throw new Error(`Instance ${instanceId} not found`);
+    if (inst.runtime === "rust" && !online) throw new Error("rust_needs_litoral_account: Rust instances require a Litoral account");
+    if (inst.runtime === "rust") {
+      const refusal = mockRust.startError();
+      if (refusal) {
+        await new Promise((r) => window.setTimeout(r, 600));
+        throw new Error(refusal);
+      }
+    }
     mockRunning = instanceId;
     if (server) pushLog(`[launcher] Joining ${server}`, "info");
     const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
     const prog = (phase: LaunchProgress["phase"], progress: number, message: string) =>
       mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message });
 
+    if (inst.runtime === "rust") {
+      // The Rust client has its own phases and log: no Java, no loader, no mods.
+      const stage = (phase: LaunchProgress["phase"], progress: number, message: string, st: string) =>
+        mockBus.emit<LaunchProgress>("launch-progress", { instanceId, phase, progress, message, stage: st });
+      pushLog(`[launcher] Preparing ${inst.name} (${inst.mcVersion}) with the Rust client`);
+      stage("verifying", 0, "Signing in", "rust-account");
+      const who = mockLitoralName() || username || "Player";
+      const failure = mockRust.exitReason();
+      at(300, () => pushLog(`[launcher] Signed in as ${who} (Litoral account)`));
+      at(500, () => stage("verifying", 0, "Verifying the Rust client", "rust-client"));
+      at(1200, () => {
+        const note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
+        pushLog(`[launcher] ${note}`);
+        stage("launching", 1, note, "rust-first-start");
+      });
+      at(1800, () => {
+        pushLog(`[launcher] Launching ${inst.name} (${inst.mcVersion}) with Litoral Rust Client`);
+        stage("running", 1, "Running", "rust-start");
+        const lan = Number(window.sessionStorage.getItem("mockLan"));
+        if (lan) at(1500, () => setMockLanPort(lan));
+        if (failure) {
+          // A client that dies: its own error lines, then the exit with a non-zero code.
+          const fail = mockRust.failureLines(failure);
+          fail.forEach((l, idx) => at(idx * 450, () => pushLog(l, "error")));
+          at(fail.length * 450 + 2000, () => {
+            const code = mockRust.exitCode(failure);
+            pushLog(`[launcher] Game exited with code ${code > 255 ? `0x${code.toString(16).toUpperCase()}` : code}`, "error");
+            mockRunning = null;
+            setMockLanPort(null);
+            mockBus.emit<GameExit>("game-exit", { instanceId, code, reason: failure });
+          });
+          return;
+        }
+        const lines: Array<[string, GameLog["level"]]> = [
+          ["wgpu: using adapter Vulkan (discrete GPU)", "info"],
+          ["Assets: 3112 files checked, 0 to download", "info"],
+          [`Connecting to ${server ?? "no server (main menu)"} as ${who}`, "info"],
+          ["Authenticated with the Litoral account server", "info"],
+          ["Joined the world", "info"],
+        ];
+        lines.forEach(([l, lv], idx) => at(idx * 450, () => pushLog(l, lv)));
+        at(5 * 450 + 20_000, () => {
+          pushLog("[launcher] Game exited with code 0");
+          mockRunning = null;
+          setMockLanPort(null);
+          mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
+        });
+      });
+      return;
+    }
     pushLog(`[launcher] Launching ${inst.name} (${inst.mcVersion}, ${inst.loader}) as ${username}`);
     prog("verifying", 0, "Verifying files");
     const installer = inst.loader === "forge" || inst.loader === "neoforge";
@@ -603,7 +694,8 @@ const mockBackend = {
       pushLog("[launcher] Game exited with code 0");
       mockRunning = null;
       setMockLanPort(null);
-      mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
+      const reason = inst.runtime === "rust" ? mockRust.exitReason() : undefined;
+      mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason } : { instanceId, code: 0 });
     });
   },
   killGame: async (): Promise<void> => {
@@ -620,6 +712,11 @@ const mockBackend = {
   importScan: (folder?: string) => mockImport.scan(folder),
   importPreview: (origin: string, path: string) => mockImport.preview(origin, path),
   importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
+  rustCatalog: (refresh?: boolean) => mockRust.catalog(refresh),
+  rustListVersions: (client: string) => mockRust.listVersions(client),
+  rustStatus: (client: string) => mockRust.status(client),
+  rustInstall: (client: string) => mockRust.install(client),
+  rustReinstall: (client: string) => mockRust.reinstall(client, mockRunning !== null && mockInstances.find((i) => i.id === mockRunning)?.rustClient === client),
   screenshotsList: (instanceId: string) => mockScreenshots.list(instanceId),
   screenshotThumbnail: (instanceId: string, name: string) => mockScreenshots.thumbnail(instanceId, name),
   screenshotImage: (instanceId: string, name: string) => mockScreenshots.image(instanceId, name),
@@ -1112,6 +1209,11 @@ const real = {
   importScan: (folder?: string) => tauriInvoke<ImportScan>("import_scan", { folder }),
   importPreview: (origin: string, path: string) => tauriInvoke<ImportPreview>("import_preview", { origin, path }),
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
+  rustCatalog: (refresh?: boolean) => tauriInvoke<RustCatalog>("rust_catalog", { refresh }),
+  rustListVersions: (client: string) => tauriInvoke<RustVersion[]>("rust_list_versions", { client }),
+  rustStatus: (client: string) => tauriInvoke<RustInstallStatus>("rust_status", { client }),
+  rustInstall: (client: string) => tauriInvoke<RustInstallStatus>("rust_install", { client }),
+  rustReinstall: (client: string) => tauriInvoke<RustInstallStatus>("rust_reinstall", { client }),
   screenshotsList: (instanceId: string) => tauriInvoke<Screenshot[]>("screenshots_list", { instanceId }),
   screenshotThumbnail: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_thumbnail", { instanceId, name }),
   screenshotImage: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_image", { instanceId, name }),
@@ -1549,6 +1651,20 @@ export const ipc = {
   importScan: wrap((folder?: string) => backend().importScan(folder)),
   importPreview: wrap((origin: string, path: string) => backend().importPreview(origin, path)),
   importRun: wrap((origin: string, path: string, name?: string) => backend().importRun(origin, path, name)),
+  /** Catalog of Rust clients. Never fails for lack of network (it falls back to the built-in list); `refresh` asks for a fresh copy now. */
+  rustCatalog: wrap((refresh?: boolean) => backend().rustCatalog(refresh)),
+  rustListVersions: wrap((client: string) => backend().rustListVersions(client)),
+  rustStatus: wrap((client: string) => backend().rustStatus(client)),
+  /** Pause and cancel are `ipc.installPause` / `ipc.installCancel`, like any other download. Progress: `onRustInstallProgress`. */
+  rustInstall: wrap((client: string) => backend().rustInstall(client)),
+  /**
+   * Installs the client again over a damaged copy (button "Reinstall client"). Same `onRustInstallProgress`
+   * events, pause and cancel as `rustInstall`. Resolves `{state:"installed"}`. Errors: `rust_client_in_use`
+   * (an instance using the client is running), `rust_install_busy`, plus the install errors. A failure leaves
+   * the old copy untouched.
+   */
+  rustReinstall: wrap((client: string) => backend().rustReinstall(client)),
+  onRustInstallProgress: (cb: (p: RustInstallProgress) => void) => listen<RustInstallProgress>("rust-install-progress", cb),
   screenshotsList: wrap((instanceId: string) => backend().screenshotsList(instanceId)),
   screenshotThumbnail: wrap((instanceId: string, name: string) => backend().screenshotThumbnail(instanceId, name)),
   screenshotImage: wrap((instanceId: string, name: string) => backend().screenshotImage(instanceId, name)),

@@ -141,6 +141,7 @@ impl LauncherCore {
         opts: ExportOptions,
         tx: Option<ProgressTx>,
     ) -> Result<ExportSummary> {
+        self.require_java_instance(instance_id, "exporting").await?;
         let inst = instance::get(&self.paths, instance_id).await?;
         let game_dir = self.paths.game_dir(instance_id)?;
         let tracked: ModsFile = read_state(&mods_json(&self.paths, instance_id)?).await;

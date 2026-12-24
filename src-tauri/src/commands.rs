@@ -23,7 +23,8 @@ pub async fn create_instance(app: AppHandle, data: NewInstance) -> CmdResult<Ins
     if data.name.trim().len() < 2 {
         return Err("Instance name must have at least 2 characters".into());
     }
-    if !(1024..=262_144).contains(&data.ram_mb) {
+    let rust = data.runtime == Some(crate::model::Runtime::Rust);
+    if !rust && !(1024..=262_144).contains(&data.ram_mb) {
         return Err("RAM must be between 1 GB and 256 GB".into());
     }
     bridge::create_instance(&app, data).await

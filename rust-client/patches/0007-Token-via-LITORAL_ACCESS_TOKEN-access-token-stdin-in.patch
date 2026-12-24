@@ -1,0 +1,206 @@
+From 5693b5ab7cf10ac03b849eb0dbafcc8c88719f9d Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 15:21:07 -0300
+Subject: [PATCH 7/9] Token via LITORAL_ACCESS_TOKEN / --access-token-stdin,
+ --install-only, clean exit code on Windows
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/args.rs | 57 ++++++++++++++++++++++++++++++++
+ pomme-client/src/lib.rs  | 70 +++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 126 insertions(+), 1 deletion(-)
+
+diff --git a/pomme-client/src/args.rs b/pomme-client/src/args.rs
+index 60af267..d7dbb95 100644
+--- a/pomme-client/src/args.rs
++++ b/pomme-client/src/args.rs
+@@ -25,6 +25,12 @@ pub struct LaunchArgs {
+     #[arg(long)]
+     pub access_token: Option<String>,
+ 
++    /// Reads the access token from the first line of standard input, so it
++    /// never shows in the process list. `LITORAL_ACCESS_TOKEN` in the
++    /// environment, when set, takes priority over this and `--access-token`.
++    #[arg(long)]
++    pub access_token_stdin: bool,
++
+     /// Yggdrasil (authlib-injector) API root of the account server the
+     /// account flags belong to, e.g. `https://host/yggdrasil/`. Makes a
+     /// release build take `--username/--uuid/--access-token` and send the
+@@ -42,6 +48,13 @@ pub struct LaunchArgs {
+     #[arg(long)]
+     pub no_update: bool,
+ 
++    /// Downloads the assets the version needs (and the native version's, which
++    /// older versions borrow from), prints `INSTALL <percent> <status>` lines
++    /// on stdout, and exits: 0 when everything is installed, 3 when a download
++    /// failed. No window, no GPU: a launcher runs this before the first start.
++    #[arg(long)]
++    pub install_only: bool,
++
+     #[arg(long)]
+     pub assets_dir: Option<String>,
+ 
+@@ -131,6 +144,28 @@ impl LaunchArgs {
+         })
+     }
+ 
++    /// Settles `access_token` from where a launcher can hand it over without
++    /// the command line (visible to every process of the user): the
++    /// `LITORAL_ACCESS_TOKEN` variable first, then the first line of `stdin`
++    /// with `--access-token-stdin`, then the `--access-token` flag.
++    pub fn resolve_access_token(
++        &mut self,
++        env_token: Option<String>,
++        stdin: &mut dyn std::io::BufRead,
++    ) {
++        let clean = |t: String| Some(t.trim().to_owned()).filter(|t| !t.is_empty());
++        if let Some(token) = env_token.and_then(clean) {
++            self.access_token = Some(token);
++        } else if self.access_token_stdin {
++            let mut line = String::new();
++            if stdin.read_line(&mut line).is_ok()
++                && let Some(token) = clean(line)
++            {
++                self.access_token = Some(token);
++            }
++        }
++    }
++
+     pub fn quick_play(&self) -> Option<crate::app::QuickPlay> {
+         self.quick_access_multiplayer
+             .clone()
+@@ -178,6 +213,28 @@ mod tests {
+         assert!(LaunchArgs::from_words("--no-such-flag").is_err());
+     }
+ 
++    #[test]
++    fn access_token_comes_from_env_then_stdin_then_flag() {
++        let parse = |words| LaunchArgs::from_words(words).unwrap();
++        let mut stdin = std::io::Cursor::new(b"from-stdin\nsecond\n".to_vec());
++
++        let mut args = parse("--access-token from-flag");
++        args.resolve_access_token(None, &mut stdin);
++        assert_eq!(args.access_token.as_deref(), Some("from-flag"));
++
++        let mut args = parse("--access-token from-flag --access-token-stdin");
++        args.resolve_access_token(None, &mut stdin);
++        assert_eq!(args.access_token.as_deref(), Some("from-stdin"));
++
++        let mut args = parse("--access-token from-flag --access-token-stdin");
++        args.resolve_access_token(Some(" from-env \n".into()), &mut stdin);
++        assert_eq!(args.access_token.as_deref(), Some("from-env"));
++
++        let mut args = parse("--access-token from-flag");
++        args.resolve_access_token(Some("  ".into()), &mut stdin);
++        assert_eq!(args.access_token.as_deref(), Some("from-flag"));
++    }
++
+     #[test]
+     fn window_size_defaults_each_side_to_vanilla() {
+         for (argv, size) in [
+diff --git a/pomme-client/src/lib.rs b/pomme-client/src/lib.rs
+index 6954126..3fef87e 100644
+--- a/pomme-client/src/lib.rs
++++ b/pomme-client/src/lib.rs
+@@ -85,7 +85,61 @@ pub struct Platform {
+     pub android_app: AndroidApp,
+ }
+ 
+-pub fn run(args: LaunchArgs, platform: Platform) {
++/// `--install-only`: installs what `version` needs, reporting on stdout.
++fn install_only(dirs: &dirs::DataDirs, version: &str, rt: &tokio::runtime::Runtime) -> i32 {
++    use std::io::Write;
++    let report = |p: pomme_install::Progress| {
++        let mut out = std::io::stdout().lock();
++        let _ = writeln!(
++            out,
++            "INSTALL {} {}",
++            (p.fraction() * 100.0) as u32,
++            p.status
++        );
++        let _ = out.flush();
++    };
++    for wanted in dirs.assets_wanted(version) {
++        if dirs.is_installed(&wanted) {
++            continue;
++        }
++        let result = rt.block_on(pomme_install::install(
++            net::http::client(),
++            &dirs.assets_dir,
++            &dirs.versions_dir,
++            &wanted,
++            &report,
++        ));
++        if let Err(reason) = result {
++            eprintln!("Download of Minecraft {wanted} failed: {reason}");
++            tracing::error!("Download of Minecraft {wanted} failed: {reason}");
++            return 3;
++        }
++    }
++    println!("INSTALL 100 done");
++    0
++}
++
++/// Ends the process without running DLL detach code, which crashes inside the
++/// Intel Vulkan driver on exit (0xC0000005) and would turn a clean quit into a
++/// crash exit code. Everything the client keeps has been flushed by then.
++#[cfg(windows)]
++fn exit_now(code: i32) -> ! {
++    {
++        #[link(name = "kernel32")]
++        unsafe extern "system" {
++            fn GetCurrentProcess() -> isize;
++            fn TerminateProcess(process: isize, exit_code: u32) -> i32;
++        }
++        // SAFETY: both are plain Win32 calls taking the pseudo handle of this
++        // process.
++        unsafe {
++            TerminateProcess(GetCurrentProcess(), code as u32);
++        }
++    }
++    std::process::exit(code)
++}
++
++pub fn run(mut args: LaunchArgs, platform: Platform) {
+     // mimalloc v3 holds freed memory for a second before returning it to the
+     // OS, so a chunk-load spike lingers; 10 ms (v2's default) returns it
+     // promptly without purging on every free. The bindings don't name
+@@ -118,6 +172,10 @@ pub fn run(args: LaunchArgs, platform: Platform) {
+         });
+     }
+ 
++    args.resolve_access_token(
++        std::env::var("LITORAL_ACCESS_TOKEN").ok(),
++        &mut std::io::stdin().lock(),
++    );
+     if let Err(e) = net::auth_server::init(args.auth_server.as_deref()) {
+         eprintln!("{e}");
+         std::process::exit(2);
+@@ -193,6 +251,12 @@ pub fn run(args: LaunchArgs, platform: Platform) {
+         crate::net::chat_security::ProfileKeyServices::prefetch();
+     }
+ 
++    if args.install_only {
++        let code = install_only(&data_dirs, version, &rt);
++        drop(_guard);
++        std::process::exit(code);
++    }
++
+     let quick_play = args.quick_play().or_else(|| {
+         args.chunk_bench.map(|_| {
+             app::QuickPlay::Singleplayer(benchmark::bench_world(&data_dirs.game_dir, version))
+@@ -287,6 +351,10 @@ pub fn run(args: LaunchArgs, platform: Platform) {
+     // kept; then waited for, the window already gone.
+     drop(app);
+     crate::renderer::distant::worker::wait_for_stopped(std::time::Duration::from_secs(30));
++    drop(_guard);
++    #[cfg(windows)]
++    exit_now(code.unwrap_or(0));
++    #[cfg(not(windows))]
+     if let Some(code) = code {
+         std::process::exit(code);
+     }
+-- 
+2.56.0.windows.4
+

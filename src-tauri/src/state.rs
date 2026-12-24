@@ -29,6 +29,10 @@ pub struct AppState {
     pub game: Mutex<Option<RunningGame>>,
     /// Set by `kill_game` so the exit is reported as user-initiated (code null).
     pub killed: AtomicBool,
+    /// Why the Rust client of the last run ended badly (stable code), taken by `game-exit`.
+    pub exit_reason: Mutex<Option<String>>,
+    /// A Rust client is being downloaded.
+    pub rust_installing: AtomicBool,
     /// Global Java / JVM settings pushed by the UI, applied to the instance at launch.
     pub settings: Mutex<GameSettings>,
     /// Tunnel program and caches behind the in-game invites mod.

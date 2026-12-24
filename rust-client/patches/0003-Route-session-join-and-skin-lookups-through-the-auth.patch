@@ -1,0 +1,72 @@
+From 162805ddb055e7ed04a668d233771a6ff3590a1d Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 12:45:57 -0300
+Subject: [PATCH 3/9] Route session join and skin lookups through the auth
+ server
+
+---
+ pomme-client/src/net/session.rs |  5 ++++-
+ pomme-client/src/player/skin.rs | 17 +++++++++++++----
+ 2 files changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/pomme-client/src/net/session.rs b/pomme-client/src/net/session.rs
+index aad2fc2..02a5001 100644
+--- a/pomme-client/src/net/session.rs
++++ b/pomme-client/src/net/session.rs
+@@ -36,7 +36,10 @@ pub fn server_hash(server_id: &str, shared_secret: &[u8], public_key: &[u8]) ->
+ /// POSTs the join to the session server; `Err` holds a readable reason.
+ pub async fn join(access_token: &str, uuid: &uuid::Uuid, server_hash: &str) -> Result<(), String> {
+     let response = super::http::client()
+-        .post("https://sessionserver.mojang.com/session/minecraft/join")
++        .post(format!(
++            "{}/session/minecraft/join",
++            super::auth_server::session_base()
++        ))
+         .json(&serde_json::json!({
+             "accessToken": access_token,
+             "selectedProfile": uuid.simple().to_string(),
+diff --git a/pomme-client/src/player/skin.rs b/pomme-client/src/player/skin.rs
+index 5a7fa54..a710754 100644
+--- a/pomme-client/src/player/skin.rs
++++ b/pomme-client/src/player/skin.rs
+@@ -22,8 +22,11 @@ pub(crate) async fn fetch_skin_texture_by_name(name: &str) -> Result<SkinData, S
+     if !super::valid_player_name(name) {
+         return Err(format!("invalid player name {name:?}"));
+     }
+-    let mut url = reqwest::Url::parse("https://api.mojang.com/users/profiles/minecraft/")
+-        .map_err(|e| e.to_string())?;
++    let mut url = reqwest::Url::parse(&format!(
++        "{}/users/profiles/minecraft/",
++        crate::net::auth_server::api_base()
++    ))
++    .map_err(|e| e.to_string())?;
+     url.path_segments_mut()
+         .map_err(|()| "profile url cannot take a path".to_owned())?
+         .pop_if_empty()
+@@ -66,7 +69,10 @@ pub(crate) async fn fetch_skin_texture(uuid: &str) -> Result<SkinData, String> {
+         value: String,
+     }
+ 
+-    let url = format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}");
++    let url = format!(
++        "{}/session/minecraft/profile/{uuid}",
++        crate::net::auth_server::session_base()
++    );
+     let profile: SessionProfile = fetch_profile(url, uuid).await?;
+ 
+     let value = &profile
+@@ -188,7 +194,10 @@ fn is_allowed_texture_url(url: &str) -> bool {
+     // leaves no host.
+     let port_ok = port.is_empty()
+         || (port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<i32>().is_ok());
+-    matches!(scheme, "http" | "https") && host == HOST && port_ok
++    // Litoral patch: the active auth server also hosts its players' textures.
++    let host_ok =
++        host == HOST || crate::net::auth_server::texture_host().is_some_and(|own| own == host);
++    matches!(scheme, "http" | "https") && host_ok && port_ok
+ }
+ 
+ async fn fetch_skin_image(skin_url: &str) -> Result<(Vec<u8>, u32, u32), String> {
+-- 
+2.56.0.windows.4
+
