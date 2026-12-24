@@ -10,6 +10,7 @@ import type { RustClientInfo, RustInstallStatus, RustVersion } from "../../lib/t
 import { ExternalLink } from "../cf/ExternalLink";
 import { Button, Field, radioKeys } from "../glass/Glass";
 import { AlertIcon, CheckIcon, DownloadIcon } from "../glass/Icons";
+import { RustReinstall } from "./RustReinstall";
 import { DownloadControls, DownloadStatus } from "../glass/DownloadStatus";
 
 /* ------------------------------------------------------------------ */
@@ -265,7 +266,7 @@ function ClientBox({ client, installed, tag, onChanged }: { client: RustClientIn
   useEffect(() => { if (ask) askRef.current?.scrollIntoView({ block: "nearest" }); }, [ask]);
 
   const jobTitle = rustJobTitle(language === "es");
-  const running = job?.title === jobTitle;
+  const running = !installed && job?.title === jobTitle;
   const waiting = !running && queued.some((q) => q.title === jobTitle);
   const origin = originOf(client);
   const hash = shortHash(client.sha256);
@@ -299,6 +300,8 @@ function ClientBox({ client, installed, tag, onChanged }: { client: RustClientIn
           <span className="rt-state">{t("Not installed", "No instalado")}{size ? ` \u00b7 ${size}` : ""}</span>
         )}
       </div>
+
+      {installed && <RustReinstall client={client.id} onDone={onChanged} />}
 
       {!installed && !running && !waiting && !ask && !err && (
         <>

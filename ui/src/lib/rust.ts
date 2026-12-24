@@ -129,7 +129,7 @@ export function rustBlockReason(
 }
 
 /** What the player can do after a Rust client ended badly. */
-export type ExitFix = "log" | "vcredist" | "vulkan" | "retry";
+export type ExitFix = "log" | "vcredist" | "vulkan" | "retry" | "reinstall";
 
 export interface RustExitAdvice {
   code: string;
@@ -139,7 +139,11 @@ export interface RustExitAdvice {
 
 const EXITS: Record<string, ExitFix[]> = {
   rust_no_vulkan: ["retry", "vulkan", "log"],
-  rust_missing_library: ["retry", "vcredist", "log"],
+  rust_missing_library: ["reinstall", "vcredist", "log"],
+  rust_missing_binary: ["reinstall", "retry", "log"],
+  rust_hash_mismatch: ["reinstall", "retry", "log"],
+  rust_zip_unsafe: ["reinstall", "retry", "log"],
+  rust_spawn_failed: ["reinstall", "log"],
   rust_early_exit: ["log", "retry"],
   rust_crashed: ["log", "retry"],
 };
@@ -152,6 +156,7 @@ export function rustExitAdvice(reason: string | undefined | null): RustExitAdvic
 
 export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
   log: ["Game log", "Registro"],
+  reinstall: ["Reinstall client", "Reinstalar cliente"],
   vulkan: ["Update the graphics driver", "Actualizar el driver de video"],
   vcredist: ["Get the Visual C++ runtime", "Obtener el runtime de Visual C++"],
   retry: ["Try again", "Reintentar"],

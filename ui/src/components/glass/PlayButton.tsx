@@ -6,6 +6,7 @@ import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
 import { codeText } from "../../lib/errorText";
 import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
+import { RustReinstall } from "../instances/RustReinstall";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
@@ -93,7 +94,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
             <i /> <span className="clamp4" title={status}>{status}</span>
           </p>
           <div className="play-fail-links">
-            {advice.fixes.map((f) => f === "log" ? (
+            {advice.fixes.filter((f) => f !== "reinstall").map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
             ) : f === "vcredist" || f === "vulkan" ? (
               <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : VULKAN_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
@@ -101,6 +102,9 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
               <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
             ))}
           </div>
+          {advice.fixes.includes("reinstall") && inst?.rustClient && (
+            <RustReinstall client={inst.rustClient} className="play-reinstall" asLink />
+          )}
         </div>
       ) : failed ? (
         <div className="play-fail" role="alert">
