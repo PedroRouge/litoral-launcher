@@ -1,14 +1,15 @@
 /** Moving a version from one PC to the others, one chunk at a time. */
 import type { AuthUser } from "../auth";
 import { filesEnabled, getObject, putObject, WORLDS_BUCKET } from "../chat/storage";
+import { settings } from "../settings";
 import { ApiError, type Env, json, now, rateLimit, readJson, sha256Hex } from "../util";
 import { memberOf, type Shared } from "./access";
 import { requireLock } from "./lease";
 import { collectDelivered, drop, holdings, objectPath, stored } from "./mailbox";
-import { CHUNK_MAX_BYTES, chunksOf, isHash, type Manifest, MANIFEST_MAX_CHARS, parseManifest, sum, WORLD_MAX_BYTES } from "./manifest";
+import { CHUNK_MAX_BYTES, chunksOf, isHash, type Manifest, MANIFEST_MAX_CHARS, parseManifest, sum } from "./manifest";
 
 /** Waiting files of every shared server together. */
-const WORLDS_TOTAL_BYTES = 500 * 1024 * 1024;
+export const WORLDS_TOTAL_BYTES = 500 * 1024 * 1024;
 /** Chat files and waiting files together: the free plan holds 1 GB, shared with another project. */
 const STORAGE_TOTAL_BYTES = 850 * 1024 * 1024;
 /** Downloads of shared servers per month, out of 5 GB shared with everything else. */
@@ -35,6 +36,11 @@ async function checkRoom(env: Env, extra: number): Promise<void> {
   }
 }
 
+async function checkSize(env: Env, size: number): Promise<void> {
+  const max = (await settings(env)).limits.maxWorldBytes;
+  if (size > max) throw new ApiError(413, "world_too_big", `This server is larger than the sharing limit (${Math.floor(max / (1024 * 1024))} MB compressed).`);
+}
+
 /**
  * Counts the space before the bytes are sent, in one statement, so parallel uploads cannot all see
  * the same free room. Returns whether this call created the row.
@@ -51,7 +57,7 @@ async function reserve(env: Env, id: string, hash: string, size: number): Promis
      ON CONFLICT (shared_id, hash) DO UPDATE SET created_at = excluded.created_at`,
   )
     // Per server: room for the pending version plus the one replacing it.
-    .bind(id, hash, size, now(), WORLDS_TOTAL_BYTES, STORAGE_TOTAL_BYTES, WORLD_MAX_BYTES * 1.5)
+    .bind(id, hash, size, now(), WORLDS_TOTAL_BYTES, STORAGE_TOTAL_BYTES, (await settings(env)).limits.maxWorldBytes * 1.5)
     .run();
   if (!r.meta.changes) throw new ApiError(507, "storage_full", "There is no room in the shared space right now.");
   return true;
@@ -86,7 +92,7 @@ export async function plan(req: Request, env: Env, user: AuthUser, id: string): 
   const body = await readJson(req, MANIFEST_MAX_CHARS);
   requireLock(s, user, body.token);
   const next = chunksOf(parseManifest(body.manifest));
-  if (sum(next.values()) > WORLD_MAX_BYTES) throw new ApiError(413, "world_too_big", "This server is larger than the sharing limit (300 MB compressed).");
+  await checkSize(env, sum(next.values()));
   const inStorage = await stored(env, id);
   const others = (await holdings(env, id)).filter((m) => m.userId !== user.id);
   const missing = [...next.keys()].filter((h) => !inStorage.has(h) && others.some((m) => !m.have.has(h)));
@@ -151,7 +157,7 @@ export async function commit(req: Request, env: Env, user: AuthUser, id: string)
   const m = parseManifest(body.manifest);
   const next = chunksOf(m);
   const size = sum(next.values());
-  if (size > WORLD_MAX_BYTES) throw new ApiError(413, "world_too_big", "This server is larger than the sharing limit (300 MB compressed).");
+  await checkSize(env, size);
   const inStorage = await stored(env, id);
   const others = (await holdings(env, id)).filter((x) => x.userId !== user.id);
   if ([...next.keys()].some((h) => !inStorage.has(h) && others.some((x) => !x.have.has(h)))) {

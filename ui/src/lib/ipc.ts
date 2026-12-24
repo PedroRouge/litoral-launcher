@@ -9,6 +9,8 @@ import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgr
 import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
+import { mockFlags, mockNews, mockRefusal, mockStatus } from "./mockServer";
+import { refusalText, serverStore } from "./server";
 import { mockCalls } from "./mockCalls";
 import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
@@ -130,7 +132,8 @@ export function toAppError(e: unknown): AppError {
   if (m) {
     const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
     if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
-    return new AppError(COPY[m[1]!] ?? m[2]!, m[1]!);
+    const es = window.localStorage.getItem("mcl.language.v1") === "es";
+    return new AppError(refusalText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!);
   }
   return new AppError(raw, null);
 }
@@ -382,7 +385,13 @@ let mockFriends: FriendsState = {
   outgoing: [{ id: 42, username: "Mateo", createdAt: Math.floor(Date.now() / 1000) - 3600 }],
 };
 
-let mockServers: ServerInfo[] = [];
+/** Browser review: `sessionStorage.mockKeeper = "resumed" | "lost"` starts with a server that kept running. */
+function seedMockServers(): ServerInfo[] {
+  const seed = import.meta.env.DEV && typeof window !== "undefined" ? window.sessionStorage.getItem("mockKeeper") : null;
+  if (seed !== "resumed" && seed !== "lost") return [];
+  return [{ id: "srv-kept", name: "Amigos", mcVersion: "1.21.1", ramMb: 4096, port: 25565, litoralOnly: true, maxPlayers: 20, status: "running", address: null, backupHours: 3, loader: "vanilla", skippedMods: [], sourceInstanceId: null, pendingMods: [], autoRestart: true, resumed: true, consoleLost: seed === "lost" }];
+}
+let mockServers: ServerInfo[] = seedMockServers();
 let mockSpanish = false;
 const mockBackups: WorldBackup[] = [
   { id: "1700000000000", world: "Mi mundo", reason: "auto", created: 1700000000, size: 21_300_000 },
@@ -558,8 +567,9 @@ const mockBackend = {
   setBackgroundPrefs: async (_closeToTray: boolean, _notify: boolean, language: string): Promise<void> => {
     mockSpanish = language === "es";
   },
-  serversStopForUpdate: async (): Promise<void> => {
-    for (const s of mockServers.filter((x) => x.status !== "stopped")) await mockBackendServerStop(s.id);
+  serversPrepareUpdate: async (): Promise<number> => {
+    devFail("serversPrepareUpdate");
+    return mockServers.filter((x) => x.status !== "stopped").length;
   },
   serverStats: async (id: string): Promise<ServerStats> => {
     devFail("server_stats");
@@ -668,7 +678,10 @@ const mockBackend = {
       if (s.autoRestart) setTimeout(() => s.status === "restarting" && set("running"), 4000);
     }
   },
-  serverLogs: async (_id: string): Promise<ServerLog[]> => [],
+  serverLogs: async (id: string): Promise<ServerLog[]> =>
+    mockServers.some((x) => x.id === id && x.resumed && !x.consoleLost && x.status === "running")
+      ? [{ serverId: id, line: "[Server thread/INFO]: Done (8.2s)! For help, type \"help\"", level: "info", ts: Date.now() }]
+      : [],
   serverShare: async (id: string): Promise<string> => {
     mockRejectedKey();
     const s = mockServers.find((x) => x.id === id);
@@ -712,6 +725,7 @@ const mockBackend = {
   },
   friendsList: async (): Promise<FriendsState | null> => {
     if (!window.sessionStorage.getItem("mockLitoral")) return null;
+    mockRefusal();
     await new Promise((r) => setTimeout(r, 250));
     return mockFriends;
   },
@@ -801,6 +815,7 @@ const mockBackend = {
   litoralLogin: async (server: string, username: string, password: string): Promise<LitoralAccount> => {
     await new Promise((r) => window.setTimeout(r, 700));
     devFail("litoral_login");
+    if (username.trim().toLowerCase() === "banned") throw new Error("account_banned: This account is banned. Reason: Repeated insults");
     if (!server.trim()) throw new Error("invalid: enter the account server address");
     if (/^http:\/\/(?!localhost|127\.)/i.test(server.trim())) throw new Error("invalid: the account server must use https");
     if (password.length < 8 || username.trim().toLowerCase() === "wrong") throw new Error("auth_bad_credentials: wrong username or password");
@@ -864,6 +879,15 @@ const mockBackend = {
   serverBackupDelete: mockUpdates.serverBackupDelete,
   ...mockChat,
   ...mockCommunities,
+  chatInbox: async () => {
+    if (window.sessionStorage.getItem("mockLitoral")) mockRefusal();
+    return { ...(await mockCommunities.chatInbox()), server: mockStatus(), passwordResetAt: mockFlags().includes("reset") ? Math.floor(Date.now() / 1000) - 3600 : null };
+  },
+  litoralPublic: async (_server: string, what: "status" | "news"): Promise<unknown> => {
+    await mockDelay(what === "news" ? 500 : 150);
+    if (mockFlags().includes("offline")) throw new Error("auth_server: could not reach the server");
+    return what === "news" ? mockNews() : mockStatus();
+  },
   sharePreview: async (_instanceId: string): Promise<RecipeBuild> => ({
     recipe: { name: "Mi pack", mcVersion: "1.21.1", loader: "fabric", loaderVersion: null, mods: [{ source: "modrinth", kind: "mods", id: "AANobbMI", file: "v1", name: "Sodium" }] },
     untracked: 1,
@@ -1008,7 +1032,7 @@ const real = {
   serverList: () => tauriInvoke<ServerInfo[]>("server_list"),
   serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
-  serversStopForUpdate: () => tauriInvoke<void>("servers_stop_for_update"),
+  serversPrepareUpdate: () => tauriInvoke<number>("servers_prepare_update"),
   serverSetAutoRestart: (id: string, enabled: boolean) => tauriInvoke<void>("server_set_auto_restart", { id, enabled }),
   serverStats: (id: string) => tauriInvoke<ServerStats>("server_stats", { id }),
   serverPlayerAction: (id: string, action: PlayerAction, name: string) => tauriInvoke<void>("server_player_action", { id, action, name }),
@@ -1080,6 +1104,7 @@ const real = {
   chatFile: (id: number) => tauriInvoke<ArrayBuffer>("chat_file", { id }),
   chatFileSave: (id: number, name: string) => tauriInvoke<boolean>("chat_file_save", { id, name }),
   chatInbox: () => tauriInvoke<Inbox>("chat_inbox"),
+  litoralPublic: (server: string, what: "status" | "news") => tauriInvoke<unknown>("litoral_public", { server, what }),
   communityDetail: (id: number) => tauriInvoke<CommunityDetail>("community_detail", { id }),
   communityMessages: (channelId: number, after: number) => tauriInvoke<ChannelPage>("community_messages", { channelId, after }),
   communityAction: (action: CommunityAction) => tauriInvoke<CommunityResult>("community_action", { action }),
@@ -1148,12 +1173,16 @@ let inFlight = 0;
 /** Commands still waiting for an answer: freeing the window now would lose it. */
 export const ipcPending = (): number => inFlight;
 
+const signingIn = (server: string, username: string, password: string) => backend().litoralLogin(server, username, password);
 const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
   async (...a: A): Promise<R> => {
     inFlight += 1;
     try {
       return await fn(...a);
     } catch (e) {
+      const coded = /^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(e instanceof Error ? e.message : String(e));
+      // Signing in may be about another account, so it only shows its own error.
+      if (coded && (fn as unknown) !== signingIn) serverStore.failed(coded[1]!, coded[2]!);
       throw toAppError(e);
     } finally {
       inFlight -= 1;
@@ -1225,7 +1254,7 @@ export const ipc = {
   backupDelete: wrap((id: string, backup: string) => backend().backupDelete(id, backup)),
   serverList: wrap(() => backend().serverList()),
   setBackgroundPrefs: wrap((closeToTray: boolean, notify: boolean, language: string) => backend().setBackgroundPrefs(closeToTray, notify, language)),
-  serversStopForUpdate: wrap(() => backend().serversStopForUpdate()),
+  serversPrepareUpdate: wrap(() => backend().serversPrepareUpdate()),
   serverSetAutoRestart: wrap((id: string, enabled: boolean) => backend().serverSetAutoRestart(id, enabled)),
   serverStats: wrap((id: string) => backend().serverStats(id)),
   serverPlayerAction: wrap((id: string, action: PlayerAction, name: string) => backend().serverPlayerAction(id, action, name)),
@@ -1279,7 +1308,9 @@ export const ipc = {
   gameInviteSend: wrap((username: string, address: string, world: string | null) => backend().gameInviteSend(username, address, world)),
   gameInviteDismiss: wrap((id: number) => backend().gameInviteDismiss(id)),
   /** `server` can be just a domain. The password is sent once and never stored. */
-  litoralLogin: wrap((server: string, username: string, password: string) => backend().litoralLogin(server, username, password)),
+  litoralLogin: wrap(signingIn),
+  /** Status or news of the account server; no session needed. */
+  litoralPublic: wrap((server: string, what: "status" | "news") => backend().litoralPublic(server, what)),
   litoralLogout: wrap(() => backend().litoralLogout()),
   mrSearch: wrap((p: CfSearchParams) => backend().mrSearch(p)),
   mrListVersions: wrap((project: string, mcVersion?: string, loader?: Loader) => backend().mrListVersions(project, mcVersion, loader)),

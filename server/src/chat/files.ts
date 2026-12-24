@@ -2,16 +2,17 @@ import type { AuthUser } from "../auth";
 import { channelFor } from "../communities/access";
 import { channelReplyTo } from "../communities/messages";
 import { ApiError, type Env, json, now, parseUsername, rateLimit } from "../util";
-import { areFriends, friendOf, KEEP_SECONDS, parseClientId, parseReplyTo, stripControls, TEXT_MAX } from "./common";
-import { detectType, MAX_FILE_BYTES, safeName } from "./filetypes";
+import { areFriends, friendOf, hiddenUpTo, KEEP_SECONDS, parseClientId, parseReplyTo, stripControls, TEXT_MAX } from "./common";
+import { detectType, safeName } from "./filetypes";
+import { settings } from "../settings";
 import { filesEnabled, getObject, putObject, removeObjects } from "./storage";
 
 /** What one account may keep stored at once; files expire after 30 days. */
 export const USER_QUOTA_BYTES = 200 * 1024 * 1024;
 /** Supabase's free plan holds 1 GB; stop before reaching it. */
-const TOTAL_LIMIT_BYTES = 900 * 1024 * 1024;
+export const TOTAL_LIMIT_BYTES = 900 * 1024 * 1024;
 
-const tooLarge = () => new ApiError(413, "too_large", "Files can be up to 10 MB.");
+const tooLarge = (max: number) => new ApiError(413, "too_large", `Files can be up to ${Math.floor(max / (1024 * 1024))} MB.`);
 
 const headerText = (req: Request, name: string): string => {
   try {
@@ -36,7 +37,7 @@ interface Destination {
 export async function upload(req: Request, env: Env, user: AuthUser, url: URL): Promise<Response> {
   return store(req, env, user, url, async () => {
     const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
-    const replyTo = await parseReplyTo(env, user.id, other.id, url.searchParams.get("replyTo"));
+    const replyTo = await parseReplyTo(env, user, other.id, url.searchParams.get("replyTo"));
     return {
       peerId: other.id,
       channelId: null,
@@ -76,13 +77,14 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
   // A retry of a file that did arrive stores nothing again.
   const saved = clientId && url.searchParams.get("retry") === "1" ? await to.saved(clientId) : null;
   if (saved) return json({ ok: true, id: saved.id }, 201);
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) throw tooLarge();
+  const max = (await settings(env)).limits.maxFileBytes;
+  if (Number(req.headers.get("content-length") ?? 0) > max) throw tooLarge(max);
   const caption = stripControls(headerText(req, "x-caption"));
   if (caption.length > TEXT_MAX) throw new ApiError(400, "bad_message", `Message must be 1-${TEXT_MAX} characters.`);
   const duration = Math.round(Number(url.searchParams.get("durationMs") ?? 0));
 
   const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > MAX_FILE_BYTES) throw tooLarge();
+  if (bytes.length > max) throw tooLarge(max);
   if (!bytes.length) throw new ApiError(400, "empty_file", "That file is empty.");
   const type = detectType(req.headers.get("content-type"), bytes);
   const name = safeName(headerText(req, "x-file-name"), type);
@@ -108,9 +110,9 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
 
 /** The bytes, streamed through the Worker, only to the two people of that conversation while they are friends. */
 export async function download(env: Env, user: AuthUser, id: number): Promise<Response> {
-  const row = await env.DB.prepare("SELECT owner_id AS owner, peer_id AS peer, channel_id AS channel, path, name, mime FROM attachments WHERE id = ?")
+  const row = await env.DB.prepare("SELECT owner_id AS owner, peer_id AS peer, channel_id AS channel, path, name, mime, created_at AS createdAt FROM attachments WHERE id = ?")
     .bind(id)
-    .first<{ owner: number; peer: number; channel: number | null; path: string; name: string; mime: string }>();
+    .first<{ owner: number; peer: number; channel: number | null; path: string; name: string; mime: string; createdAt: number }>();
   const unavailable = () => new ApiError(404, "file_gone", "That file is no longer available.");
   // Someone else's file answers exactly like one that does not exist.
   if (!row) throw unavailable();
@@ -120,6 +122,7 @@ export async function download(env: Env, user: AuthUser, id: number): Promise<Re
     });
   } else {
     if (row.owner !== user.id && row.peer !== user.id) throw unavailable();
+    if (row.createdAt <= hiddenUpTo(user)) throw unavailable();
     if (!(await areFriends(env, row.owner, row.peer))) throw new ApiError(403, "not_friends", "You can only message your friends.");
   }
   if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");

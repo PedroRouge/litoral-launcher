@@ -6,9 +6,10 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::error::{Error, Result};
+use crate::keeper::ProcessId;
 use crate::paths::Paths;
 use crate::util::now_ms;
 
@@ -49,23 +50,41 @@ async fn purge(trash: &Path) {
     }
 }
 
-/// Kills Java processes that run inside `dir` or carry `marker`, and waits for them
-/// to exit. Returns how many there were. Blocking.
-pub fn kill_java(dir: &Path, marker: &str) -> usize {
-    let mut sys = System::new();
+/// Java processes that run inside `dir` or carry `marker`. Blocking.
+fn scan(sys: &mut System, dir: &Path, marker: &str) -> Vec<Pid> {
     let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_cwd(UpdateKind::Always);
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
     let wanted = dir.canonicalize().ok();
+    sys.processes()
+        .iter()
+        .filter(|(_, p)| p.name().to_string_lossy().to_ascii_lowercase().starts_with("java"))
+        .filter(|(_, p)| {
+            let marked = p.cmd().iter().any(|a| a.to_str() == Some(marker));
+            marked || (wanted.is_some() && p.cwd().and_then(|c| c.canonicalize().ok()) == wanted)
+        })
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
+/// The Java processes of a server, identified so they can be followed. Blocking.
+pub fn find_java(dir: &Path, marker: &str) -> Vec<ProcessId> {
+    let mut sys = System::new();
+    scan(&mut sys, dir, marker)
+        .into_iter()
+        .filter_map(|pid| sys.process(pid).map(|p| ProcessId { pid: pid.as_u32(), started: p.start_time() }))
+        .collect()
+}
+
+/// Kills the Java processes of a server and waits for them to exit. Returns how many there were. Blocking.
+pub fn kill_java(dir: &Path, marker: &str) -> usize {
+    let mut sys = System::new();
     let mut found = 0;
-    for p in sys.processes().values() {
-        if !p.name().to_string_lossy().to_ascii_lowercase().starts_with("java") {
-            continue;
-        }
-        let marked = p.cmd().iter().any(|a| a.to_str() == Some(marker));
-        let inside = wanted.is_some() && p.cwd().and_then(|c| c.canonicalize().ok()) == wanted;
-        if (marked || inside) && p.kill() {
-            found += 1;
-            p.wait();
+    for pid in scan(&mut sys, dir, marker) {
+        if let Some(p) = sys.process(pid) {
+            if p.kill() {
+                found += 1;
+                p.wait();
+            }
         }
     }
     found

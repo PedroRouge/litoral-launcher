@@ -106,7 +106,7 @@ export async function remove(env: Env, user: AuthUser, username: string): Promis
   return json({ ok: true });
 }
 
-export async function setPresence(req: Request, env: Env, user: AuthUser): Promise<Response> {
+export async function setPresence(req: Request, env: Env, user: AuthUser, server: object): Promise<Response> {
   const body = await readJson(req, PRESENCE_MAX_BYTES);
   const status = body.status ?? "online";
   if (status !== "online" && status !== "away" && status !== "invisible") throw new ApiError(400, "bad_status", "status must be online, away or invisible.");
@@ -126,7 +126,7 @@ export async function setPresence(req: Request, env: Env, user: AuthUser): Promi
         ).bind(user.id, join.address, join.manifest, t)
       : env.DB.prepare("DELETE FROM presence_join WHERE user_id = ?").bind(user.id),
   ]);
-  return json({ ok: true });
+  return json({ ok: true, server });
 }
 
 /** How to join a friend who is hosting. Only accepted friends ever see the address or the mod list. */

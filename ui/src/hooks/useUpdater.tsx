@@ -4,12 +4,15 @@ import { ipc, toAppError } from "../lib/ipc";
 import { appVersion, checkForUpdate } from "../lib/updater";
 import type { UpdateHandle, UpdateInfo } from "../lib/updater";
 import { useLauncher } from "./useLauncher";
+import { tx, useLanguage } from "../lib/language";
 
 /** First check right after start (the window is already up); then every 6 hours and when you come back to it. */
 const FIRST_CHECK_DELAY_MS = 2_000;
 /** Coming back to the window re-checks when the last answer is older than this. */
 const STALE_AFTER_MS = 30 * 60 * 1000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Time to read that the server stays on before the launcher closes to update. */
+const NOTICE_MS = 2_500;
 
 export type UpdateState =
   | { kind: "idle" }
@@ -21,7 +24,8 @@ export type UpdateState =
   /** `progress` is 0..1, or null when the size is unknown. */
   | { kind: "downloading"; info: UpdateInfo; progress: number | null }
   | { kind: "ready"; info: UpdateInfo }
-  | { kind: "restarting"; info: UpdateInfo }
+  /** `kept` counts the hosted servers that stay on meanwhile. */
+  | { kind: "restarting"; info: UpdateInfo; kept: number }
   | { kind: "error"; info: UpdateInfo; stage: "download" | "install"; message: string };
 
 interface UpdaterCtx {
@@ -47,7 +51,8 @@ export function useUpdater(): UpdaterCtx {
 }
 
 export function UpdaterProvider({ children }: { children: ReactNode }) {
-  const { settings, launch, notify } = useLauncher();
+  const { settings, launch } = useLauncher();
+  const { language } = useLanguage();
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
   const [currentVersion, setCurrentVersion] = useState("");
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -126,17 +131,31 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     const handle = handleRef.current;
     if (!handle || busyRef.current || gameRef.current) return;
     busyRef.current = true;
-    setState({ kind: "restarting", info: handle.info });
-    // Installing closes the app: hosted servers save and stop first, or nothing is installed.
-    ipc.serversStopForUpdate()
-      .then(() => handle.installAndRestart())
+    setDismissed(null);
+    setState({ kind: "restarting", info: handle.info, kept: 0 });
+    // Installing closes the app; hosted servers keep running and are picked up again on the way back.
+    ipc.serversPrepareUpdate()
+      .then(async (kept) => {
+        if (kept > 0) {
+          setState({ kind: "restarting", info: handle.info, kept });
+          await new Promise((done) => window.setTimeout(done, NOTICE_MS));
+        }
+        await handle.installAndRestart();
+      })
       .catch((e: unknown) => {
         busyRef.current = false;
-        const { message } = toAppError(e);
-        setState({ kind: "error", info: handle.info, stage: "install", message });
-        notify(message, "err");
+        const { code, message } = toAppError(e);
+        // The notice card shows this and offers to try again.
+        setState({
+          kind: "error",
+          info: handle.info,
+          stage: "install",
+          message: code === "server_busy"
+            ? tx(language, "A server is still starting, stopping or saving. Wait for it to finish and try again.", "Un servidor todavía está iniciando, deteniéndose o guardando el mundo. Esperá a que termine y reintentá.")
+            : message,
+        });
       });
-  }, [notify]);
+  }, [language]);
 
   const retry = useCallback(() => {
     const s = stateRef.current;
@@ -148,6 +167,11 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const dismissNotice = useCallback(() => {
     const s = stateRef.current;
     if (s.kind === "ready" || s.kind === "available") setDismissed(s.info.version);
+    // Closing a failed install leaves the update downloaded, for later.
+    if (s.kind === "error" && s.stage === "install") {
+      setDismissed(s.info.version);
+      setState({ kind: "ready", info: s.info });
+    }
   }, []);
 
   /* Background schedule: first check after 8 s, then every 6 h. */
@@ -179,7 +203,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [runCheck]);
 
   const noticeVisible =
-    (state.kind === "ready" || state.kind === "available") && dismissed !== state.info.version;
+    (state.kind === "ready" || state.kind === "available" || (state.kind === "error" && state.stage === "install")) && dismissed !== state.info.version;
 
   const value = useMemo<UpdaterCtx>(
     () => ({ state, currentVersion, gameRunning, noticeVisible, check, download, restart, retry, dismissNotice }),

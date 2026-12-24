@@ -19,14 +19,14 @@ let admin = "";
 async function user(name: string, first = false): Promise<string> {
   let invite = "setup-secret-123";
   if (!first) invite = (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0];
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   if (first) admin = r.body.token;
   return r.body.token;
 }
 async function befriend(a: string, b: string, aName: string, bName: string) {
-  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName } });
-  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName } });
+  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
+  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName, over13: true } });
 }
 
 const mod = { source: "modrinth", kind: "mods", id: "AANobbMI", file: "tFw0iWAk", name: "Sodium", fileName: "sodium.jar", sha1: "a".repeat(40), modId: "sodium" };
@@ -40,7 +40,7 @@ describe("joining a friend", () => {
     const beto = await user("beto");
     const eve = await user("eve");
     await befriend(ana, beto, "ana", "beto");
-    await api("POST", "/v1/friends/requests", { token: eve, body: { username: "ana" } });
+    await api("POST", "/v1/friends/requests", { token: eve, body: { username: "ana", over13: true } });
 
     expect((await host(ana, { ...offer, manifest: { ...manifest, extra: "dropped" } })).status).toBe(200);
     const list = await api("GET", "/v1/friends", { token: beto });

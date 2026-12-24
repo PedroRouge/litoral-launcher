@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
+import { useServerState } from "../../hooks/useServer";
+import { featureOn } from "../../lib/server";
 import { reactionsByMessage, toRows } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
 import { ipc } from "../../lib/ipc";
@@ -43,6 +45,7 @@ export function Thread({ conversation: chat, target, typingText, authorOf, skinO
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { litoral, refreshUnread } = useLauncher();
+  const uploadsOn = featureOn(useServerState().status, "uploads");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [below, setBelow] = useState(false);
   const log = useRef<HTMLDivElement>(null);
@@ -179,7 +182,7 @@ export function Thread({ conversation: chat, target, typingText, authorOf, skinO
         <p className="conv-typing" role="status">{typingText ? <><i aria-hidden="true"><b /><b /><b /></i>{typingText}</> : chat.loaded && chat.error ? chatError(language, chat.error.code, chat.error.message) : null}</p>
         <Composer
           target={target}
-          filesEnabled={chat.files}
+          filesEnabled={chat.files && uploadsOn}
           replyTo={replyTo}
           replyAuthor={replyTo ? authorOf(replyTo) : ""}
           onCancelReply={() => setReplyTo(null)}

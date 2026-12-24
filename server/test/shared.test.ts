@@ -34,13 +34,13 @@ beforeEach(async () => {
 
 async function user(name: string): Promise<string> {
   const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   admin ||= r.body.token;
   return r.body.token;
 }
 const befriend = async (a: string, b: string, an: string, bn: string) => {
-  await api("POST", "/v1/friends/requests", { token: a, body: { username: bn } });
-  await api("POST", "/v1/friends/requests", { token: b, body: { username: an } });
+  await api("POST", "/v1/friends/requests", { token: a, body: { username: bn, over13: true } });
+  await api("POST", "/v1/friends/requests", { token: b, body: { username: an, over13: true } });
 };
 const count = async (): Promise<number> => (await env.DB.prepare("SELECT COUNT(*) AS n FROM shared_chunks").first<{ n: number }>())!.n;
 
@@ -50,7 +50,7 @@ async function world() {
   const eve = await user("eve");
   await befriend(ana, beto, "ana", "beto");
   const id: string = (await api("POST", "/v1/shared", { token: ana, body: { name: "ATM", mcVersion: "1.21.1", loader: "neoforge", loaderVersion: "21.1.1" } })).body.id;
-  expect((await api("POST", `/v1/shared/${id}/members`, { token: ana, body: { username: "beto", card: true } })).status).toBe(201);
+  expect((await api("POST", `/v1/shared/${id}/members`, { token: ana, body: { username: "beto", card: true, over13: true } })).status).toBe(201);
   const lock = async (token: string) => api("POST", `/v1/shared/${id}/lock`, { token });
   return { ana, beto, eve, id, lock };
 }
@@ -75,7 +75,7 @@ describe("shared servers", () => {
       expect((await api(method, `/v1/shared/${id}/${path}`, { token: eve })).status, path).toBe(404);
     }
     expect((await api("DELETE", `/v1/shared/${id}`, { token: beto })).status).toBe(403);
-    expect((await api("POST", `/v1/shared/${id}/members`, { token: beto, body: { username: "eve" } })).status).toBe(403);
+    expect((await api("POST", `/v1/shared/${id}/members`, { token: beto, body: { username: "eve", over13: true } })).status).toBe(403);
     expect((await api("GET", "/v1/shared", { token: eve })).body.items).toEqual([]);
   });
 

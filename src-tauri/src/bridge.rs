@@ -521,6 +521,25 @@ pub(crate) async fn ensure_catalog(app: &AppHandle) {
     sync_catalog(app).await;
 }
 
+/// What anyone may read from an account server: its status and its news. No session is sent.
+pub async fn litoral_public(app: &AppHandle, server: String, what: String) -> Result<serde_json::Value, String> {
+    let path = match what.as_str() {
+        "status" => "/v1/status",
+        "news" => "/v1/news",
+        _ => return Err("invalid: unknown page".into()),
+    };
+    let base = match friends_account(app).await? {
+        Some(a) => a.api_root.trim_end_matches('/').trim_end_matches("/yggdrasil").to_string(),
+        None => server.trim().trim_end_matches('/').to_string(),
+    };
+    if !base.starts_with("https://") {
+        return Err("invalid: the account server must use https".into());
+    }
+    let http = yggdrasil::http_client().map_err(err)?;
+    let answer = http.get(format!("{base}{path}")).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("auth_server: could not reach the server: {e}"))?;
+    answer.json().await.map_err(|_| "auth_server: the server sent an invalid answer".to_string())
+}
+
 pub async fn litoral_status(app: &AppHandle) -> Result<Option<LitoralAccount>, String> {
     let core = core(app);
     let account = yggdrasil::AccountStore::new(core.paths()).load().await.map_err(err)?;
@@ -1280,23 +1299,24 @@ pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &st
 /// "Share my world" from the launcher, for any version or loader: the player opens the world to LAN in the game
 /// and gives the port the game shows; this opens the tunnel and returns the address friends use.
 pub async fn world_share(app: &AppHandle, port: u16) -> Result<String, String> {
-    let address = open_tunnel_to(app, port).await?;
+    let address = open_tunnel_to(app, port, None).await?;
     crate::hosting_offer::set(app, &address, port, None);
     Ok(address)
 }
 
 /// Opens (or re-points) the tunnel to a local port and returns the public address.
-pub async fn open_tunnel_to(app: &AppHandle, port: u16) -> Result<String, String> {
+/// With `keeper`, the tunnel is carried by that hosted server's keeper and outlives the launcher.
+pub async fn open_tunnel_to(app: &AppHandle, port: u16, keeper: Option<&launcher_core::hosting::RunningServer>) -> Result<String, String> {
     let shared = app.state::<AppState>().ingame.clone();
-    crate::ingame::open_world(app, &shared, port, true).await.map_err(|r| {
+    crate::ingame::open_world(app, &shared, port, true, keeper).await.map_err(|r| {
         let code = r.body["error"].as_str().unwrap_or("failed").to_string();
         let msg = r.body["message"].as_str().unwrap_or("The tunnel could not be opened.").to_string();
         format!("{code}: {msg}")
     })
 }
 
-pub fn world_unshare(app: &AppHandle) {
-    crate::ingame::stop(&app.state::<AppState>().ingame);
+pub async fn world_unshare(app: &AppHandle) {
+    crate::ingame::unshare(app).await;
 }
 
 pub async fn game_invites(app: &AppHandle) -> Result<Vec<launcher_core::friends::GameInvite>, String> {

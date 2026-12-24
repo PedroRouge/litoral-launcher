@@ -44,15 +44,15 @@ beforeEach(async () => {
 
 async function user(name: string): Promise<string> {
   const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
-  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite, over13: true } });
   expect(r.status).toBe(201);
   admin ||= r.body.token;
   await api("PUT", "/v1/presence", { token: r.body.token, body: { status: "online" } });
   return r.body.token;
 }
 async function befriend(a: string, b: string, bName: string, aName: string) {
-  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName } });
-  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName } });
+  await api("POST", "/v1/friends/requests", { token: a, body: { username: bName, over13: true } });
+  await api("POST", "/v1/friends/requests", { token: b, body: { username: aName, over13: true } });
 }
 
 /** ana owns a community with beto in it; eve is nobody there. */
@@ -62,7 +62,7 @@ async function world() {
   const eve = await user("eve");
   await befriend(ana, beto, "beto", "ana");
   const id = (await api("POST", "/v1/communities", { token: ana, body: { name: "Pibes" } })).body.id as number;
-  await api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: "beto" } });
+  await api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: "beto", over13: true } });
   await api("POST", `/v1/communities/${id}/accept`, { token: beto });
   const voice = (await api("GET", `/v1/communities/${id}`, { token: ana })).body.voice[0].id as number;
   return { ana, beto, eve, id, voice };
@@ -163,7 +163,7 @@ describe("voice channels", { timeout: 30_000 }, () => {
 
   it("escalates a friend call and signs its pass only for those in it", async () => {
     const { ana, beto, eve } = await world();
-    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
+    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true, over13: true } })).body.id;
     expect((await api("POST", "/v1/calls/escalate", { token: beto, body: { id } })).status).toBe(404);
     await api("POST", "/v1/calls/accept", { token: beto, body: { id, relay: true } });
     expect((await api("POST", "/v1/calls/escalate", { token: eve, body: { id } })).status).toBe(404);
@@ -199,7 +199,7 @@ describe("voice channels", { timeout: 30_000 }, () => {
     expect((await api("POST", `/v1/voice/${voice}/escalate`, { token: ana })).body).toEqual({ sfu: true });
     expect((await join(beto, voice, false)).body.error.code).toBe("update_required");
 
-    const call = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
+    const call = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true, over13: true } })).body.id;
     await api("POST", "/v1/calls/accept", { token: beto, body: { id: call } });
     expect((await api("POST", "/v1/calls/escalate", { token: ana, body: { id: call } })).body).toEqual({ sfu: false, outdated: true });
     await api("POST", "/v1/calls/leave", { token: beto, body: { id: call } });
@@ -207,7 +207,7 @@ describe("voice channels", { timeout: 30_000 }, () => {
 
   it("refuses an old launcher answering a relayed call, and evicts on hang up", async () => {
     const { ana, beto } = await world();
-    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
+    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true, over13: true } })).body.id;
     await env.DB.prepare("UPDATE calls SET sfu = 1").run();
     expect((await api("POST", "/v1/calls/accept", { token: beto, body: { id } })).body.error.code).toBe("update_required");
     expect((await api("POST", "/v1/calls/accept", { token: beto, body: { id, relay: true } })).status).toBe(200);

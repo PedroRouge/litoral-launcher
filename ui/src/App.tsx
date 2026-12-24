@@ -1,17 +1,22 @@
 import { lazy, Suspense, useEffect } from "react";
 import { CallBar } from "./components/call/CallBar";
 import { VoiceBar } from "./components/call/VoiceBar";
+import { FeatureOff } from "./components/glass/FeatureOff";
 import { Scene } from "./components/glass/Scene";
+import { ServerNotices } from "./components/glass/ServerNotices";
 import { Sidebar } from "./components/glass/Sidebar";
 import { UpdateNotice } from "./components/glass/UpdateNotice";
 import { TitleBar } from "./components/glass/TitleBar";
 import { Welcome } from "./components/glass/Welcome";
 import { CallProvider } from "./hooks/useCall";
 import { LauncherProvider, useLauncher } from "./hooks/useLauncher";
+import { useServerState } from "./hooks/useServer";
 import { useSleep } from "./hooks/useSleep";
 import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
 import { ipc, isTauri, toAppError } from "./lib/ipc";
 import { LanguageProvider, tx, useLanguage } from "./lib/language";
+import { featureOn } from "./lib/server";
+import { NewsView } from "./views/News";
 import { PlayView } from "./views/Play";
 
 // Screens other than Play are loaded when first opened.
@@ -38,6 +43,8 @@ function Shell() {
   const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify } = useLauncher();
   const { language } = useLanguage();
   const { noticeVisible } = useUpdater();
+  const { status } = useServerState();
+  const communitiesOn = featureOn(status, "communities");
   useSleep();
 
   // A signed-in Litoral account that was never picked as the active one just becomes the active one.
@@ -59,27 +66,32 @@ function Shell() {
       <TitleBar />
       <CallBar />
       <VoiceBar />
-      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : view === "communities" && litoral ? <Suspense><CommunityScreen /></Suspense> : <div className="window-body">
+      <ServerNotices />
+      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : view === "communities" && litoral && communitiesOn ? <Suspense><CommunityScreen /></Suspense> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>
           <Suspense>
+          {view === "news" && <NewsView />}
           {view === "play" && <PlayView />}
           {view === "instances" && <InstancesView />}
           {view === "mods" && <ModsView />}
           {(view === "friends" || view === "chat") && <FriendsView />}
           {view === "servers" && <ServersView />}
-          {view === "communities" && <CommunitiesSignedOut />}
+          {view === "communities" && (communitiesOn ? <CommunitiesSignedOut /> : <FeatureOff />)}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}
           </Suspense>
         </main>
       </div>}
-      <UpdateNotice />
-      {toast && (
-        <div className="toast glass" data-tone={toast.tone} data-lift={noticeVisible || undefined} role={toast.tone === "err" ? "alert" : "status"}>
-          {toast.text}
-        </div>
-      )}
+      {/* One column, so a toast and the update card never cover each other. */}
+      <div className="corner">
+        {toast && (
+          <div className="toast glass" data-tone={toast.tone} role={toast.tone === "err" ? "alert" : "status"}>
+            {toast.text}
+          </div>
+        )}
+        <UpdateNotice />
+      </div>
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { useServerState } from "../hooks/useServer";
+import { featureOn } from "../lib/server";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { createPortal } from "react-dom";
@@ -226,6 +228,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
   const [confirm, setConfirm] = useState(false);
   const [helping, setHelping] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const sharingOn = featureOn(useServerState().status, "sharing");
   const [choice, setChoice] = useState<{ code: "shared_conflict" | "shared_new_jars"; detail: string } | null>(null);
   const live = s.status !== "stopped";
   // Java or the loader being downloaded before the server can start.
@@ -293,6 +296,15 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
         </span>
       </div>
+      {live && s.consoleLost ? (
+        <p className="srv-note field-hint field-hint-err" role="alert">
+          {t("The launcher lost this server's console. It is still on, but it can only be force stopped, without saving.", "El launcher perdió la consola de este servidor. Sigue encendido, pero solo se puede forzar el cierre, sin guardar.")}
+        </p>
+      ) : live && s.resumed && (
+        <p className="srv-note field-hint" role="status">
+          {t("It stayed on while the launcher was closed. You have control again.", "Siguió encendido mientras el launcher estaba cerrado. Ya lo controlás de nuevo.")}
+        </p>
+      )}
       <div className="srv-note">
         <RamAdvice quiet kind="server" id={s.id} currentMb={s.ramMb} disabled={live} onApplied={onChanged} />
       </div>
@@ -325,7 +337,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
           ))}
         </select>
       </label>
-      {s.status === "running" && <ServerPanel s={s} />}
+      {s.status === "running" && !s.consoleLost && <ServerPanel s={s} />}
       {s.pendingMods.length > 0 && (
         <p className="srv-note field-hint field-hint-err" role="alert">
           {s.pendingMods.length === 1
@@ -363,10 +375,10 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         {s.status === "stopped" && (
           <Button variant="primary" disabled={busy || installing} title={installing ? t("Installing an update", "Instalando una actualización") : undefined} onClick={() => { onSelect(); void run(start); }}>{t("Start", "Iniciar")}</Button>
         )}
-        {(s.status === "starting" || s.status === "running" || s.status === "restarting") && (
+        {!s.consoleLost && (s.status === "starting" || s.status === "running" || s.status === "restarting") && (
           <Button disabled={busy} onClick={() => void run(() => ipc.serverStop(s.id))}>{t("Stop", "Detener")}</Button>
         )}
-        {(s.status === "stopping" || s.status === "starting") && (
+        {(s.status === "stopping" || s.status === "starting" || (live && s.consoleLost)) && (
           <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.serverKill(s.id))} title={t("Closes the server without saving", "Cierra el servidor sin guardar")}>
             {t("Force quit", "Forzar cierre")}
           </Button>
@@ -380,7 +392,7 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
         {/* Kept together so the bin never wraps to a line of its own. */}
         <span className="srv-group">
-        <Button onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
+        <Button disabled={!s.sharedId && !sharingOn} title={!sharingOn ? t("Sharing servers is turned off for now", "Compartir servidores está apagado por ahora") : undefined} onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
@@ -514,7 +526,11 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
         }}
       >
         {lines.length === 0 ? (
-          <p className="log-empty">{t("No output yet. Start the server to see its console.", "Todavía no hay salida. Iniciá el servidor para ver su consola.")}</p>
+          <p className="log-empty">{s.consoleLost
+              ? t("The server is on, but its console was lost.", "El servidor está encendido, pero se perdió su consola.")
+              : s.status === "stopped"
+              ? t("No output yet. Start the server to see its console.", "Todavía no hay salida. Iniciá el servidor para ver su consola.")
+              : t("The server is on. Nothing in the console yet.", "El servidor está encendido. Todavía no hay mensajes en la consola.")}</p>
         ) : (
           lines.map((l, i) => (
             <p key={i} className="log-line" data-level={l.level}>
@@ -531,7 +547,7 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
           onChange={(e) => setCmd(e.target.value)}
           placeholder={t("Command (for example: say hello, op Name)", "Comando (por ejemplo: say hola, op Nombre)")}
           aria-label={t("Server command", "Comando del servidor")}
-          disabled={s.status !== "running"}
+          disabled={s.status !== "running" || s.consoleLost}
           maxLength={256}
           autoComplete="off"
           spellCheck={false}

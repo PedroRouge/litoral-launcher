@@ -298,3 +298,9 @@ export const SlidersIcon = (p: P) => (
     <path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0" />
   </svg>
 );
+
+export const NewsIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 5h13v14H6a2 2 0 0 1-2-2V5Zm13 4h3v8a2 2 0 0 1-2 2M8 9h5M8 13h5" />
+  </svg>
+);

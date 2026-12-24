@@ -10,6 +10,8 @@ import { Elapsed } from "../call/Elapsed";
 import { HeadphonesOffIcon, MicOffIcon, PlusIcon, SlidersIcon, SpeakerIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import type { OpenDialog } from "./CommunityScreen";
+import { useServerState } from "../../hooks/useServer";
+import { featureOn } from "../../lib/server";
 import "../call/call.css";
 
 interface Row {
@@ -27,6 +29,7 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
   const { voice, talking, joinVoice, joining } = useCall();
   const { litoral } = useLauncher();
   const me = litoral?.name ?? "";
+  const voiceOn = featureOn(useServerState().status, "voice");
   const channels = detail.voice ?? [];
 
   // The channel I am in never stays under the scroll, also once the voice bar takes its room.
@@ -63,6 +66,7 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
   return (
     <>
       <p className="comm-kind">{t("Voice", "Voz")}</p>
+      {!voiceOn && <p className="comm-off" role="status">{t("Voice is turned off for now.", "La voz está apagada por ahora.")}</p>}
       <ul ref={list}>
         {channels.map((channel) => {
           const on = joining ? joining === channel.id : voice.phase !== "idle" && voice.id === channel.id;
@@ -72,8 +76,8 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
           return (
             <li key={channel.id}>
               <div className="comm-voice">
-                <button type="button" className="comm-channel" data-on={on} aria-current={on ? "true" : undefined} disabled={voice.busy || joining !== 0}
-                  title={on ? undefined : t(`Join ${channel.name}`, `Entrar a ${channel.name}`)}
+                <button type="button" className="comm-channel" data-on={on} aria-current={on ? "true" : undefined} disabled={!voiceOn || voice.busy || joining !== 0}
+                  title={!voiceOn ? t("Voice is turned off for now", "La voz está apagada por ahora") : on ? undefined : t(`Join ${channel.name}`, `Entrar a ${channel.name}`)}
                   onClick={() => joinVoice({ channelId: channel.id, channelName: channel.name, communityId: detail.id, communityName: detail.name })}>
                   <SpeakerIcon width={15} height={15} />
                   <span>{channel.name}</span>

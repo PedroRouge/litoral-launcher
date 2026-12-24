@@ -106,6 +106,17 @@ pub async fn beat(http: &Client, account: &Account, id: &str, token: &str) -> Re
     request(http, account, Method::PUT, id, "/lock", Some(json!({ "token": token }))).await.map(drop)
 }
 
+/// Renews the lock every `every` until `report` answers `false`. It is one future: aborting the task
+/// that runs it stops the beats.
+pub async fn keep_beating(http: &Client, account: &Account, id: &str, token: &str, every: Duration, mut report: impl FnMut(Result<()>) -> bool + Send) {
+    loop {
+        tokio::time::sleep(every).await;
+        if !report(beat(http, account, id, token).await) {
+            return;
+        }
+    }
+}
+
 pub async fn release(http: &Client, account: &Account, id: &str, token: &str) -> Result<()> {
     request(http, account, Method::DELETE, id, "/lock", Some(json!({ "token": token }))).await.map(drop)
 }

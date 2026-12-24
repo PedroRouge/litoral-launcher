@@ -26,6 +26,7 @@ pub mod instance;
 pub mod invitesmod;
 pub mod java;
 pub mod join;
+pub mod keeper;
 pub mod jvm_flags;
 pub mod launch;
 pub mod localapi;
@@ -96,6 +97,8 @@ pub struct LauncherCore {
     control: Control,
     /// Instances created by this copy stay hidden (the staging side of a modpack update).
     staging: bool,
+    /// Program that keeps hosted servers up; `None` runs this executable.
+    keeper_exe: Option<PathBuf>,
 }
 
 impl LauncherCore {
@@ -124,7 +127,14 @@ impl LauncherCore {
             invites_mod: Arc::new(AtomicBool::new(false)),
             control: Control::default(),
             staging: false,
+            keeper_exe: None,
         })
+    }
+
+    /// Where the program that keeps hosted servers up lives (see [`keeper`]).
+    pub fn with_keeper_exe(mut self, exe: PathBuf) -> Self {
+        self.keeper_exe = Some(exe);
+        self
     }
 
     /// A copy whose installs and downloads obey `control`.
@@ -468,7 +478,11 @@ impl LauncherCore {
         // A loader whose files are missing (interrupted install, deleted by hand) is installed again.
         self.ensure_server_loader(&server, &java.path, progress).await?;
         let authlib = injector.as_deref().zip(api_root);
-        hosting::start(&self.paths, &server, &java.path, java.major, authlib, log_tx).await
+        let keeper = match &self.keeper_exe {
+            Some(exe) => exe.clone(),
+            None => std::env::current_exe()?,
+        };
+        hosting::start(&self.paths, &server, &keeper, &java.path, java.major, authlib, log_tx).await
     }
 
     /// Makes sure a Java of this major is on disk (downloads Mojang's runtime if none is found).

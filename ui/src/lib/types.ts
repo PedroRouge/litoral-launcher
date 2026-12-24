@@ -386,6 +386,10 @@ export interface ServerInfo {
   backupHours: number;
   /** Set when the server is shared with friends. */
   sharedId?: string | null;
+  /** It kept running while the launcher was closed or updating. */
+  resumed?: boolean;
+  /** Up, but the launcher cannot type into it: it can only be force stopped. */
+  consoleLost?: boolean;
 }
 
 export type PlayerAction = "kick" | "op" | "deop";
@@ -575,6 +579,10 @@ export interface Inbox {
   unread: Unread[];
   communities: CommunitySummary[];
   invites: CommunityInvite[];
+  /** Missing on an older server. */
+  server?: import("./server").ServerStatus | null;
+  /** When an administrator last reset my password. */
+  passwordResetAt?: number | null;
 }
 
 export interface CommunityChannel {

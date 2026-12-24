@@ -1,6 +1,7 @@
 //! Shared servers in the app: the lock and its heartbeat while one runs, the transfers before and
 //! after, and the commands of the sharing panel. The work itself is in `launcher_core::shared`.
 
+use launcher_core::keeper::SavedLease;
 use launcher_core::shared::{self, Link, Preview, Resolution, SharedList, SharedSession, Transfer, LOCK_BEAT};
 use launcher_core::{yggdrasil, LauncherCore, Progress, ProgressTx};
 use serde::Serialize;
@@ -81,6 +82,67 @@ fn note_transfer(app: &AppHandle, id: &str, t: &Transfer) {
     }
 }
 
+/// Keeps the lock alive while the launcher is open; the server's keeper does the same while it is not.
+async fn beating(app: AppHandle, id: String, account: yggdrasil::Account, shared_id: String, token: String) {
+    let Ok(http) = yggdrasil::http_client() else { return };
+    let mut offline = false;
+    shared::keep_beating(&http, &account, &shared_id, &token, LOCK_BEAT, move |beat| {
+        match beat {
+            Ok(()) => offline = false,
+            Err(e) if e.is_auth("lock_lost") || e.is_auth("shared_gone") => {
+                push_log(&app, &id, say(&app, "[launcher] WARNING: this server is no longer yours to run (a friend took over or access was removed). Stop it: these changes may not be sent.", "[launcher] ATENCIÓN: ya no tenés el turno de este servidor (lo tomó tu amigo o te quitaron el acceso). Detenelo: puede que estos cambios no se envíen."), "error");
+                return false;
+            }
+            Err(_) if !offline => {
+                offline = true;
+                push_log(&app, &id, say(&app, "[launcher] No connection to the account server. In 3 minutes a friend could start the server too.", "[launcher] Sin conexión con el servidor de cuentas. En 3 minutos tu amigo también podría iniciar el servidor."), "warn");
+            }
+            Err(_) => {}
+        }
+        true
+    })
+    .await;
+}
+
+fn lease_file(app: &AppHandle, id: &str) -> Option<std::path::PathBuf> {
+    let dir = launcher_core::hosting::server_dir(core(app).paths(), id).ok()?;
+    Some(launcher_core::keeper::lease_path(&dir))
+}
+
+fn remember(app: &AppHandle, id: &str) {
+    let saved = with_entry(app, id, |e| e.lease.as_ref().map(|l| SavedLease { session: l.session.clone(), ran: l.ran }));
+    let (Some(saved), Some(path)) = (saved, lease_file(app, id)) else { return };
+    let written = serde_json::to_vec(&saved).map_err(std::io::Error::from).and_then(|bytes| {
+        std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        std::fs::write(&path, bytes)
+    });
+    if let Err(e) = written {
+        tracing::warn!("could not save the shared lock of {id}: {e}");
+    }
+}
+
+fn forget(app: &AppHandle, id: &str) {
+    if let Some(path) = lease_file(app, id) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Takes over the lock a previous launcher held for a server that is still running (or ended since).
+/// The heartbeat starts once the account is at hand.
+pub fn restore(app: &AppHandle, id: &str) {
+    let Some(bytes) = lease_file(app, id).and_then(|p| std::fs::read(p).ok()) else { return };
+    let Ok(SavedLease { session, ran }) = serde_json::from_slice(&bytes) else { return };
+    let (app2, id2, shared_id, token) = (app.clone(), id.to_string(), session.id.clone(), session.token.clone());
+    // One task from the account lookup to the last beat, so aborting it really stops them.
+    let heart = tauri::async_runtime::spawn(async move {
+        match account(&app2).await {
+            Ok(a) => beating(app2, id2, a, shared_id, token).await,
+            Err(e) => push_log(&app2, &id2, say(&app2, format!("[launcher] The shared lock could not be renewed: {e}"), format!("[launcher] No se pudo renovar el turno compartido: {e}")), "warn"),
+        }
+    });
+    with_entry(app, id, |e| e.lease = Some(Lease { session, heart, ran }));
+}
+
 /// Lock, newest version, heartbeat.
 pub async fn begin(app: &AppHandle, id: &str) -> Result<(), String> {
     let account = account(app).await?;
@@ -92,27 +154,9 @@ pub async fn begin(app: &AppHandle, id: &str) -> Result<(), String> {
     if session.received.files > 0 {
         push_log(app, id, say(app, format!("[launcher] Received {} changed files", session.received.files), format!("[launcher] Llegaron {} archivos con cambios", session.received.files)), "info");
     }
-    let (app2, id2, shared_id, token) = (app.clone(), id.to_string(), session.id.clone(), session.token.clone());
-    let heart = tauri::async_runtime::spawn(async move {
-        let Ok(http) = yggdrasil::http_client() else { return };
-        let mut offline = false;
-        loop {
-            tokio::time::sleep(LOCK_BEAT).await;
-            match shared::beat(&http, &account, &shared_id, &token).await {
-                Ok(()) => offline = false,
-                Err(e) if e.is_auth("lock_lost") || e.is_auth("shared_gone") => {
-                    push_log(&app2, &id2, say(&app2, "[launcher] WARNING: this server is no longer yours to run (a friend took over or access was removed). Stop it: these changes may not be sent.", "[launcher] ATENCIÓN: ya no tenés el turno de este servidor (lo tomó tu amigo o te quitaron el acceso). Detenelo: puede que estos cambios no se envíen."), "error");
-                    return;
-                }
-                Err(_) if !offline => {
-                    offline = true;
-                    push_log(&app2, &id2, say(&app2, "[launcher] No connection to the account server. In 3 minutes a friend could start the server too.", "[launcher] Sin conexión con el servidor de cuentas. En 3 minutos tu amigo también podría iniciar el servidor."), "warn");
-                }
-                Err(_) => {}
-            }
-        }
-    });
+    let heart = tauri::async_runtime::spawn(beating(app.clone(), id.to_string(), account, session.id.clone(), session.token.clone()));
     with_entry(app, id, |e| e.lease = Some(Lease { session, heart, ran: false }));
+    remember(app, id);
     Ok(())
 }
 
@@ -122,6 +166,7 @@ pub fn mark_ran(app: &AppHandle, id: &str) {
             lease.ran = true;
         }
     });
+    remember(app, id);
 }
 
 /// After the process is gone: publish if it ended well, free the lock. Does nothing without a lease.
@@ -150,6 +195,7 @@ pub async fn end(app: &AppHandle, id: &str, outcome: Outcome) {
     };
     // Kept alive while the upload ran.
     lease.heart.abort();
+    forget(app, id);
     match result {
         Ok(Some(t)) => {
             note_transfer(app, id, &t);

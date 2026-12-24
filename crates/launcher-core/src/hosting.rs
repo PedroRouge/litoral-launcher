@@ -5,21 +5,19 @@
 //! `tunnel`; this module only knows how to create, configure, start and stop the process.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, watch};
 
 use crate::download::{DownloadTask, Downloader, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::instance::Loader;
 use crate::serverfiles;
 use crate::jvm_flags::{build_flags, JvmPreset};
-use crate::launch::{emit, pump, LogStream, LogTx};
+use crate::keeper;
+use crate::launch::{emit, LogStream, LogTx};
 use crate::manifest::FileRef;
 use crate::paths::{validate_instance_id, Paths};
-use crate::util::{no_window, now_ms, write_atomic};
+use crate::util::{now_ms, write_atomic};
 
 pub const DEFAULT_PORT: u16 = 25565;
 const MAX_NAME: usize = 40;
@@ -461,59 +459,39 @@ pub fn java_args(s: &HostedServer, java_major: u32, authlib: Option<(&Path, &str
     args
 }
 
-/// Handle to a running server. Cheap to clone.
-#[derive(Clone)]
-pub struct RunningServer {
-    pid: u32,
-    cmd_tx: mpsc::UnboundedSender<String>,
-    kill_tx: mpsc::UnboundedSender<()>,
-    exit_rx: watch::Receiver<Option<Option<i32>>>,
+pub use crate::keeper::{Attached, RunningServer};
+
+/// Finds again the server of `id`: one a keeper is running, one that ended while the launcher was
+/// closed, or a Java process left without control.
+pub fn attach(paths: &Paths, id: &str, log_tx: LogTx) -> Option<Attached> {
+    let dir = server_dir(paths, id).ok()?;
+    let orphan = if keeper::running(&dir).is_some() { None } else { crate::removal::find_java(&dir, &marker(id)).into_iter().next() };
+    keeper::attach(&dir, orphan, log_tx)
 }
 
-impl RunningServer {
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    /// Types a console command (`say hi`, `op Steve`...). One line only.
-    pub fn command(&self, line: &str) -> Result<()> {
-        let line = line.trim();
-        if line.is_empty() || line.contains(['\n', '\r']) {
-            return Err(Error::Invalid("a command is a single non-empty line".into()));
-        }
-        self.cmd_tx.send(line.to_string()).map_err(|_| Error::Invalid("the server is not running".into()))
-    }
-
-    /// Asks the server to save and stop.
-    pub fn stop(&self) {
-        let _ = self.cmd_tx.send("stop".into());
-    }
-
-    /// Kills the process without saving. Last resort when `stop` does not answer.
-    pub fn kill(&self) {
-        let _ = self.kill_tx.send(());
-    }
-
-    /// `None` while running; `Some(code)` after it exits.
-    pub fn exit_watch(&self) -> watch::Receiver<Option<Option<i32>>> {
-        self.exit_rx.clone()
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.exit_rx.borrow().is_none()
+/// The end of the server was dealt with: forget what its keeper left.
+pub fn forget(paths: &Paths, id: &str) {
+    if let Ok(dir) = server_dir(paths, id) {
+        keeper::forget(&dir);
     }
 }
 
-/// Spawns the server. `authlib` is `(authlib-injector.jar, yggdrasil api root)`.
+/// Spawns the server under a keeper run from `keeper_exe`. `authlib` is `(authlib-injector.jar,
+/// yggdrasil api root)`.
 pub async fn start(
     paths: &Paths,
     server: &HostedServer,
+    keeper_exe: &Path,
     java: &Path,
     java_major: u32,
     authlib: Option<(&Path, &str)>,
     log_tx: LogTx,
 ) -> Result<RunningServer> {
     let dir = server_dir(paths, &server.id)?;
+    // A server that is up is never doubled, nor cut off: it is stopped from the launcher.
+    if keeper::running(&dir).is_some() {
+        return Err(Error::Busy("server_already_running: this server is still running".into()));
+    }
     // Only vanilla runs `server.jar`; the loaders start from their own files.
     if server.loader == Loader::Vanilla && !jar_path(&dir).exists() {
         return Err(Error::NotFound(format!("server.jar of {}", server.name)));
@@ -534,50 +512,13 @@ pub async fn start(
     write_properties(&dir, server).await?;
     let args = java_args(server, java_major, authlib, &target);
     emit(&log_tx, LogStream::Launcher, format!("Starting {} ({}) with {}", server.name, server.mc_version, java.display()));
-
-    let mut cmd = tokio::process::Command::new(java);
-    cmd.args(&args).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    no_window(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| Error::Java(format!("failed to spawn {}: {e}", java.display())))?;
-    let pid = child.id().unwrap_or(0);
-    if let Some(out) = child.stdout.take() {
-        tokio::spawn(pump(out, LogStream::Stdout, log_tx.clone()));
-    }
-    if let Some(err) = child.stderr.take() {
-        tokio::spawn(pump(err, LogStream::Stderr, log_tx.clone()));
-    }
-    let mut stdin = child.stdin.take();
-    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
-    let (kill_tx, mut kill_rx) = mpsc::unbounded_channel::<()>();
-    let (exit_tx, exit_rx) = watch::channel::<Option<Option<i32>>>(None);
-
-    tokio::spawn(async move {
-        let status = loop {
-            tokio::select! {
-                s = child.wait() => break s,
-                Some(line) = cmd_rx.recv() => {
-                    if let Some(w) = stdin.as_mut() {
-                        if w.write_all(format!("{line}\n").as_bytes()).await.is_err() || w.flush().await.is_err() {
-                            stdin = None;
-                        }
-                    }
-                }
-                _ = kill_rx.recv() => {
-                    let _ = child.kill().await;
-                    break child.wait().await;
-                }
-            }
-        };
-        emit(&log_tx, LogStream::Launcher, format!("Server exited with code {:?}", status.as_ref().ok().and_then(|s| s.code())));
-        let _ = exit_tx.send(Some(status.ok().and_then(|s| s.code())));
-    });
-
-    Ok(RunningServer { pid, cmd_tx, kill_tx, exit_rx })
+    keeper::spawn(keeper_exe, &dir, paths.root(), java, args, log_tx).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::mpsc;
     use crate::mock::{start as mock_start, Req, Resp};
     use sha1::{Digest, Sha1};
 
@@ -707,43 +648,9 @@ mod tests {
         std::fs::write(args.join(if cfg!(windows) { "win_args.txt" } else { "unix_args.txt" }), "").unwrap();
 
         let missing_java = paths.root().join("no-java");
-        let err = start(&paths, &s, &missing_java, 21, None, mpsc::unbounded_channel().0).await.err().unwrap();
+        let err = start(&paths, &s, &missing_java, &missing_java, 21, None, mpsc::unbounded_channel().0).await.err().unwrap();
         assert!(matches!(err, Error::Java(_)), "{err}");
         assert!(dir.join("eula.txt").is_file());
-        let _ = std::fs::remove_dir_all(paths.root());
-    }
-
-    /// A stand-in for `java` that prints, echoes commands and exits on `stop`.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn start_streams_output_takes_commands_and_stops() {
-        use std::os::unix::fs::PermissionsExt;
-        let paths = tmp("run");
-        let dl = Downloader::new(reqwest::Client::new());
-        let jar = b"x".to_vec();
-        let j2 = jar.clone();
-        let srv = mock_start(move |_: &Req| Resp::bytes(j2.clone())).await;
-        let s = create(&dl, &paths, new_req("Run", false, true), &file_ref(format!("{}/server.jar", srv.base), &jar), None).await.unwrap();
-        let fake = paths.root().join("fakejava.sh");
-        std::fs::write(&fake, "#!/bin/sh\necho Done booting\nwhile read l; do echo \"got $l\"; [ \"$l\" = stop ] && exit 3; done\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let run = start(&paths, &s, &fake, 17, None, tx).await.unwrap();
-        assert!(run.is_running() && run.pid() > 0);
-        assert!(run.command("say hi\nop x").is_err() && run.command("  ").is_err());
-        run.command("say hi").unwrap();
-        run.stop();
-        let mut exit = run.exit_watch();
-        tokio::time::timeout(std::time::Duration::from_secs(10), exit.wait_for(|v| v.is_some())).await.unwrap().unwrap();
-        assert_eq!(*exit.borrow(), Some(Some(3)));
-        let mut lines = Vec::new();
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        while let Ok(l) = rx.try_recv() {
-            lines.push(l.line);
-        }
-        assert!(lines.iter().any(|l| l == "Done booting") && lines.iter().any(|l| l == "got say hi") && lines.iter().any(|l| l == "got stop"), "{lines:?}");
-        assert!(start(&paths, &HostedServer { litoral_only: true, ..s.clone() }, &fake, 17, None, mpsc::unbounded_channel().0).await.is_err());
         let _ = std::fs::remove_dir_all(paths.root());
     }
 }

@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 
 async function bootstrapAdmin() {
-  const r = await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "setup-secret-123" } });
+  const r = await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "setup-secret-123", over13: true } });
   expect(r.status).toBe(201);
   return r.body.token as string;
 }
@@ -36,13 +36,13 @@ async function newInvite(admin: string, days = 7): Promise<string> {
   return r.body.codes[0];
 }
 async function joinWith(code: string, username: string, extra: object = {}) {
-  return api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: code, ...extra } });
+  return api("POST", "/v1/register", { body: { username, password: "correct-horse", invite: code, ...extra, over13: true } });
 }
 
 describe("first account", () => {
   it("needs the setup secret and becomes admin", async () => {
-    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse" } })).body.error.code).toBe("setup_code");
-    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "guess" } })).status).toBe(403);
+    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", over13: true } })).body.error.code).toBe("setup_code");
+    expect((await api("POST", "/v1/register", { body: { username: "boss", password: "correct-horse", invite: "guess", over13: true } })).status).toBe(403);
     const token = await bootstrapAdmin();
     expect((await api("GET", "/v1/me", { token })).body.user.isAdmin).toBe(true);
   });
@@ -92,14 +92,14 @@ describe("invites", () => {
 });
 
 describe("admin tools", () => {
-  it("resets a password: old one stops working, sessions end, temporary one works", async () => {
+  it("resets a password: old one stops working, sessions end, temporary one signs in", async () => {
     const admin = await bootstrapAdmin();
     const j = await joinWith(await newInvite(admin), "friend1");
     const r = await api("POST", "/v1/admin/users/friend1/reset-password", { token: admin });
     expect(r.status).toBe(200);
     expect((await api("GET", "/v1/me", { token: j.body.token })).status).toBe(401);
-    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: "correct-horse" } })).status).toBe(401);
-    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: r.body.temporaryPassword } })).status).toBe(200);
+    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: "correct-horse", over13: true } })).status).toBe(401);
+    expect((await api("POST", "/v1/login", { body: { username: "friend1", password: r.body.temporaryPassword, over13: true } })).status).toBe(200);
     expect((await api("POST", "/v1/admin/users/ghost/reset-password", { token: admin })).status).toBe(404);
   });
 
@@ -129,7 +129,7 @@ describe("skins", () => {
     const admin = await bootstrapAdmin();
     const pal = (await joinWith(await newInvite(admin), "palone")).body.token as string;
     const up = await api("PUT", "/v1/skin", { token: admin, raw: await png(64, 64) });
-    await api("POST", "/v1/friends/requests", { token: admin, body: { username: "palone" } });
+    await api("POST", "/v1/friends/requests", { token: admin, body: { username: "palone", over13: true } });
     const pending = (await api("GET", "/v1/friends", { token: pal })).body;
     expect(pending.incoming[0].skinUrl).toBe(up.body.url);
     expect((await api("GET", "/v1/friends", { token: admin })).body.outgoing[0].skinUrl).toBeNull();
@@ -233,20 +233,20 @@ describe("open registration", () => {
 
   it("lets anyone sign up with just a username and password once an admin exists", async () => {
     await bootstrapAdmin();
-    const closed = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse" }, false);
+    const closed = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse", over13: true }, false);
     expect(closed.status).toBe(403);
-    const r = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse" }, true);
+    const r = await openApi("POST", "/v1/register", { username: "walkin", password: "correct-horse", over13: true }, true);
     expect(r.status).toBe(201);
     expect(r.body.user.isAdmin).toBe(false);
-    const again = await openApi("POST", "/v1/register", { username: "WalkIn", password: "correct-horse" }, true);
+    const again = await openApi("POST", "/v1/register", { username: "WalkIn", password: "correct-horse", over13: true }, true);
     expect(again.status).toBe(409);
     // and the new account can sign in right away, which is what the launcher does
-    const login = await api("POST", "/v1/login", { body: { username: "walkin", password: "correct-horse" } });
+    const login = await api("POST", "/v1/login", { body: { username: "walkin", password: "correct-horse", over13: true } });
     expect(login.status).toBe(200);
   });
 
   it("never lets open registration create the first (admin) account", async () => {
-    const r = await openApi("POST", "/v1/register", { username: "sneaky", password: "correct-horse" }, true);
+    const r = await openApi("POST", "/v1/register", { username: "sneaky", password: "correct-horse", over13: true }, true);
     expect(r.status).toBe(403);
     expect(r.body.error.code).toBe("setup_code");
   });
@@ -266,7 +266,7 @@ describe("friends with the launcher's game token", () => {
     const game = ((await auth.json()) as any).accessToken as string;
     expect(game).toBeTruthy();
 
-    const add = await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss" } });
+    const add = await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss", over13: true } });
     expect(add.status).toBe(201);
     expect((await api("PUT", "/v1/presence", { token: game, body: { status: "online", activity: "Jugando ATM10" } })).status).toBe(200);
     const list = await api("GET", "/v1/friends", { token: game });
@@ -302,7 +302,7 @@ describe("game invites", () => {
     // strangers cannot invite
     expect((await invite({ username: "pal_two", address: "edu-mold.tun.ply.gg" })).status).toBe(403);
     // become friends
-    await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss" } });
+    await api("POST", "/v1/friends/requests", { token: game, body: { username: "boss", over13: true } });
     const pending = (await api("GET", "/v1/friends", { token: admin })).body.incoming[0];
     await api("POST", `/v1/friends/requests/${pending.id}/accept`, { token: admin });
 

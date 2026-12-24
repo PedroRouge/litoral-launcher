@@ -104,8 +104,8 @@ pub async fn server_set_auto_restart(app: AppHandle, id: String, enabled: bool) 
 }
 
 #[tauri::command]
-pub async fn servers_stop_for_update(app: AppHandle) -> CmdResult<()> {
-    crate::servers::stop_for_update(&app).await
+pub async fn servers_prepare_update(app: AppHandle) -> CmdResult<u32> {
+    crate::servers::prepare_update(&app).await
 }
 
 #[tauri::command]
@@ -354,6 +354,11 @@ pub async fn litoral_skin(app: AppHandle) -> CmdResult<Option<String>> {
 }
 
 #[tauri::command]
+pub async fn litoral_public(app: AppHandle, server: String, what: String) -> CmdResult<serde_json::Value> {
+    bridge::litoral_public(&app, server, what).await
+}
+
+#[tauri::command]
 pub async fn litoral_status(app: AppHandle) -> CmdResult<Option<crate::model::LitoralAccount>> {
     bridge::litoral_status(&app).await
 }
@@ -390,8 +395,8 @@ pub async fn world_share(app: AppHandle, port: u16) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub fn world_unshare(app: AppHandle) {
-    bridge::world_unshare(&app)
+pub async fn world_unshare(app: AppHandle) {
+    bridge::world_unshare(&app).await
 }
 
 #[tauri::command]
@@ -475,8 +480,8 @@ pub async fn server_share(app: AppHandle, id: String) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub fn server_unshare(app: AppHandle) {
-    crate::bridge::world_unshare(&app);
+pub async fn server_unshare(app: AppHandle) {
+    crate::bridge::world_unshare(&app).await;
 }
 
 #[tauri::command]

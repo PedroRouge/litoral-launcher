@@ -15,7 +15,7 @@ async function signedInToken(): Promise<string> {
   const r = await SELF.fetch("https://api.test/v1/register", {
     method: "POST",
     headers: { "content-type": "application/json", ...ipHeader() },
-    body: JSON.stringify({ username: "friend", password: "correct-horse", invite: "setup-secret-123" }),
+    body: JSON.stringify({ username: "friend", password: "correct-horse", invite: "setup-secret-123", over13: true }),
   });
   return ((await r.json()) as any).token;
 }
@@ -101,7 +101,7 @@ describe("signup ceiling", () => {
     const req = new Request("https://api.test/v1/register", {
       method: "POST",
       headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" },
-      body: JSON.stringify({ username: "late", password: "correct-horse" }),
+      body: JSON.stringify({ username: "late", password: "correct-horse", over13: true }),
     });
     const res = await worker.fetch(req, { ...env, OPEN_REGISTRATION: "true" });
     expect(res.status).toBe(429);
