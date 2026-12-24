@@ -468,7 +468,10 @@ fn adopt(app: &AppHandle, server: HostedServer, found: Attached, rx: mpsc::Unbou
     let id = server.id.as_str();
     let dir = launcher_core::hosting::server_dir(core(app).paths(), id);
     let address = dir.ok().and_then(|d| keeper::saved_share(&d)).filter(|_| found.alive && found.server.controllable());
+    // The keeper noted it on disk even if the line is no longer among what is read again.
+    let was_ready = launcher_core::hosting::server_dir(core(app).paths(), id).is_ok_and(|d| keeper::is_ready(&d));
     let ready = with_entry(app, id, |e| {
+        e.ready = was_ready;
         e.name = server.name.clone();
         e.started_ms = found.started_ms;
         // One that ended with no launcher open is not restarted now: it may be days old.
@@ -486,6 +489,9 @@ fn adopt(app: &AppHandle, server: HostedServer, found: Attached, rx: mpsc::Unbou
         push_log(app, id, l.line.clone(), level_of(l));
     }
     crate::shared::restore(app, id);
+    if ready {
+        crate::shared::mark_ran(app, id);
+    }
     if let Some(address) = &address {
         crate::hosting_offer::set(app, address, server.port, Some(id));
         crate::ingame::keeping(app);
@@ -744,7 +750,7 @@ pub async fn share(app: &AppHandle, id: &str) -> Result<String, String> {
 }
 
 /// Closes the tunnels the keepers hold, except the one of `keep`.
-pub fn unshare_all(app: &AppHandle, keep: Option<u32>) {
+pub async fn unshare_all(app: &AppHandle, keep: Option<u32>) {
     let shared: Vec<(String, Option<RunningServer>)> = lock(&servers(app).inner)
         .iter_mut()
         .filter(|(_, e)| e.address.is_some() && e.handle.as_ref().map(RunningServer::pid) != keep)
@@ -758,11 +764,9 @@ pub fn unshare_all(app: &AppHandle, keep: Option<u32>) {
             keeper::save_share(&dir, None);
         }
         if let Some(h) = handle.filter(RunningServer::is_running) {
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = h.close_tunnel().await {
-                    tracing::warn!("could not close the tunnel of a server: {e}");
-                }
-            });
+            if let Err(e) = h.close_tunnel().await {
+                tracing::warn!("could not close the tunnel of a server: {e}");
+            }
         }
     }
 }

@@ -82,8 +82,37 @@ async fn old_launcher(spec: &str) -> ! {
     std::process::exit(0);
 }
 
+/// The heartbeat is one future, so the launcher stops it by aborting its task.
+#[tokio::test]
+async fn aborting_the_heartbeat_task_stops_the_beats() {
+    let account = serde_json::from_value(serde_json::json!({ "api_root": "http://127.0.0.1:1/yggdrasil/", "name": "Host", "uuid": "0".repeat(32), "access_token": "t", "client_token": "c" })).unwrap();
+    let beats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = beats.clone();
+    let task = tokio::spawn(async move {
+        let http = launcher_core::yggdrasil::http_client().unwrap();
+        launcher_core::shared::keep_beating(&http, &account, "w", "t", Duration::from_millis(20), move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+        .await;
+    });
+    let count = || beats.load(std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..600 {
+        if count() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(count() > 1);
+    task.abort();
+    let _ = task.await;
+    let stopped_at = count();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(count(), stopped_at);
+}
+
 /// The relay and the account server, both on this PC.
-async fn services(root: &Path) {
+async fn services(root: &Path) -> Arc<std::sync::Mutex<Vec<String>>> {
     let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = relay.local_addr().unwrap().to_string();
     std::fs::write(root.join("relay-addr"), &addr).unwrap();
@@ -92,14 +121,20 @@ async fn services(root: &Path) {
     let api = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let account = serde_json::json!({ "api_root": format!("http://{}/yggdrasil/", api.local_addr().unwrap()), "name": "Host", "uuid": "0".repeat(32), "access_token": "t", "client_token": "c" });
     std::fs::write(root.join("litoral-account.json"), account.to_string()).unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
     tokio::spawn(async move {
         while let Ok((mut s, _)) = api.accept().await {
-            let _ = s.read(&mut [0u8; 4096]).await;
+            let mut request = [0u8; 4096];
+            let n = s.read(&mut request).await.unwrap_or(0);
+            let first = String::from_utf8_lossy(&request[..n]).lines().next().unwrap_or_default().to_string();
+            log.lock().unwrap().push(first);
             let body = serde_json::json!({ "ticket": mint_ticket(SECRET.as_bytes(), 7, 4_000_000_000), "relay": addr }).to_string();
             let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             let _ = s.write_all(answer.as_bytes()).await;
         }
     });
+    seen
 }
 
 async fn echo(player: &mut TcpStream, text: &[u8]) {
@@ -115,6 +150,17 @@ async fn ended(run: &RunningServer) -> Option<i32> {
     code.unwrap()
 }
 
+/// A failed test must not leave its server (and keeper) running.
+struct Reap(PathBuf);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if let Some(java) = launcher_core::keeper::running(&self.0) {
+            java.kill();
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_server_outlives_the_launcher_and_is_controlled_by_the_next_one() {
     if let Ok(spec) = std::env::var(LAUNCHER) {
@@ -128,6 +174,7 @@ async fn a_server_outlives_the_launcher_and_is_controlled_by_the_next_one() {
     let paths = Paths::new(root.clone());
     let dir = hosting::server_dir(&paths, ID).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
+    let _reap = Reap(dir.clone());
     let port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
     std::fs::write(dir.join("server.json"), serde_json::to_vec(&server(port)).unwrap()).unwrap();
     std::fs::write(dir.join("Fake.java"), SERVER).unwrap();
@@ -138,7 +185,7 @@ async fn a_server_outlives_the_launcher_and_is_controlled_by_the_next_one() {
     let mut jar = vec!["cfm", "server.jar", "manifest.txt"];
     jar.extend(classes.iter().map(String::as_str));
     tool("jar", &jar);
-    services(&root).await;
+    let requests = services(&root).await;
 
     // The first launcher runs as its own process and exits with the server up.
     let java = jdk.join(if cfg!(windows) { "java.exe" } else { "java" });
@@ -150,6 +197,26 @@ async fn a_server_outlives_the_launcher_and_is_controlled_by_the_next_one() {
         .await
         .unwrap();
     assert!(status.success());
+
+    // With no launcher at all the keeper still notes that it loaded and renews the shared lock.
+    for _ in 0..100 {
+        if launcher_core::keeper::is_ready(&dir) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(launcher_core::keeper::is_ready(&dir));
+    let lease = launcher_core::keeper::lease_path(&dir);
+    std::fs::write(&lease, serde_json::json!({ "session": { "id": "00000000-0000-0000-0000-000000000001", "token": "lock-token", "was_dirty": false }, "ran": true }).to_string()).unwrap();
+    let beaten = || requests.lock().unwrap().iter().any(|r| r.starts_with("PUT ") && r.contains("000000000001/lock"));
+    for _ in 0..100 {
+        if beaten() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(beaten(), "{:?}", requests.lock().unwrap());
+    std::fs::remove_file(&lease).unwrap();
 
     // With no launcher at all, a friend joins through the tunnel.
     let address = std::fs::read_to_string(root.join("address")).unwrap();

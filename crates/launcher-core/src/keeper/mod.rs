@@ -28,11 +28,32 @@ const EXIT: &str = "exit.json";
 const COMMANDS: &str = "commands";
 const TUNNEL: &str = "tunnel.json";
 const SHARE: &str = "share.txt";
+const READY: &str = "ready";
+const LEASE: &str = "lease.json";
 const CONSOLE: &str = "console.log";
 const ERRORS: &str = "errors.log";
 /// Marks a command line meant for the keeper itself; everything else starts with [`CONSOLE_MARK`].
 const TUNNEL_MARK: char = '!';
 const CONSOLE_MARK: char = '>';
+
+/// The lock of a shared server as written beside it: the next launcher takes it over, and the keeper
+/// renews it meanwhile. It holds the lock token only; the account stays in its own file.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavedLease {
+    pub session: crate::shared::SharedSession,
+    /// The server finished loading at least once while the lock was held.
+    pub ran: bool,
+}
+
+/// Where the [`SavedLease`] of a server is.
+pub fn lease_path(server_dir: &Path) -> PathBuf {
+    keeper_dir(server_dir).join(LEASE)
+}
+
+/// Whether the running server finished loading, however long ago.
+pub fn is_ready(server_dir: &Path) -> bool {
+    keeper_dir(server_dir).join(READY).is_file()
+}
 
 /// Where the keeper of a server leaves its files.
 pub fn keeper_dir(server_dir: &Path) -> PathBuf {

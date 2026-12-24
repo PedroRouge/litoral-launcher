@@ -77,10 +77,10 @@ pub fn stop(shared: &Shared) {
 }
 
 /// The player stopped sharing: everything closes.
-pub fn unshare(app: &AppHandle) {
+pub async fn unshare(app: &AppHandle) {
     let shared = app.state::<AppState>().ingame.clone();
     shared.kept.store(false, Ordering::Relaxed);
-    crate::servers::unshare_all(app, None);
+    crate::servers::unshare_all(app, None).await;
     stop(&shared);
 }
 
@@ -210,7 +210,7 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     let api = core.playit();
 
     // One thing is shared at a time: whatever else was open closes first.
-    crate::servers::unshare_all(app, keeper.map(RunningServer::pid));
+    crate::servers::unshare_all(app, keeper.map(RunningServer::pid)).await;
     shared.kept.store(false, Ordering::Relaxed);
     if keeper.is_some() {
         if let Some(d) = lock(&shared.daemon).take() {

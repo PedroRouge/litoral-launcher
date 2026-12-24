@@ -390,8 +390,8 @@ pub async fn world_share(app: AppHandle, port: u16) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub fn world_unshare(app: AppHandle) {
-    bridge::world_unshare(&app)
+pub async fn world_unshare(app: AppHandle) {
+    bridge::world_unshare(&app).await
 }
 
 #[tauri::command]
@@ -475,8 +475,8 @@ pub async fn server_share(app: AppHandle, id: String) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub fn server_unshare(app: AppHandle) {
-    crate::bridge::world_unshare(&app);
+pub async fn server_unshare(app: AppHandle) {
+    crate::bridge::world_unshare(&app).await;
 }
 
 #[tauri::command]

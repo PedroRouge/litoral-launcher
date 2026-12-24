@@ -14,6 +14,7 @@ use super::*;
 use crate::forward::{Forwarder, SHARE_PORT};
 use crate::paths::Paths;
 use crate::util::{no_window, now_ms};
+use crate::shared::{self, LOCK_BEAT};
 use crate::{friends, relay, tunnel, yggdrasil};
 
 const TICK: Duration = Duration::from_millis(200);
@@ -25,10 +26,21 @@ enum Tunnel {
 }
 
 impl Tunnel {
-    fn stop(self) {
+    /// Returns once its local port and its program are gone, so the next tunnel can take them.
+    async fn stop(self) {
         match self {
             Tunnel::Relay(r) => r.stop(),
-            Tunnel::Playit(_forwarder, daemon) => daemon.stop(),
+            Tunnel::Playit(forwarder, daemon) => {
+                daemon.stop();
+                for _ in 0..100 {
+                    if !daemon.is_running() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                drop(forwarder);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
     }
 }
@@ -80,11 +92,17 @@ async fn keep(dir: &Path) {
     let tunnel = Arc::new(Mutex::new(None::<Tunnel>));
     let (tx, rx) = mpsc::unbounded_channel::<TunnelRequest>();
     let worker = tokio::spawn(tunnels(dir.to_path_buf(), spec.data_root.clone(), tunnel.clone(), rx));
+    let beats = tokio::spawn(renew_lock(dir.to_path_buf(), Paths::new(spec.data_root.clone())));
     let mut offset = 0u64;
+    let (mut console, mut ready) = (0u64, false);
     let status = loop {
         tokio::select! {
             s = child.wait() => break s,
             () = tokio::time::sleep(TICK) => {
+                // Kept on disk: the line scrolls out of what a later launcher reads again.
+                if !ready && new_lines(&dir.join(CONSOLE), &mut console).iter().any(|l| l.contains("Done (") && l.contains("For help")) {
+                    ready = std::fs::write(dir.join(READY), b"").is_ok();
+                }
                 for line in new_lines(&dir.join(COMMANDS), &mut offset) {
                     if let Some(command) = line.strip_prefix(CONSOLE_MARK) {
                         if let Some(w) = stdin.as_mut() {
@@ -104,9 +122,28 @@ async fn keep(dir: &Path) {
         tracing::error!("could not save the exit code: {e}");
     }
     worker.abort();
+    beats.abort();
     let open = tunnel.lock().await.take();
     if let Some(t) = open {
-        t.stop();
+        t.stop().await;
+    }
+}
+
+/// Renews the lock of a shared server while it runs, so nobody else opens the same world while the
+/// launcher is closed. The account is only read.
+async fn renew_lock(dir: PathBuf, paths: Paths) {
+    let mut last: Option<(String, std::time::Instant)> = None;
+    loop {
+        tokio::time::sleep(TICK).await;
+        let Some(SavedLease { session, .. }) = read_json(&dir.join(LEASE)) else { continue };
+        if last.as_ref().is_some_and(|(token, at)| *token == session.token && at.elapsed() < LOCK_BEAT) {
+            continue;
+        }
+        last = Some((session.token.clone(), std::time::Instant::now()));
+        let (Ok(Some(account)), Ok(http)) = (yggdrasil::AccountStore::new(&paths).load().await, yggdrasil::http_client()) else { continue };
+        if let Err(e) = shared::beat(&http, &account, &session.id, &session.token).await {
+            tracing::warn!("could not renew the shared lock: {e}");
+        }
     }
 }
 
@@ -127,7 +164,7 @@ async fn tunnels(dir: PathBuf, data_root: PathBuf, current: Arc<Mutex<Option<Tun
     let paths = Paths::new(data_root);
     while let Some(request) = rx.recv().await {
         if let Some(old) = current.lock().await.take() {
-            old.stop();
+            old.stop().await;
         }
         let mut reply = TunnelReply::default();
         match request {

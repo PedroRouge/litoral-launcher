@@ -9,7 +9,7 @@ mod sync;
 
 pub use api::{add_member, beat, destroy, list, release, remove_member, SharedList, SharedMember, SharedServer, SharedUsage};
 pub use sync::{Preview, Resolution, SharedSession, Transfer};
-pub use api::LOCK_BEAT;
+pub use api::{keep_beating, LOCK_BEAT};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

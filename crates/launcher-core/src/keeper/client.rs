@@ -127,7 +127,7 @@ pub fn running(server_dir: &Path) -> Option<ProcessId> {
 /// Removes what a keeper left, once its server's end has been dealt with.
 pub fn forget(server_dir: &Path) {
     let dir = keeper_dir(server_dir);
-    for name in [STATE, EXIT, SPEC, COMMANDS, TUNNEL, SHARE] {
+    for name in [STATE, EXIT, SPEC, COMMANDS, TUNNEL, SHARE, READY] {
         match std::fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!("could not remove {name}: {e}"),
             _ => {}

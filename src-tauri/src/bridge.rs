@@ -1296,8 +1296,8 @@ pub async fn open_tunnel_to(app: &AppHandle, port: u16, keeper: Option<&launcher
     })
 }
 
-pub fn world_unshare(app: &AppHandle) {
-    crate::ingame::unshare(app);
+pub async fn world_unshare(app: &AppHandle) {
+    crate::ingame::unshare(app).await;
 }
 
 pub async fn game_invites(app: &AppHandle) -> Result<Vec<launcher_core::friends::GameInvite>, String> {
