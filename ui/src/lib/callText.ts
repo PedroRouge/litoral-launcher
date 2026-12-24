@@ -15,6 +15,8 @@ export function noticeText(language: Language, n: CallNotice): string {
     call_full: ["Calls hold up to 4 people.", "Las llamadas admiten hasta 4 personas."],
     not_all_friends: ["That friend is not friends with everyone in the call.", "Ese amigo no es amigo de todos los que están en la llamada."],
     not_friends: ["You can only call your friends.", "Solo podés llamar a tus amigos."],
+    room_full: ["That voice channel is full.", "Ese canal de voz está lleno."],
+    channel_gone: ["That voice channel is not available.", "Ese canal de voz ya no está disponible."],
     answer_first: ["Answer or decline the incoming call first.", "Atendé o rechazá primero la llamada entrante."],
     call_ended: ["That call already ended.", "Esa llamada ya terminó."],
     mic_denied: ["The launcher may not use the microphone. Allow it in Windows Settings, under Privacy, Microphone.", "El launcher no tiene permiso para usar el micrófono. Permitilo en Configuración de Windows, Privacidad, Micrófono."],
@@ -27,9 +29,15 @@ export function noticeText(language: Language, n: CallNotice): string {
   return text ? t(text[0], text[1]) : t(`The call failed: ${n.message}`, `La llamada falló: ${n.message}`);
 }
 
+/** The same notices for a voice channel, where "the call ended" means I am no longer in it. */
+export function roomNoticeText(language: Language, n: CallNotice): string {
+  return n.kind === "error" ? noticeText(language, n) : tx(language, "You are no longer in the voice channel.", "Ya no estás en el canal de voz.");
+}
+
 export function failText(language: Language, name: string, reason: FailReason): string {
+  if (reason === "relay") return tx(language, `Could not connect to ${name}, not even through the relay server. Check your connection, firewall or VPN.`, `No se pudo conectar con ${name}, ni siquiera por el servidor de retransmisión. Revisá tu conexión, firewall o VPN.`);
   return reason === "nat"
-    ? tx(language, `Could not connect to ${name} directly: one of the two networks blocks direct connections (strict NAT) and the launcher has no relay server. Try another network or turn off the VPN.`, `No se pudo conectar directo con ${name}: una de las dos redes bloquea las conexiones directas (NAT estricto) y el launcher no tiene servidor de retransmisión. Probá otra red o apagá la VPN.`)
+    ? tx(language, `Could not connect to ${name} directly: one of the two networks blocks direct connections (strict NAT) and there is no relay server right now. Try another network or turn off the VPN.`, `No se pudo conectar directo con ${name}: una de las dos redes bloquea las conexiones directas (NAT estricto) y ahora no hay servidor de retransmisión. Probá otra red o apagá la VPN.`)
     : tx(language, `Could not connect to ${name}: your network blocks the connection test (UDP). Check the firewall or VPN.`, `No se pudo conectar con ${name}: tu red bloquea la prueba de conexión (UDP). Revisá el firewall o la VPN.`);
 }
 

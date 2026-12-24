@@ -1,5 +1,7 @@
 /** Creating and running communities: membership, invitations and channels. */
 import type { AuthUser } from "../auth";
+import { occupancy } from "../voice/channels";
+import { expel, STALE_SECONDS } from "../voice/rooms";
 import { friendOf } from "../chat/common";
 import { ONLINE_WINDOW } from "../friends";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "../util";
@@ -27,6 +29,7 @@ export async function create(req: Request, env: Env, user: AuthUser): Promise<Re
     env.DB.prepare(`INSERT INTO communities (owner_id, name, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM communities WHERE owner_id = ?) < ? AND ${JOINED} < ?`).bind(user.id, name, t, user.id, LIMITS.owned, user.id, LIMITS.joined),
     env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) SELECT last_insert_rowid(), ?, 'member', ?, ? WHERE changes() > 0").bind(user.id, user.id, t),
     env.DB.prepare("INSERT INTO channels (community_id, name, created_at) SELECT community_id, 'general', ? FROM community_members WHERE rowid = last_insert_rowid() AND changes() > 0").bind(t),
+    env.DB.prepare("INSERT INTO voice_channels (community_id, name, created_at) SELECT community_id, 'general', ? FROM channels WHERE id = last_insert_rowid() AND changes() > 0").bind(t),
   ]);
   if (!made!.meta.changes) {
     if ((await count(env, "SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?", user.id)) >= LIMITS.owned) throw limit("owned_limit", `You can own up to ${LIMITS.owned} communities.`);
@@ -62,6 +65,7 @@ export async function detail(env: Env, user: AuthUser, id: number): Promise<Resp
     name: community.name,
     owner: community.ownerId === user.id,
     muted: !!community.muted,
+    voice: await occupancy(env, user, id, STALE_SECONDS),
     channels: channels.results.map((c) => ({ id: c.id, name: c.name, unread: unread.find((u) => u.channelId === c.id)?.unread ?? 0 })),
     members: members.results.map((m) => ({
       username: m.username,
@@ -134,6 +138,7 @@ export async function respond(env: Env, user: AuthUser, id: number, accept: bool
 
 /** Takes a person out, with the invitations they sent that nobody answered yet. */
 async function drop(env: Env, communityId: number, userId: number): Promise<void> {
+  await expel(env, communityId, userId);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM community_members WHERE community_id = ? AND (user_id = ? OR (state = 'invited' AND invited_by = ?))").bind(communityId, userId, userId),
     env.DB.prepare("DELETE FROM channel_reads WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE community_id = ?)").bind(userId, communityId),

@@ -287,6 +287,12 @@ export const HangUpIcon = (p: P) => (
   </svg>
 );
 
+export const SpeakerIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11" />
+  </svg>
+);
+
 export const SlidersIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0" />

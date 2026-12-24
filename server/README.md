@@ -138,3 +138,10 @@ npx wrangler deploy
 
 A player's own key (Settings > CurseForge) is still used first; the proxy is the fallback when there is none or
 CurseForge rejects it. Sign-ups are limited to 5 per hour per address and 60 per day overall.
+
+## Voice relay (optional)
+
+When two players cannot connect directly, and in voice channels above 8 people, audio goes through a LiveKit
+project. Set it up with `npx wrangler secret put` for `LIVEKIT_URL`, `LIVEKIT_API_KEY` and
+`LIVEKIT_API_SECRET`. Without them voice stays direct. Apply migration `0011` before deploying.
+The launcher CSP only allows `*.livekit.cloud`.

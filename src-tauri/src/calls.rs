@@ -2,9 +2,10 @@
 //! and the global push-to-talk key. The audio itself lives in the window.
 
 use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use launcher_core::calls::{self, CallPoll};
+use launcher_core::calls::{self, CallPoll, RelayPass};
 use launcher_core::yggdrasil;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -22,17 +23,27 @@ fn text(e: launcher_core::Error) -> String {
     e.to_string()
 }
 
+/// One client for every call request: a new one each time paid a fresh TLS handshake, which was most of
+/// the wait while two players connected.
+fn http() -> CmdResult<reqwest::Client> {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = HTTP.get() {
+        return Ok(client.clone());
+    }
+    let client = yggdrasil::http_client().map_err(text)?;
+    Ok(HTTP.get_or_init(|| client).clone())
+}
+
 async fn session(app: &AppHandle) -> CmdResult<(reqwest::Client, yggdrasil::Account)> {
     let account = friends_account(app).await?.ok_or_else(need_account)?;
-    Ok((yggdrasil::http_client().map_err(text)?, account))
+    Ok((http()?, account))
 }
 
 /// Empty without an account, so the UI can poll without caring.
 #[tauri::command]
 pub async fn call_poll(app: AppHandle, after: i64) -> CmdResult<CallPoll> {
     let Some(a) = friends_account(&app).await? else { return Ok(CallPoll::default()) };
-    let http = yggdrasil::http_client().map_err(text)?;
-    calls::poll(&http, &a, after).await.map_err(text)
+    calls::poll(&http()?, &a, after).await.map_err(text)
 }
 
 #[tauri::command]
@@ -57,6 +68,54 @@ pub async fn call_leave(app: AppHandle, id: i64) -> CmdResult<()> {
 pub async fn call_signal(app: AppHandle, id: i64, to: String, kind: String, sdp: String) -> CmdResult<()> {
     let (http, a) = session(&app).await?;
     calls::signal(&http, &a, id, &to, &kind, &sdp).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn call_escalate(app: AppHandle, id: i64) -> CmdResult<bool> {
+    let (http, a) = session(&app).await?;
+    calls::escalate(&http, &a, id).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn call_token(app: AppHandle, id: i64) -> CmdResult<RelayPass> {
+    let (http, a) = session(&app).await?;
+    calls::token(&http, &a, id).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_join(app: AppHandle, channel: i64) -> CmdResult<()> {
+    let (http, a) = session(&app).await?;
+    calls::voice_join(&http, &a, channel).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_leave(app: AppHandle, channel: i64) -> CmdResult<()> {
+    let (http, a) = session(&app).await?;
+    calls::voice_leave(&http, &a, channel).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_poll(app: AppHandle, channel: i64, after: i64) -> CmdResult<CallPoll> {
+    let (http, a) = session(&app).await?;
+    calls::voice_poll(&http, &a, channel, after).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_signal(app: AppHandle, channel: i64, to: String, kind: String, sdp: String) -> CmdResult<()> {
+    let (http, a) = session(&app).await?;
+    calls::voice_signal(&http, &a, channel, &to, &kind, &sdp).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_escalate(app: AppHandle, channel: i64) -> CmdResult<bool> {
+    let (http, a) = session(&app).await?;
+    calls::voice_escalate(&http, &a, channel).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn voice_token(app: AppHandle, channel: i64) -> CmdResult<RelayPass> {
+    let (http, a) = session(&app).await?;
+    calls::voice_token(&http, &a, channel).await.map_err(text)
 }
 
 /// While a call is on, the window is neither destroyed for low power nor quit by closing it.

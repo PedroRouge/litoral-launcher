@@ -5,10 +5,11 @@ import { parsePrefs, pollDelay } from "../lib/call";
 import type { CallPrefs } from "../lib/call";
 import { canPickSpeaker, createCallAudio } from "../lib/callAudio";
 import { CallEngine } from "../lib/callEngine";
-import type { CallNotice, CallState, PeerLike } from "../lib/callEngine";
-import { noticeText } from "../lib/callText";
+import type { CallApi, CallDeps, CallNotice, CallState, PeerLike } from "../lib/callEngine";
+import { noticeText, roomNoticeText } from "../lib/callText";
 import { ipc, isTauri } from "../lib/ipc";
 import { fakeVoice } from "../lib/mockCalls";
+import { connectSfu } from "../lib/sfu";
 import { tx, useLanguage } from "../lib/language";
 import { useLauncher } from "./useLauncher";
 
@@ -19,8 +20,22 @@ export interface Device {
   label: string;
 }
 
+/** The voice channel being joined, as the bar names it. */
+export interface VoiceRoom {
+  channelId: number;
+  channelName: string;
+  communityId: number;
+  communityName: string;
+}
+
 interface CallCtx {
   call: CallState;
+  /** The voice channel I am in; `phase` is `idle` outside one. */
+  voice: CallState;
+  room: VoiceRoom | null;
+  /** Enters with one click, leaving whatever call or channel I was in. */
+  joinVoice: (room: VoiceRoom) => void;
+  leaveVoice: () => void;
   /** Who is talking right now; the empty string is me. */
   talking: ReadonlySet<string>;
   prefs: CallPrefs;
@@ -80,7 +95,42 @@ async function listDevices(): Promise<{ mics: Device[]; speakers: Device[] }> {
   return { mics: of("audioinput"), speakers: of("audiooutput") };
 }
 
-function createStore(events: { notice: (n: CallNotice) => void; me: () => string }) {
+const CALLS: CallApi = {
+  poll: ipc.callPoll,
+  start: ipc.callStart,
+  accept: ipc.callAccept,
+  leave: ipc.callLeave,
+  signal: ipc.callSignal,
+  escalate: ipc.callEscalate,
+  token: ipc.callToken,
+};
+
+/** A voice channel speaks the same protocol as a call; its id is the channel's. */
+function voiceApi(): CallApi {
+  let channel = 0;
+  return {
+    poll: (after) => ipc.voicePoll(channel, after),
+    start: async (id) => {
+      channel = Number(id);
+      await ipc.voiceJoin(channel);
+      return channel;
+    },
+    // Nobody rings in a channel.
+    accept: async () => undefined,
+    leave: ipc.voiceLeave,
+    signal: ipc.voiceSignal,
+    escalate: ipc.voiceEscalate,
+    token: ipc.voiceToken,
+  };
+}
+
+interface StoreEvents {
+  notice: (n: CallNotice) => void;
+  roomNotice: (n: CallNotice) => void;
+  me: () => string;
+}
+
+function createStore(events: StoreEvents) {
   const listeners = new Set<() => void>();
   let talking: ReadonlySet<string> = new Set();
   const emit = () => listeners.forEach((l) => l());
@@ -88,22 +138,24 @@ function createStore(events: { notice: (n: CallNotice) => void; me: () => string
     talking = who;
     emit();
   });
-  const engine = new CallEngine<MediaStreamTrack, MediaStream>({
-    api: { poll: ipc.callPoll, start: ipc.callStart, accept: ipc.callAccept, leave: ipc.callLeave, signal: ipc.callSignal },
+  const shared: Omit<CallDeps<MediaStreamTrack, MediaStream>, "api" | "notice"> = {
     me: events.me,
     // Borrowed edge: RTCPeerConnection has every member of PeerLike, with wider overloads than TypeScript can match.
     createPeer: (config) => new RTCPeerConnection(config) as unknown as PeerLike<MediaStreamTrack, MediaStream>,
     getMic,
     remote: audio.remote,
     local: audio.local,
-    notice: events.notice,
     changed: emit,
-  });
+    sfu: connectSfu,
+  };
+  // Only one of the two ever holds the microphone: entering one leaves the other.
+  const engine = new CallEngine({ ...shared, api: CALLS, notice: events.notice });
+  const channels = new CallEngine({ ...shared, api: voiceApi(), notice: events.roomNotice, room: true });
   const subscribe = (l: () => void) => {
     listeners.add(l);
     return () => void listeners.delete(l);
   };
-  return { engine, audio, subscribe, state: () => engine.snapshot, talking: () => talking };
+  return { engine, channels, audio, subscribe, state: () => engine.snapshot, voice: () => channels.snapshot, talking: () => talking };
 }
 
 export function CallProvider({ children }: { children: ReactNode }) {
@@ -115,10 +167,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
     createStore({
       me: () => latest.current.litoral?.name ?? "",
       notice: (n) => latest.current.notify(noticeText(latest.current.language, n), n.kind === "error" ? "err" : "ok"),
+      roomNotice: (n) => latest.current.notify(roomNoticeText(latest.current.language, n), n.kind === "error" ? "err" : "ok"),
     }),
   );
-  const { engine, audio } = store;
+  const { engine, channels, audio } = store;
   const call = useSyncExternalStore(store.subscribe, store.state);
+  const voice = useSyncExternalStore(store.subscribe, store.voice);
+  const [room, setRoom] = useState<VoiceRoom | null>(null);
   const talking = useSyncExternalStore(store.subscribe, store.talking);
   const [prefs, setAll] = useState<CallPrefs>(() => parsePrefs(window.localStorage.getItem(PREFS_KEY)));
   const [devices, setDevices] = useState<{ mics: Device[]; speakers: Device[] }>({ mics: [], speakers: [] });
@@ -136,15 +191,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  useEffect(() => void engine.setMic(prefs.mic), [engine, prefs.mic]);
+  useEffect(() => {
+    void engine.setMic(prefs.mic);
+    void channels.setMic(prefs.mic);
+  }, [engine, channels, prefs.mic]);
   useEffect(() => audio.setOutput(prefs.speaker), [audio, prefs.speaker]);
   useEffect(() => Object.entries(prefs.volumes).forEach(([n, v]) => audio.setVolume(n, v)), [audio, prefs.volumes]);
-  useEffect(() => audio.setDeafened(call.deafened), [audio, call.deafened]);
+  useEffect(() => audio.setDeafened(call.deafened || voice.deafened), [audio, call.deafened, voice.deafened]);
 
   const refreshDevices = useCallback(() => {
     listDevices().then(setDevices, () => undefined);
   }, []);
-  const live = call.phase !== "idle";
+  const inRoom = voice.phase !== "idle";
+  const live = call.phase !== "idle" || inRoom;
   useEffect(() => {
     if (!live) return;
     refreshDevices();
@@ -171,9 +230,27 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
   }, [engine, signedIn, hasFriends, online, live, call.phase, dialing]);
 
+  // A channel is only asked about while I am in it.
   useEffect(() => {
-    if (!signedIn) void engine.hangUp();
-  }, [engine, signedIn]);
+    if (!inRoom) return;
+    let alive = true;
+    let timer = 0;
+    const loop = async () => {
+      await channels.tick();
+      if (alive) timer = window.setTimeout(loop, channels.settled ? 4_000 : 1_000);
+    };
+    void loop();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [channels, inRoom, room?.channelId]);
+
+  useEffect(() => {
+    if (signedIn) return;
+    void engine.hangUp();
+    void channels.hangUp();
+  }, [engine, channels, signedIn]);
 
   // Keeps the window alive during a call; see `call_set_active`.
   useEffect(() => {
@@ -191,13 +268,17 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [call.phase, call.id, call.from]);
 
   // Push-to-talk reserves the key only while connected to a call.
-  const pttKey = prefs.ptt && (call.phase === "active" || call.phase === "outgoing") ? prefs.pttKey : null;
+  const pttKey = prefs.ptt && (call.phase === "active" || call.phase === "outgoing" || inRoom) ? prefs.pttKey : null;
   useEffect(() => {
     engine.setPushToTalk(prefs.ptt);
+    channels.setPushToTalk(prefs.ptt);
     setPttError(false);
     if (!pttKey) return;
     let alive = true;
-    const stop = ipc.onPtt((down) => engine.setTalking(down));
+    const stop = ipc.onPtt((down) => {
+      engine.setTalking(down);
+      channels.setTalking(down);
+    });
     ipc.callPttKey(pttKey).catch(() => {
       if (!alive) return;
       setPttError(true);
@@ -208,9 +289,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
       alive = false;
       stop();
       engine.setTalking(false);
+      channels.setTalking(false);
       ipc.callPttKey(null).catch(() => undefined);
     };
-  }, [engine, pttKey, prefs.ptt]);
+  }, [engine, channels, pttKey, prefs.ptt]);
 
   // Follows the pressed button until it is gone; it never takes the focus from somewhere else.
   useEffect(() => {
@@ -230,7 +312,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
     run(...args);
   };
 
+  const joinVoice = async (next: VoiceRoom) => {
+    if (channels.snapshot.busy || (channels.snapshot.phase !== "idle" && channels.snapshot.id === next.channelId)) return;
+    // A ringing call is left ringing: entering a channel does not answer nor decline it.
+    if (engine.snapshot.phase !== "incoming") await engine.hangUp();
+    await channels.hangUp();
+    setRoom(next);
+    await channels.enter(next.channelId);
+  };
+
   const value: CallCtx = {
+    voice,
+    room,
+    joinVoice: (next) => void joinVoice(next),
+    leaveVoice: act(() => void channels.hangUp()),
     call,
     talking,
     prefs,
@@ -242,12 +337,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
     pttError,
     stage,
     setStage: act(setStage),
-    dial: act((username: string) => void engine.start(username).then(() => setDialing((n) => n + 1))),
-    accept: act(() => void engine.accept()),
+    dial: act((username: string) => void channels.hangUp().then(() => engine.start(username)).then(() => setDialing((n) => n + 1))),
+    accept: act(() => void channels.hangUp().then(() => engine.accept())),
     hangUp: act(() => void engine.hangUp()),
-    retry: act((username: string) => engine.retry(username)),
-    setMuted: (on) => engine.setMuted(on),
-    setDeafened: (on) => engine.setDeafened(on),
+    retry: act((username: string) => (channels.snapshot.phase === "idle" ? engine : channels).retry(username)),
+    setMuted: (on) => {
+      engine.setMuted(on);
+      channels.setMuted(on);
+    },
+    setDeafened: (on) => {
+      engine.setDeafened(on);
+      channels.setDeafened(on);
+    },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

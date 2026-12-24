@@ -61,12 +61,29 @@ pub struct Member {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceMember {
+    pub username: String,
+    /// How long they have been connected.
+    pub seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceChannel {
+    pub id: i64,
+    pub name: String,
+    pub members: Vec<VoiceMember>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Detail {
     pub id: i64,
     pub name: String,
     pub owner: bool,
     pub muted: bool,
     pub channels: Vec<Channel>,
+    /// Empty from a server that predates voice channels.
+    #[serde(default)]
+    pub voice: Vec<VoiceChannel>,
     pub members: Vec<Member>,
 }
 
@@ -104,6 +121,9 @@ pub enum Action {
     Send { channel_id: i64, text: String, reply_to: Option<i64> },
     React { channel_id: i64, message_id: i64, emoji: String, on: bool },
     Typing { channel_id: i64 },
+    CreateVoice { id: i64, name: String },
+    RenameVoice { channel_id: i64, name: String },
+    DeleteVoice { channel_id: i64 },
 }
 
 impl Action {
@@ -126,6 +146,9 @@ impl Action {
             Send { channel_id, text, reply_to } => (Method::POST, channel(channel_id, "/messages"), Some(json!({ "text": text, "replyTo": reply_to }))),
             React { channel_id, message_id, emoji, on } => (Method::POST, channel(channel_id, "/reactions"), Some(json!({ "id": message_id, "emoji": emoji, "on": on }))),
             Typing { channel_id } => (Method::POST, channel(channel_id, "/typing"), Some(json!({}))),
+            CreateVoice { id, name } => (Method::POST, community(id, "/voice"), Some(json!({ "name": name }))),
+            RenameVoice { channel_id, name } => (Method::PATCH, format!("/v1/voice/{channel_id}"), Some(json!({ "name": name }))),
+            DeleteVoice { channel_id } => (Method::DELETE, format!("/v1/voice/{channel_id}"), None),
         })
     }
 }

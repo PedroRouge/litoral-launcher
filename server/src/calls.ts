@@ -5,6 +5,8 @@
 import type { AuthUser } from "./auth";
 import { areFriends, type Peer } from "./chat/common";
 import { ONLINE_WINDOW } from "./friends";
+import { pass, relayConfigured } from "./livekit";
+import { readSignal } from "./signal";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
 export const MAX_MEMBERS = 4;
@@ -14,8 +16,6 @@ export const RING_SECONDS = 45;
 export const STALE_SECONDS = 40;
 /** How often a poll writes "still here". */
 const SEEN_EVERY = 10;
-/** An audio-only offer with its candidates is a few KB. */
-const SDP_MAX = 12_000;
 /** Polls per user per minute, counted in memory so that limiting them costs no D1 writes (best effort). */
 export const POLLS_PER_MINUTE = 90;
 
@@ -166,12 +166,9 @@ export async function leave(req: Request, env: Env, user: AuthUser): Promise<Res
 
 export async function signal(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await rateLimit(env, `sig:${user.id}`, 60, 60);
-  const body = await readJson(req, SDP_MAX + 2_000);
+  const { body, kind, sdp, to } = await readSignal(req);
   const id = callId(body);
-  const kind = body.kind === "offer" || body.kind === "answer" ? body.kind : null;
-  const sdp = body.sdp;
-  if (!kind || typeof sdp !== "string" || sdp.length > SDP_MAX || !sdp.startsWith("v=0")) throw new ApiError(400, "bad_signal", "That is not a valid call signal.");
-  const other = await friendNamed(env, user, parseUsername(body.to));
+  const other = await friendNamed(env, user, to);
   const { results } = await env.DB.prepare(`SELECT ${MEMBER} FROM call_members m WHERE m.call_id = ? AND m.user_id IN (?, ?) AND m.state = 'joined'`).bind(id, user.id, other.id).all<Member>();
   if (results.length !== 2) throw new ApiError(404, "call_ended", "That call already ended.");
   // One offer and one answer per pair at most: a newer one replaces the old.
@@ -184,7 +181,7 @@ export async function signal(req: Request, env: Env, user: AuthUser): Promise<Re
 
 const polls = new Map<number, { start: number; count: number }>();
 
-function throttle(userId: number): void {
+export function throttle(userId: number): void {
   const t = now();
   const w = polls.get(userId);
   if (!w || t - w.start >= 60) {
@@ -222,9 +219,13 @@ export async function poll(env: Env, user: AuthUser, url: URL): Promise<Response
     .bind(user.id, after, me.callId)
     .all<{ id: number; sender: string; kind: string; sdp: string }>();
   const inviter = members.find((m) => m.userId === me.invitedBy);
+  const room = await env.DB.prepare("SELECT sfu FROM calls WHERE id = ?").bind(me.callId).first<{ sfu: number }>();
   return json({
+    now: t,
     call: {
       id: me.callId,
+      sfu: !!room?.sfu,
+      joinedAt: me.joinedAt,
       state: me.state,
       // Empty when whoever invited me has already left.
       from: inviter && inviter.userId !== user.id ? inviter.username : "",
@@ -232,6 +233,32 @@ export async function poll(env: Env, user: AuthUser, url: URL): Promise<Response
     },
     signals: results.map((s) => ({ id: s.id, from: s.sender, kind: s.kind, sdp: s.sdp })),
   });
+}
+
+async function joinedIn(env: Env, userId: number, id: number): Promise<{ sfu: number; createdAt: number }> {
+  const row = await env.DB.prepare("SELECT c.sfu AS sfu, c.created_at AS createdAt FROM call_members m JOIN calls c ON c.id = m.call_id WHERE m.user_id = ? AND m.call_id = ? AND m.state = 'joined'")
+    .bind(userId, id)
+    .first<{ sfu: number; createdAt: number }>();
+  if (!row) throw new ApiError(404, "call_ended", "That call already ended.");
+  return row;
+}
+
+/** Someone could not connect directly: the whole call moves to the relay, if there is one. */
+export async function escalate(req: Request, env: Env, user: AuthUser): Promise<Response> {
+  await rateLimit(env, `vrelay:${user.id}`, 20, 60);
+  const id = callId(await readJson(req));
+  await joinedIn(env, user.id, id);
+  if (!relayConfigured(env)) return json({ sfu: false });
+  await env.DB.prepare("UPDATE calls SET sfu = 1 WHERE id = ?").bind(id).run();
+  return json({ sfu: true });
+}
+
+export async function token(req: Request, env: Env, user: AuthUser): Promise<Response> {
+  await rateLimit(env, `lktoken:${user.id}`, 12, 60);
+  const id = callId(await readJson(req));
+  const call = await joinedIn(env, user.id, id);
+  if (!call.sfu) throw new ApiError(409, "relay_not_needed", "This call connects directly.");
+  return json(await pass(env, `call-${id}-${call.createdAt}`, user.username));
 }
 
 /** Daily: calls nobody closed. Members and signals go with them. */

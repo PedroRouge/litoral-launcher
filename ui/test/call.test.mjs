@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_CALL_PREFS, failReason, keyLabel, parsePrefs, peerChanges, pollDelay, rms, SELF_SPEAK_LEVEL, shouldOffer, speaking, usableKey } from "../src/lib/call.ts";
+import { ATTEMPT_MS, DEFAULT_CALL_PREFS, elapsed, GIVE_UP_MS, failReason, keyLabel, parsePrefs, peerChanges, pollDelay, rms, SELF_SPEAK_LEVEL, shouldOffer, speaking, usableKey } from "../src/lib/call.ts";
 import { CallEngine } from "../src/lib/callEngine.ts";
 
 const member = (username, joinedAt = 1, state = "joined") => ({ username, state, joinedAt });
@@ -22,8 +22,8 @@ test("connections follow who is in the call, and a rejoin rebuilds", () => {
 test("polling is slow when nothing happens", () => {
   assert.equal(pollDelay("idle", true, false), 30_000);
   assert.equal(pollDelay("idle", true, true), 10_000);
-  assert.equal(pollDelay("incoming", true, true), 2_000);
-  assert.equal(pollDelay("active", false, true), 2_000);
+  assert.equal(pollDelay("incoming", true, true), 1_500);
+  assert.equal(pollDelay("active", false, true), 1_000);
   assert.equal(pollDelay("active", true, true), 5_000);
 });
 
@@ -50,11 +50,13 @@ function fakeServer() {
   let nextSignal = 0;
   let signals = [];
   const sent = [];
+  const escalations = [];
+  const relay = { on: false };
   const view = (me) => {
     if (!call?.members.has(me)) return { call: null, signals: [] };
     const members = [...call.members].filter(([n]) => n !== me).map(([username, m]) => ({ username, ...m }));
     return {
-      call: { id: call.id, state: call.members.get(me).state, from: call.from === me ? "" : call.from, members },
+      call: { id: call.id, sfu: !!call.sfu, state: call.members.get(me).state, from: call.from === me ? "" : call.from, members },
       signals: signals.filter((s) => s.to === me).map(({ id, from, kind, sdp }) => ({ id, from, kind, sdp })),
     };
   };
@@ -72,12 +74,18 @@ function fakeServer() {
       call?.members.delete(me);
       if (call && call.members.size < 2) call = null;
     },
+    escalate: async () => {
+      escalations.push(me);
+      if (call && relay.on) call.sfu = true;
+      return relay.on;
+    },
+    token: async () => ({ url: "wss://relay.test", token: `t-${me}` }),
     signal: async (_id, to, kind, sdp) => {
       sent.push(`${me}>${to}:${kind}`);
       signals.push({ id: ++nextSignal, from: me, to, kind, sdp });
     },
   });
-  return { api, sent, end: () => (call = null) };
+  return { api, sent, relay, escalations, end: () => (call = null) };
 }
 
 function side(name, server, opts = {}) {
@@ -113,6 +121,7 @@ function side(name, server, opts = {}) {
     notice: (n) => out.notices.push(n),
     changed: () => undefined,
     now: () => out.clock,
+    sfu: opts.sfu,
   });
   return out;
 }
@@ -172,8 +181,12 @@ test("an unanswered call says so, and a connection that never comes up explains 
   await beto.engine.tick();
   await beto.engine.accept();
   await ana.engine.tick();
-  ana.clock += 26_000;
-  await ana.engine.tick();
+  // First the direct retry, then (with no relay here) the reason is said.
+  for (let i = 0; i < 2; i++) {
+    ana.clock += ATTEMPT_MS;
+    await ana.engine.tick();
+    await flush();
+  }
   assert.deepEqual([ana.engine.snapshot.members[0].state, ana.engine.snapshot.members[0].reason], ["failed", "no_stun"]);
 });
 
@@ -200,4 +213,117 @@ test("a poll answered late cannot end a call placed after it was sent", async ()
   ana.engine.deps.api.poll = real;
   assert.equal(ana.engine.snapshot.phase, "outgoing");
   assert.deepEqual(ana.notices, []);
+});
+
+/** A relay that lets in whoever has a pass; `down` makes it refuse. */
+function fakeRelay(down = false) {
+  const log = { connects: 0, closed: 0 };
+  return {
+    log,
+    connect: async () => {
+      log.connects++;
+      if (down) throw new Error("no relay");
+      return { names: () => ["beto"], setTrack: async () => undefined, tell: () => undefined, close: () => log.closed++ };
+    },
+  };
+}
+
+async function failingPair(relay, serverHasRelay) {
+  const server = fakeServer();
+  server.relay.on = serverHasRelay;
+  const ana = side("ana", server, { sfu: relay.connect });
+  const beto = side("beto", server, { sfu: fakeRelay().connect });
+  await ana.engine.start("beto");
+  await beto.engine.tick();
+  await beto.engine.accept();
+  await ana.engine.tick();
+  await flush();
+  return { server, ana, beto };
+}
+
+const step = async (side, ms) => {
+  side.clock += ms;
+  await side.engine.tick();
+  await flush();
+};
+
+test("a direct attempt is retried once without a word, then the call moves to the relay", async () => {
+  const relay = fakeRelay();
+  const { server, ana } = await failingPair(relay, true);
+  assert.equal(ana.peers.length, 1);
+  await step(ana, ATTEMPT_MS - 1);
+  assert.equal(ana.peers.length, 1);
+  await step(ana, 1);
+  assert.equal(ana.peers.length, 2);
+  assert.equal(ana.peers[0].closed, true);
+  assert.deepEqual(server.sent.filter((s) => s === "ana>beto:offer"), ["ana>beto:offer", "ana>beto:offer"]);
+  assert.deepEqual([ana.engine.snapshot.members[0].state, server.escalations.length, relay.log.connects], ["connecting", 0, 0]);
+  await step(ana, ATTEMPT_MS);
+  assert.deepEqual(server.escalations, ["ana"]);
+  await step(ana, 1_000);
+  await step(ana, 1_000);
+  assert.equal(ana.peers[1].closed, true);
+  assert.equal(relay.log.connects, 1);
+  assert.deepEqual([ana.engine.snapshot.relay, ana.engine.snapshot.members[0].state], [true, "connected"]);
+  assert.deepEqual(ana.notices, []);
+  await ana.engine.hangUp();
+  assert.equal(relay.log.closed, 1);
+});
+
+test("the answering side never rebuilds, and asks for the relay only if nothing arrives", async () => {
+  const { server, beto } = await failingPair(fakeRelay(), true);
+  await step(beto, ATTEMPT_MS * 2);
+  assert.equal(beto.peers.length, 1);
+  assert.equal(server.escalations.length, 0);
+  await step(beto, GIVE_UP_MS);
+  assert.deepEqual(server.escalations, ["beto"]);
+});
+
+test("only when the relay fails too is it said", async () => {
+  const relay = fakeRelay(true);
+  const { ana } = await failingPair(relay, true);
+  await step(ana, ATTEMPT_MS);
+  await step(ana, ATTEMPT_MS);
+  await step(ana, 1_000);
+  assert.equal(ana.engine.snapshot.members[0].state, "connecting");
+  await step(ana, 1_000);
+  await step(ana, 1_000);
+  assert.deepEqual([ana.engine.snapshot.members[0].state, ana.engine.snapshot.members[0].reason], ["failed", "relay"]);
+  assert.equal(relay.log.connects, 2);
+});
+
+test("a channel is entered without ringing and costs no relay while alone", async () => {
+  const relay = fakeRelay();
+  const track = { enabled: true, stopped: false, stop() { this.stopped = true; } };
+  let members = [];
+  const engine = new CallEngine({
+    api: {
+      start: async () => 9,
+      poll: async () => ({ now: 100, call: { id: 9, state: "joined", from: "", joinedAt: 40, sfu: true, members }, signals: [] }),
+      leave: async () => undefined,
+      token: async () => ({ url: "wss://relay.test", token: "t" }),
+    },
+    me: () => "ana",
+    createPeer: () => assert.fail("no mesh through the relay"),
+    getMic: async () => ({ getAudioTracks: () => [track] }),
+    remote: () => undefined,
+    local: () => undefined,
+    notice: (n) => assert.fail(n.kind),
+    changed: () => undefined,
+    now: () => 100_000,
+    sfu: relay.connect,
+    room: true,
+  });
+  assert.equal(await engine.enter(9), true);
+  await flush();
+  assert.deepEqual([engine.snapshot.phase, engine.snapshot.since, relay.log.connects], ["active", 40_000, 0]);
+  members = [{ username: "beto", state: "joined", joinedAt: 90 }];
+  await engine.tick();
+  await flush();
+  assert.equal(relay.log.connects, 1);
+  members = [];
+  await engine.tick();
+  assert.equal(relay.log.closed, 1);
+  assert.equal(elapsed(3_725_000), "1:02:05");
+  assert.equal(elapsed(65_000), "1:05");
 });

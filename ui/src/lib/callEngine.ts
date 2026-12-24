@@ -2,9 +2,9 @@
  * The life of a call: asks the server who is in it, keeps one WebRTC connection per person and swaps one
  * offer and one answer for each. No React and no browser globals: everything it touches is passed in.
  */
-import { CONNECT_MS, GATHER_MS, STUN_SERVERS, UNANSWERED_MS, failReason, peerChanges, shouldOffer } from "./call.ts";
+import { ATTEMPT_MS, GATHER_MS, GATHER_SETTLE_MS, GIVE_UP_MS, STUN_SERVERS, UNANSWERED_MS, failReason, peerChanges, shouldOffer } from "./call.ts";
 import type { CallPhase, FailReason } from "./call.ts";
-import type { Call, CallMember, CallPoll, CallSignal, CallSignalKind } from "./types";
+import type { Call, CallMember, CallPoll, CallSignal, CallSignalKind, RelayPass } from "./types";
 
 export interface CallApi {
   poll(after: number): Promise<CallPoll>;
@@ -12,7 +12,30 @@ export interface CallApi {
   accept(id: number): Promise<void>;
   leave(id: number): Promise<void>;
   signal(id: number, to: string, kind: CallSignalKind, sdp: string): Promise<void>;
+  /** Asks for everyone to move to the relay. False when the server has none. */
+  escalate(id: number): Promise<boolean>;
+  token(id: number): Promise<RelayPass>;
 }
+
+/** The relay connection: one microphone up, everyone's voice down. */
+export interface SfuSession<T> {
+  /** Who is in the relay room. */
+  names(): string[];
+  setTrack(track: T): Promise<void>;
+  tell(muted: boolean, deafened: boolean): void;
+  close(): void;
+}
+
+export interface SfuEvents<S> {
+  remote(username: string, stream: S | null): void;
+  flags(username: string, muted: boolean, deafened: boolean): void;
+  /** Someone arrived or left. */
+  changed(): void;
+  /** Lost for good: not after `close`. */
+  closed(): void;
+}
+
+export type SfuConnect<T, S> = (pass: RelayPass, track: T, events: SfuEvents<S>) => Promise<SfuSession<T>>;
 
 export interface ChannelLike {
   readyState: string;
@@ -56,6 +79,8 @@ export interface PeerView {
   reason?: FailReason;
   muted: boolean;
   deafened: boolean;
+  /** When they joined, in this computer's clock (ms). */
+  since?: number;
 }
 
 export interface CallState {
@@ -67,6 +92,10 @@ export interface CallState {
   deafened: boolean;
   /** Waiting for the server or the microphone after a click. */
   busy: boolean;
+  /** When I joined, in this computer's clock (ms). */
+  since?: number;
+  /** The audio goes through the relay. */
+  relay?: boolean;
 }
 
 export type CallNotice = { kind: "unanswered" } | { kind: "ended" } | { kind: "error"; code: string; message: string };
@@ -83,6 +112,10 @@ export interface CallDeps<T extends TrackLike, S extends StreamLike<T>> {
   changed: (s: CallState) => void;
   now?: () => number;
   gatherMs?: number;
+  /** Without it, a connection that fails directly stays failed. */
+  sfu?: SfuConnect<T, S>;
+  /** A voice channel: nobody rings, being alone is normal. */
+  room?: boolean;
 }
 
 interface Peer<T extends TrackLike, S extends StreamLike<T>> {
@@ -91,7 +124,6 @@ interface Peer<T extends TrackLike, S extends StreamLike<T>> {
   channel: ChannelLike;
   sender: SenderLike<T> | null;
   since: number;
-  connected: boolean;
   muted: boolean;
   deafened: boolean;
 }
@@ -105,6 +137,9 @@ function problem(e: unknown): { kind: "error"; code: string; message: string } {
   const mic = name === "NotAllowedError" ? "mic_denied" : name === "NotFoundError" || name === "OverconstrainedError" || name === "NotReadableError" ? "mic_missing" : "";
   return { kind: "error", code: mic || code, message: e instanceof Error ? e.message : String(e) };
 }
+
+/** Failures of the relay before saying so. */
+const RELAY_TRIES = 2;
 
 export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
   private deps: CallDeps<T, S>;
@@ -121,6 +156,18 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
   private generation = 0;
   private dialedAt: number | null = null;
   private everConnected = false;
+  /** Server clock minus this one (seconds). */
+  private skew: number | null = null;
+  /** Direct attempts that ran out, and since when we are trying, per person. */
+  private tries = new Map<string, { failed: number; since: number }>();
+  /** There is no relay to fall back to. */
+  private noRelay = false;
+  private escalating = false;
+  private relay: SfuSession<T> | null = null;
+  private relayEpoch = 0;
+  private relayOpening = false;
+  private relayErrors = 0;
+  private flags = new Map<string, { muted: boolean; deafened: boolean }>();
 
   constructor(deps: CallDeps<T, S>) {
     this.deps = deps;
@@ -132,7 +179,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
 
   /** True when nothing is pending, so polling can slow down. */
   get settled(): boolean {
-    return this.state.members.every((m) => m.state === "connected");
+    return this.state.members.every((m) => m.state === "connected" || m.state === "failed");
   }
 
   private now(): number {
@@ -146,22 +193,52 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.deps.changed(next);
   }
 
+  private serverTime(seconds: number | undefined): number | undefined {
+    return seconds && this.skew !== null ? (seconds - this.skew) * 1000 : undefined;
+  }
+
   private publish(): void {
     const call = this.call;
     if (!call) return;
+    const inRelay = new Set(this.relay?.names() ?? []);
     const members: PeerView[] = call.members.map((m) => {
       const p = this.peers.get(m.username);
-      const base = { username: m.username, muted: p?.muted ?? false, deafened: p?.deafened ?? false };
+      const flags = call.sfu ? this.flags.get(m.username) : p;
+      const base = { username: m.username, muted: flags?.muted ?? false, deafened: flags?.deafened ?? false, since: this.serverTime(m.joinedAt) };
       if (m.state === "ringing") return { ...base, state: "ringing" };
-      if (!p) return { ...base, state: "connecting" };
-      if (p.pc.connectionState === "connected") return { ...base, state: "connected" };
-      if (p.pc.connectionState === "failed" || (!p.connected && this.now() - p.since > CONNECT_MS)) {
-        return { ...base, state: "failed", reason: failReason(p.pc.localDescription?.sdp ?? "") };
+      // Only the relay failing too is worth telling: until then it is just "connecting".
+      if (call.sfu) {
+        if (inRelay.has(m.username)) return { ...base, state: "connected" };
+        return this.relayErrors >= RELAY_TRIES || !this.deps.sfu ? { ...base, state: "failed", reason: "relay" } : { ...base, state: "connecting" };
       }
+      if (p?.pc.connectionState === "connected") return { ...base, state: "connected" };
+      if (this.noRelay && (this.tries.get(m.username)?.failed ?? 0) >= 2) return { ...base, state: "failed", reason: failReason(p?.pc.localDescription?.sdp ?? "") };
       return { ...base, state: "connecting" };
     });
-    const phase: CallPhase = call.state === "ringing" ? "incoming" : call.members.some((m) => m.state === "joined") ? "active" : "outgoing";
-    this.set({ phase, id: call.id, from: call.from, members });
+    const phase: CallPhase = call.state === "ringing" ? "incoming" : this.deps.room || call.members.some((m) => m.state === "joined") ? "active" : "outgoing";
+    this.set({ phase, id: call.id, from: call.from, members, since: this.serverTime(call.joinedAt), relay: !!call.sfu });
+  }
+
+  /** Enters a voice channel. There is nobody to ring: who is inside arrives with the next poll. */
+  async enter(id: number): Promise<boolean> {
+    if (this.state.busy) return false;
+    this.set({ busy: true });
+    let entered = false;
+    try {
+      await this.openMic();
+      await this.deps.api.start(String(id));
+      this.generation++;
+      this.call = { id, state: "joined", from: "", members: [] };
+      this.publish();
+      entered = true;
+    } catch (e) {
+      this.closeMic();
+      this.deps.notice(problem(e));
+    } finally {
+      this.set({ busy: false });
+    }
+    if (entered) await this.tick();
+    return entered;
   }
 
   async start(username: string): Promise<void> {
@@ -240,8 +317,9 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     }
   }
 
-  private async apply({ call, signals }: CallPoll): Promise<void> {
+  private async apply({ call, signals, now }: CallPoll): Promise<void> {
     if (!call) return this.ended();
+    if (now && this.skew === null) this.skew = now - this.now() / 1000;
     if (this.call && this.call.id !== call.id) this.reset();
     // A different call resets first, which moves the generation: what follows belongs to the new one.
     const current = this.generation;
@@ -257,6 +335,14 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
         }
         if (current !== this.generation) return;
       }
+      if (call.sfu) {
+        for (const s of signals) this.after = Math.max(this.after, s.id);
+        [...this.peers.keys()].forEach((n) => this.closePeer(n));
+        this.syncRelay(call);
+        return this.publish();
+      }
+      const present = new Set(call.members.filter((m) => m.state === "joined").map((m) => m.username));
+      [...this.tries.keys()].filter((n) => !present.has(n)).forEach((n) => this.tries.delete(n));
       const { drop, add } = peerChanges(new Map([...this.peers].map(([n, p]) => [n, p.joinedAt])), call.members);
       drop.forEach((n) => this.closePeer(n));
       for (const m of add) {
@@ -268,16 +354,138 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
         await this.receive(s);
         if (current !== this.generation) return;
       }
+      this.watch();
     }
     this.publish();
   }
 
-  /** Starts over with someone who did not connect. Either side may do it: the other one rebuilds on the new offer. */
-  retry(username: string): void {
+  /**
+   * Gives each direct connection a few seconds: the first that runs out is rebuilt without a word, the
+   * second moves the whole call to the relay. Only the side that offers rebuilds; the other one waits.
+   */
+  private watch(): void {
+    for (const [name, peer] of [...this.peers]) {
+      if (peer.pc.connectionState === "connected") {
+        this.tries.delete(name);
+        continue;
+      }
+      const t = this.tries.get(name) ?? { failed: 0, since: peer.since };
+      this.tries.set(name, t);
+      const offers = shouldOffer(this.deps.me(), name);
+      const over = peer.pc.connectionState === "failed" || this.now() - peer.since >= ATTEMPT_MS;
+      if (offers && t.failed === 0 && over) {
+        t.failed = 1;
+        this.rebuild(name);
+      } else if (offers ? t.failed >= 1 && over : this.now() - t.since >= GIVE_UP_MS) {
+        t.failed = 2;
+        void this.escalate();
+      }
+    }
+  }
+
+  private rebuild(username: string): void {
     const member = this.call?.members.find((m) => m.username === username && m.state === "joined");
-    if (!member || this.call?.state !== "joined") return;
+    if (!member) return;
     this.closePeer(username);
     void this.negotiate(username, this.openPeer(member), "offer");
+  }
+
+  private async escalate(): Promise<void> {
+    const call = this.call;
+    if (!call || this.noRelay || this.escalating) return;
+    this.escalating = true;
+    const current = this.generation;
+    try {
+      const moved = this.deps.sfu ? await this.deps.api.escalate(call.id) : false;
+      if (current !== this.generation) return;
+      // The next poll says so to everyone, me included.
+      if (!moved) this.noRelay = true;
+      this.publish();
+    } catch {
+      // Asked again on the next poll.
+    } finally {
+      this.escalating = false;
+    }
+  }
+
+  /* ---------- relay ---------- */
+
+  /** Connected only while there is someone to talk to: an empty room would waste the relay's minutes. */
+  private syncRelay(call: Call): void {
+    const epoch = call.epoch ?? 0;
+    const wanted = call.members.some((m) => m.state === "joined");
+    if (this.relay && (!wanted || epoch !== this.relayEpoch)) this.closeRelay();
+    if (wanted && !this.relay && !this.relayOpening && this.relayErrors < RELAY_TRIES) void this.openRelay(call.id, epoch);
+  }
+
+  private async openRelay(id: number, epoch: number): Promise<void> {
+    const connect = this.deps.sfu;
+    const track = this.mic?.getAudioTracks()[0];
+    if (!connect || !track) return;
+    this.relayOpening = true;
+    const current = this.generation;
+    const mine = () => current === this.generation;
+    let session: SfuSession<T> | null = null;
+    try {
+      const pass = await this.deps.api.token(id);
+      if (!mine()) return;
+      session = await connect(pass, track, {
+        remote: (name, stream) => mine() && this.deps.remote(name, stream),
+        flags: (name, muted, deafened) => {
+          if (!mine()) return;
+          this.flags.set(name, { muted, deafened });
+          this.publish();
+        },
+        changed: () => {
+          if (!mine()) return;
+          this.tellRelay();
+          this.publish();
+        },
+        closed: () => {
+          if (!mine() || this.relay !== session) return;
+          this.relay = null;
+          this.publish();
+        },
+      });
+      if (!mine()) return session.close();
+      this.relay = session;
+      this.relayEpoch = epoch;
+      this.relayErrors = 0;
+      this.everConnected = true;
+      // The microphone may have been changed while connecting.
+      const latest = this.mic?.getAudioTracks()[0];
+      if (latest && latest !== track) await session.setTrack(latest);
+      this.tellRelay();
+    } catch {
+      if (mine()) this.relayErrors++;
+    } finally {
+      this.relayOpening = false;
+      if (mine()) this.publish();
+    }
+  }
+
+  private tellRelay(): void {
+    this.relay?.tell(this.state.muted || this.state.deafened, this.state.deafened);
+  }
+
+  private closeRelay(): void {
+    const relay = this.relay;
+    if (!relay) return;
+    this.relay = null;
+    const names = relay.names();
+    relay.close();
+    names.forEach((n) => this.deps.remote(n, null));
+    this.flags.clear();
+  }
+
+  /** Starts over with someone who did not connect. Either side may do it: the other one rebuilds on the new offer. */
+  retry(username: string): void {
+    if (this.call?.state !== "joined") return;
+    this.tries.delete(username);
+    this.noRelay = false;
+    this.relayErrors = 0;
+    if (this.call.sfu) this.syncRelay(this.call);
+    else this.rebuild(username);
     this.publish();
   }
 
@@ -288,7 +496,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
       if (s.kind === "offer") {
         const unanswered = !!peer.pc.localDescription && !peer.pc.remoteDescription;
         // Both started over at once: the offer of the side that normally makes it wins.
-        if (unanswered && shouldOffer(this.deps.me(), s.from) && this.now() - peer.since <= CONNECT_MS) return;
+        if (unanswered && shouldOffer(this.deps.me(), s.from) && this.now() - peer.since <= ATTEMPT_MS) return;
         // A second offer means they are starting over.
         if (unanswered || peer.pc.remoteDescription) {
           const member = { username: s.from, state: "joined" as const, joinedAt: peer.joinedAt };
@@ -321,19 +529,30 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     }
   }
 
+  /** Waits for the addresses, but not for every network adapter to give up. */
   private gathered(pc: PeerLike<T, S>): Promise<void> {
     if (pc.iceGatheringState === "complete") return Promise.resolve();
     return new Promise((resolve) => {
+      let settle: ReturnType<typeof setTimeout> | undefined;
       const done = () => {
         clearTimeout(timer);
+        clearTimeout(settle);
         pc.removeEventListener("icegatheringstatechange", check);
+        pc.removeEventListener("icecandidate", candidate);
         resolve();
       };
       const check = () => {
         if (pc.iceGatheringState === "complete") done();
       };
+      const candidate = (e: unknown) => {
+        // Borrowed edge: the browser's RTCPeerConnectionIceEvent.
+        const found = (e as { candidate?: { candidate?: string } | null }).candidate;
+        if (!found) done();
+        else if (/ typ (srflx|relay) /.test(found.candidate ?? "")) settle ??= setTimeout(done, GATHER_SETTLE_MS);
+      };
       const timer = setTimeout(done, this.deps.gatherMs ?? GATHER_MS);
       pc.addEventListener("icegatheringstatechange", check);
+      pc.addEventListener("icecandidate", candidate);
     });
   }
 
@@ -341,7 +560,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     const pc = this.deps.createPeer({ iceServers: STUN_SERVERS });
     const track = this.mic?.getAudioTracks()[0];
     const channel = pc.createDataChannel("state", { negotiated: true, id: 0 });
-    const peer: Peer<T, S> = { pc, joinedAt: m.joinedAt, channel, sender: track && this.mic ? pc.addTrack(track, this.mic) : null, since: this.now(), connected: false, muted: false, deafened: false };
+    const peer: Peer<T, S> = { pc, joinedAt: m.joinedAt, channel, sender: track && this.mic ? pc.addTrack(track, this.mic) : null, since: this.now(), muted: false, deafened: false };
     channel.onopen = () => this.tell(peer);
     channel.onmessage = (e) => {
       try {
@@ -360,7 +579,10 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
       if (stream && this.peers.get(m.username) === peer) this.deps.remote(m.username, stream);
     });
     pc.addEventListener("connectionstatechange", () => {
-      if (pc.connectionState === "connected") peer.connected = this.everConnected = true;
+      if (pc.connectionState === "connected") {
+        this.everConnected = true;
+        this.tries.delete(m.username);
+      }
       if (this.peers.get(m.username) === peer) this.publish();
     });
     this.peers.set(m.username, peer);
@@ -387,7 +609,12 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.generation++;
     this.call = null;
     [...this.peers.keys()].forEach((n) => this.closePeer(n));
+    this.closeRelay();
     this.closeMic();
+    this.tries.clear();
+    this.skew = null;
+    this.noRelay = false;
+    this.relayErrors = 0;
     this.after = 0;
     this.dialedAt = null;
     this.everConnected = false;
@@ -428,6 +655,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.set(patch);
     this.gate();
     this.peers.forEach((p) => this.tell(p));
+    this.tellRelay();
   }
 
   setMuted(muted: boolean): void {
@@ -465,6 +693,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
       this.mic = next;
       this.gate();
       await Promise.all([...this.peers.values()].map((p) => p.sender?.replaceTrack(track)));
+      await this.relay?.setTrack(track);
       this.deps.local(next);
     } catch (e) {
       this.micDevice = before;

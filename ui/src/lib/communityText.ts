@@ -10,6 +10,7 @@ export function communityError(language: Language, code: string | null, fallback
     case "name_taken": return t("There is already a channel with that name.", "Ya hay un canal con ese nombre.");
     case "owned_limit": return t("You can own up to 5 communities.", "Podés tener hasta 5 comunidades propias.");
     case "joined_limit": return t("You can be in up to 20 communities.", "Podés estar en hasta 20 comunidades.");
+    case "voice_limit": return t("A community holds up to 10 voice channels.", "Una comunidad admite hasta 10 canales de voz.");
     case "channel_limit": return t("A community holds up to 20 channels.", "Una comunidad admite hasta 20 canales.");
     case "community_full": return t("This community is full (50 players).", "Esta comunidad está llena (50 jugadores).");
     case "last_channel": return t("A community keeps at least one channel.", "La comunidad tiene que tener al menos un canal.");

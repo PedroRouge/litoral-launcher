@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { pickChannel, pickCommunity } from "../../lib/community";
 import { communityError } from "../../lib/communityText";
@@ -37,7 +38,7 @@ function loadLast(): Last {
   return { community: null, channel: null };
 }
 
-export type OpenDialog = "new" | "community" | "newChannel" | "editChannel" | null;
+export type OpenDialog = "new" | "community" | "newChannel" | "editChannel" | "newVoice" | { voice: number } | null;
 
 /** Communities take the whole window, like the chat: groups and channels, messages, members. */
 export function CommunityScreen() {
@@ -46,6 +47,7 @@ export function CommunityScreen() {
   const { communities, communityInvites, inboxError, refreshUnread, setView } = useLauncher();
   const [wanted, setWanted] = useState<Last>(loadLast);
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  const { voice } = useCall();
   const [members, setMembers] = useState(() => window.innerWidth >= ROOMY);
   const [sentTick, setSentTick] = useState(0);
   const uploads = useUploads(() => setSentTick((n) => n + 1));
@@ -63,6 +65,8 @@ export function CommunityScreen() {
   // Read what is new as soon as the screen opens, and give back downloaded files on the way out.
   useEffect(() => { refreshUnread(); }, [refreshUnread]);
   useEffect(() => clearAttachments, []);
+  // Entering or leaving a voice channel changes who is listed under it.
+  useEffect(() => { refresh(); }, [voice.id, refresh]);
   // Expelled or deleted by its owner: the inbox says what is left.
   useEffect(() => { if (error?.code === "not_found") refreshUnread(); }, [error, refreshUnread]);
 
@@ -86,6 +90,8 @@ export function CommunityScreen() {
     refreshUnread();
     refresh();
   };
+
+  const editedVoice = dialog && typeof dialog === "object" ? detail?.voice?.find((v) => v.id === dialog.voice) : undefined;
 
   return (
     <main className="chat comm" id="main" data-members={(members && !!detail) || undefined}>
@@ -135,6 +141,8 @@ export function CommunityScreen() {
       {dialog === "new" && <NewCommunityDialog onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "community" && detail && <CommunityDialog detail={detail} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "newChannel" && detail && <ChannelDialog community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
+      {dialog === "newVoice" && detail && <ChannelDialog voice community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
+      {editedVoice && detail && <ChannelDialog voice community={detail.id} channel={editedVoice} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "editChannel" && detail && channel && <ChannelDialog community={detail.id} channel={channel} last={detail.channels.length === 1} onClose={() => setDialog(null)} onChanged={changed} />}
     </main>
   );

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { CallBar } from "./components/call/CallBar";
+import { VoiceBar } from "./components/call/VoiceBar";
 import { Scene } from "./components/glass/Scene";
 import { Sidebar } from "./components/glass/Sidebar";
 import { UpdateNotice } from "./components/glass/UpdateNotice";
@@ -57,6 +58,7 @@ function Shell() {
       </div>
       <TitleBar />
       <CallBar />
+      <VoiceBar />
       {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : view === "communities" && litoral ? <Suspense><CommunityScreen /></Suspense> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>

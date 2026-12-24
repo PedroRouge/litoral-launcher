@@ -583,12 +583,27 @@ export interface CommunityMember {
   skin?: string | null;
 }
 
+/** A voice channel and who is in it right now. */
+export interface VoiceChannel {
+  id: number;
+  name: string;
+  members: Array<{ username: string; seconds: number }>;
+}
+
+/** A short pass to the relay, signed by the account server. */
+export interface RelayPass {
+  url: string;
+  token: string;
+}
+
 export interface CommunityDetail {
   id: number;
   name: string;
   owner: boolean;
   muted: boolean;
   channels: CommunityChannel[];
+  /** Missing from servers that predate voice channels. */
+  voice?: VoiceChannel[];
   members: CommunityMember[];
 }
 
@@ -614,7 +629,10 @@ export type CommunityAction =
   | { kind: "deleteChannel"; channelId: number }
   | { kind: "send"; channelId: number; text: string; replyTo: number | null }
   | { kind: "react"; channelId: number; messageId: number; emoji: string; on: boolean }
-  | { kind: "typing"; channelId: number };
+  | { kind: "typing"; channelId: number }
+  | { kind: "createVoice"; id: number; name: string }
+  | { kind: "renameVoice"; channelId: number; name: string }
+  | { kind: "deleteVoice"; channelId: number };
 
 /** The new ids when something was created. */
 export interface CommunityResult {
@@ -725,6 +743,12 @@ export interface Call {
   /** Who invited me; empty when they already left. */
   from: string;
   members: CallMember[];
+  /** Since when I am in, in the server's clock (seconds). */
+  joinedAt?: number;
+  /** The direct connections failed, or the room grew: everyone goes through the relay. */
+  sfu?: boolean;
+  /** Changes when the relay room is replaced, so everyone reconnects. */
+  epoch?: number;
 }
 
 export type CallSignalKind = "offer" | "answer";
@@ -739,6 +763,8 @@ export interface CallSignal {
 export interface CallPoll {
   call: Call | null;
   signals: CallSignal[];
+  /** The server's clock (seconds), to tell how long each one has been in. */
+  now?: number;
 }
 
 /** Where the player was when the window was freed (`sleep.rs`). */
