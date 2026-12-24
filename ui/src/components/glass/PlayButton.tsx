@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
@@ -8,11 +8,12 @@ import { codeText } from "../../lib/errorText";
 import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { RustReinstall } from "../instances/RustReinstall";
 import { Button } from "./Glass";
+import { DownloadControls, DownloadStatus } from "./DownloadStatus";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
 export function PlayButton({ instanceId }: { instanceId: string }) {
-  const { launch, play, kill, job, queued, paused, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
+  const { launch, play, kill, job, queued, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
   const { language } = useLanguage();
   const staleAccount = needsLitoralAccount(launchError?.code) && useLitoral;
   const failed = launch.phase === "idle" && launchError?.instanceId === instanceId && !staleAccount ? launchError : null;
@@ -31,13 +32,14 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // The Rust client is being downloaded or reinstalled: playing now would race with it.
   const clientTitle = rustJobTitle(language === "es");
   const clientBusy = !!inst && isRust(inst) && (job?.title === clientTitle || queued.some((q) => q.title === clientTitle));
-  const busyNote = clientBusy
-    ? paused
-      ? tx(language, "Rust client download paused", "Descarga del cliente Rust en pausa")
-      : failed?.code?.startsWith("rust_")
-        ? tx(language, "Reinstalling the Rust client\u2026", "Reinstalando el cliente Rust\u2026")
-        : tx(language, "Installing the Rust client\u2026", "Instalando el cliente Rust\u2026")
-    : null;
+  const clientRunning = clientBusy && job?.title === clientTitle;
+  // While the client downloads (install, reinstall, paused, confirming a cancel) the old error is gone: only the progress shows.
+  const busyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!clientRunning) return;
+    const a = document.activeElement;
+    if (!a || a === document.body) busyRef.current?.querySelector<HTMLButtonElement>(".dl-controls button")?.focus();
+  }, [clientRunning]);
 
   let label = tx(language, "PLAY", "JUGAR");
   let status = tx(language, "Ready to launch", "Listo para iniciar");
@@ -47,7 +49,6 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // Rust errors keep only the reason code: the text is translated at render so a language change updates it.
   const failedText = failed ? ((failed.code && codeText(failed.code, "", language === "es")) || failed.message) : "";
   if (failed) { status = failedText; tone = "ready"; }
-  if (clientBusy && !failed) status = busyNote ?? status;
   if (busyElsewhere) status = tx(language, "Another instance is running", "Hay otra instancia en ejecución");
   else if (mine && phase === "verifying") { label = tx(language, "VERIFYING", "VERIFICANDO"); status = messageText(language, launch.message); tone = "busy"; }
   else if (mine && phase === "downloading") {
@@ -89,7 +90,18 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
         )}
         <span className="play-label">{label}</span>
       </button>
-      {rustNoAccount && tone === "ready" && !busyElsewhere && !advice ? (
+      {clientBusy ? (
+        <div ref={busyRef} className="play-fail play-busy">
+          {clientRunning ? (
+            <>
+              <DownloadStatus />
+              <DownloadControls />
+            </>
+          ) : (
+            <p className="play-status" data-tone="busy" role="status"><i /> <span>{tx(language, "Waiting for the other download to finish\u2026", "Esperando a que termine la otra descarga\u2026")}</span></p>
+          )}
+        </div>
+      ) : rustNoAccount && tone === "ready" && !busyElsewhere && !advice ? (
         <div className="play-fail" role="alert">
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp2">{tx(language, "Rust instances play only with a Litoral account.", "Las instancias Rust se juegan solo con una cuenta Litoral.")}</span>
@@ -103,9 +115,9 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </div>
         </div>
       ) : failed && advice ? (
-        <div className="play-fail" role="alert" data-stale={clientBusy || undefined}>
+        <div className="play-fail" role="alert" >
           <p className="play-status play-status-err" data-tone="err">
-            <i /> <span className="clamp4" title={status}>{status}</span>
+            <i /> <span className="clamp3" title={status}>{firstSentence(status)}</span>
           </p>
           {advice.fixes.includes("reinstall") && inst?.rustClient && (
             <RustReinstall client={inst.rustClient} primary className="play-reinstall" />
@@ -146,10 +158,15 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </span>
         </p>
       )}
-      {busyNote && <p className="play-busy-note" role="status">{busyNote}</p>}
       {helping && <HelpDialog target={{ kind: "instance", id: instanceId, name }} onClose={() => setHelping(false)} />}
     </div>
   );
+}
+
+/** The reason, without the advice that follows it: the buttons below already say what to do. */
+function firstSentence(text: string): string {
+  const m = /^(.+?[.!?])\s+\S/.exec(text.trim());
+  return m ? m[1]! : text;
 }
 
 function messageText(language: "en" | "es", message: string): string {
