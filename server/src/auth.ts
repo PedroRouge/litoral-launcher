@@ -1,5 +1,5 @@
 import { purgeUser } from "./chat/files";
-import { BLOCK_COLUMNS, disconnect, requireNotBlocked, sessionStatements } from "./sanctions";
+import { BLOCK_COLUMNS, disconnect, PASSWORD_COLUMNS, requireNotBlocked, requireUnexpired, sessionStatements } from "./sanctions";
 import { settings } from "./settings";
 import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
 
@@ -10,6 +10,23 @@ export interface AuthUser {
   username: string;
   email: string | null;
   isAdmin: boolean;
+  /** When an admin last reset the password. Never cleared: the owner has to be able to see it. */
+  passwordResetAt?: number;
+  /** Signed in with a temporary password: nothing but changing it. */
+  mustChangePassword?: true;
+}
+
+/** Whoever holds a temporary password (the admin knows it) learns the name and nothing else. */
+function view(u: { id: number; username: string; email: string | null; isAdmin: number; tempUntil: number | null; passwordResetAt: number | null }): AuthUser {
+  const temporary = u.tempUntil != null;
+  return {
+    id: u.id,
+    username: u.username,
+    email: temporary ? null : u.email,
+    isAdmin: !temporary && !!u.isAdmin,
+    ...(u.passwordResetAt ? { passwordResetAt: u.passwordResetAt } : {}),
+    ...(temporary ? { mustChangePassword: true as const } : {}),
+  };
 }
 
 async function startSession(env: Env, userId: number): Promise<{ token: string; expiresAt: number }> {
@@ -78,27 +95,31 @@ export async function login(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   const username = typeof body.username === "string" ? body.username : "";
   const password = typeof body.password === "string" ? body.password : "";
-  const row = await env.DB.prepare(`SELECT u.id, u.username, u.password_hash, u.email, u.is_admin, ${BLOCK_COLUMNS} FROM users u WHERE u.username_lower = ?`)
+  const row = await env.DB.prepare(`SELECT u.id, u.username, u.password_hash, u.email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS}, ${PASSWORD_COLUMNS} FROM users u WHERE u.username_lower = ?`)
     .bind(username.toLowerCase())
-    .first<{ id: number; username: string; password_hash: string; email: string | null; is_admin: number; blockedUntil: number | null; blockedReason: string | null }>();
+    .first<SignedIn & { password_hash: string }>();
   // Always run a hash so a missing user costs the same as a wrong password.
   const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !ok) throw new ApiError(401, "bad_credentials", "Wrong username or password.");
   // Only after the password: a stranger learns nothing about someone else's account.
   requireNotBlocked(row);
+  requireUnexpired(row);
   const s = await startSession(env, row.id);
-  return json({ user: { id: row.id, username: row.username, email: row.email, isAdmin: !!row.is_admin }, ...s });
+  return json({ user: view(row), ...s });
 }
 
-type SignedIn = { id: number; username: string; email: string | null; isAdmin: number; blockedUntil: number | null; blockedReason: string | null };
+type SignedIn = { id: number; username: string; email: string | null; isAdmin: number; blockedUntil: number | null; blockedReason: string | null; tempUntil: number | null; passwordResetAt: number | null };
 
 /** Every signed-in request passes here, so a sanction applies to all of them. */
-function toUser({ blockedUntil, blockedReason, ...row }: SignedIn): AuthUser {
-  requireNotBlocked({ blockedUntil, blockedReason });
-  return { ...row, isAdmin: !!row.isAdmin };
+function toUser(row: SignedIn, allowTemporary: boolean): AuthUser {
+  requireNotBlocked(row);
+  requireUnexpired(row);
+  if (row.tempUntil != null && !allowTemporary) throw new ApiError(403, "password_change_required", "Change your temporary password on the website first.");
+  return view(row);
 }
 
-export async function authenticate(req: Request, env: Env, allowLauncherToken = false): Promise<AuthUser> {
+/** `allowTemporary` is only for reading who you are and changing the password. */
+export async function authenticate(req: Request, env: Env, allowLauncherToken = false, allowTemporary = false): Promise<AuthUser> {
   const h = req.headers.get("authorization") ?? "";
   const m = /^Bearer (.+)$/.exec(h);
   if (!m) throw new ApiError(401, "unauthorized", "Missing session token.");
@@ -107,17 +128,17 @@ export async function authenticate(req: Request, env: Env, allowLauncherToken = 
     // accepted for the friends features only; everything else still needs a website session.
     const hash = await sha256Hex(m[1]!);
     const viaGame = await env.DB.prepare(
-      `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS} FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?`,
+      `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS}, ${PASSWORD_COLUMNS} FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?`,
     ).bind(hash, now()).first<SignedIn>();
-    if (viaGame) return toUser(viaGame);
+    if (viaGame) return toUser(viaGame, false);
   }
   const row = await env.DB.prepare(
-    `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
+    `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS}, ${PASSWORD_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(await sha256Hex(m[1]!), now())
     .first<SignedIn>();
   if (!row) throw new ApiError(401, "unauthorized", "Session expired. Sign in again.");
-  return toUser(row);
+  return toUser(row, allowTemporary);
 }
 
 export async function logout(req: Request, env: Env): Promise<Response> {
@@ -134,8 +155,9 @@ export async function changePassword(req: Request, env: Env, user: AuthUser): Pr
   if (!row || !(await verifyPassword(typeof body.password === "string" ? body.password : "", row.password_hash))) {
     throw new ApiError(401, "bad_credentials", "Current password is wrong.");
   }
+  if (user.mustChangePassword && next === body.password) throw new ApiError(400, "bad_password", "Choose a password other than the temporary one.");
   await env.DB.batch([
-    env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(next), user.id),
+    env.DB.prepare("UPDATE users SET password_hash = ?, temp_password_until = NULL WHERE id = ?").bind(await hashPassword(next), user.id),
     // Every other device must sign in again, launchers included.
     ...sessionStatements(env, user.id),
   ]);
@@ -159,9 +181,11 @@ export async function deleteWithCredentials(req: Request, env: Env): Promise<Res
   await rateLimit(env, `erase:${clientIp(req)}`, 5, 600);
   const body = await readJson(req);
   const username = typeof body.username === "string" ? body.username.toLowerCase() : "";
-  const row = await env.DB.prepare("SELECT id, password_hash FROM users WHERE username_lower = ?").bind(username).first<{ id: number; password_hash: string }>();
+  const row = await env.DB.prepare("SELECT id, password_hash, temp_password_until AS tempUntil FROM users WHERE username_lower = ?").bind(username).first<{ id: number; password_hash: string; tempUntil: number | null }>();
   const ok = await verifyPassword(typeof body.password === "string" ? body.password : "", row?.password_hash ?? DUMMY_HASH);
   if (!row || !ok) throw new ApiError(401, "bad_credentials", "Wrong username or password.");
+  // A password the admin knows cannot erase the account either.
+  if (row.tempUntil != null) throw new ApiError(403, "password_change_required", "Change your temporary password on the website first.");
   await erase(env, row.id);
   return json({ ok: true });
 }

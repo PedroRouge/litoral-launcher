@@ -67,7 +67,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
   const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
   if (forLauncher) await requireVersion(req, env);
-  const user = await authenticate(req, env, forLauncher);
+  const allowTemporary = (pathname === "/v1/me" && m === "GET") || (pathname === "/v1/me/password" && m === "POST");
+  const user = await authenticate(req, env, forLauncher, allowTemporary);
   // `server` rides on what launchers already ask for, so news, notices and switches need no new polling.
   const server = forLauncher ? await publicStatus(env) : null;
   if (server) {
@@ -89,7 +90,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (gi && m === "DELETE") return gameInvites.remove(env, user, Number(gi[1]));
   if (pathname === "/v1/messages" && m === "POST") return messages.send(req, env, user);
   if (pathname === "/v1/messages" && m === "GET") return messages.conversation(env, user, url);
-  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, { ...(server!.features.communities ? await communityInbox(env, user) : { communities: [], invites: [] }), server });
+  if (pathname === "/v1/messages/unread" && m === "GET") return messages.unread(env, user, { ...(server!.features.communities ? await communityInbox(env, user) : { communities: [], invites: [] }), server, passwordResetAt: user.passwordResetAt ?? null });
   if (pathname === "/v1/messages/reactions" && m === "POST") return signals.react(req, env, user);
   if (pathname === "/v1/messages/typing" && m === "POST") return signals.typing(req, env, user);
   if (pathname === "/v1/messages/files" && m === "POST") return chatFiles.upload(req, env, user, url);

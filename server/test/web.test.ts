@@ -92,7 +92,7 @@ describe("invites", () => {
 });
 
 describe("admin tools", () => {
-  it("resets a password: old one stops working, sessions end, temporary one works", async () => {
+  it("resets a password: old one stops working, sessions end, temporary one signs in", async () => {
     const admin = await bootstrapAdmin();
     const j = await joinWith(await newInvite(admin), "friend1");
     const r = await api("POST", "/v1/admin/users/friend1/reset-password", { token: admin });

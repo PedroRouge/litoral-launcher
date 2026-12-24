@@ -1,7 +1,7 @@
 # Admin, novedades y estado: contratos
 
 Base: la URL del Worker. JSON. Errores: `{"error": {"code", "message", ...extra}}`. Fechas en segundos Unix.
-Requiere la migración `0014_admin_news.sql` (se aplica sola en el deploy desde `main`).
+Requiere las migraciones `0014_admin_news.sql` y `0015_password_reset.sql` (se aplican solas en el deploy desde `main`).
 
 ## Autenticación
 
@@ -52,6 +52,14 @@ Aviso: mostrar `notice` como banda; recordar el `id` descartado. Los launchers v
 Versión mínima del launcher para mostrar aviso, novedades, sanciones y actualización obligatoria: **la primera que se publique después de la 0.1.35** (sugerida 0.1.36). Hasta la 0.1.35: reciben los mismos bloqueos y ven el `message` en inglés o "sesión vencida"/"contraseña incorrecta" en el inicio de sesión del juego; no ven aviso ni novedades.
 `minVersion` se compara con el `User-Agent` `LitoralLauncher/x.y.z`. No bloquea el inicio de sesión ni entrar a servidores desde el juego, ni la web. No subirla por encima de la última versión publicada (se deshace desde la web).
 
+## Contraseña temporal (web)
+
+- `POST /v1/login` y `GET /v1/me` devuelven `user.mustChangePassword: true` mientras la contraseña sea temporal (`email: null`, `isAdmin: false`). La web muestra solo el formulario de cambio: `POST /v1/me/password {password: temporal, newPassword}` (debe ser distinta; devuelve token nuevo). `/v1/logout` sigue.
+- Todo lo demás responde `403 password_change_required` (incluido `/v1/account/delete`). El inicio de sesión del juego responde `ForbiddenOperationException` hasta cambiarla.
+- `403 temp_password_expired` (login o cambio) tras 24 h: pedir otro restablecimiento.
+- Aviso persistente obligatorio tras entrar: si hay `user.passwordResetAt` (web: login y `/v1/me`) o `passwordResetAt` (launcher: `GET /v1/messages/unread`, null si nunca), mostrar "Un administrador restableció tu contraseña el <fecha>". No se borra al cambiar la contraseña y no tiene botón para descartarlo.
+- `public/privacy.html`: cambiar la frase de la contraseña temporal por: "Una contraseña temporal vence a las 24 horas, solo sirve para elegir una nueva y queda un aviso con la fecha en tu cuenta. Un administrador no puede restablecer la de otro administrador."
+
 ## Efecto de una sanción o de cerrar sesiones
 
 Web, token del juego, `join`/`hasJoined`, chat, archivos, llamadas, voz (LiveKit: desconexión y cambio de sala), servidores compartidos (se libera el turno), ofertas para unirse e invitaciones pendientes que envió. Límites conocidos: un ticket de relay o un pase de LiveKit ya emitido dura hasta 120 s; una conexión de túnel ya abierta o una partida ya empezada no se corta.
@@ -73,7 +81,7 @@ Se ven al instante en el servidor que los guardó y en el resto en **hasta 30 s*
 | `DELETE /v1/admin/users/:name/block` | | `{ok}` | `409 not_blocked` |
 | `POST /v1/admin/users/:name/sessions/revoke` | | `{ok}` | `404 user_not_found` |
 | `PUT /v1/admin/users/:name/role` | `{admin: boolean}` | `{username,isAdmin}` | `400 self`; `409 target_blocked` |
-| `POST /v1/admin/users/:name/reset-password` | | `{username,temporaryPassword}` (ahora cierra también el launcher) | |
+| `POST /v1/admin/users/:name/reset-password` | | `{username,temporaryPassword,expiresAt}` (vence en 24 h; cierra web, launcher, llamadas y voz) | `404 user_not_found`; `409 target_is_admin` (nunca a un admin, ni a uno mismo) |
 | `GET/POST/DELETE /v1/admin/invites[/:code]` | sin cambios | | |
 | `GET /v1/admin/settings` | | `{settings: Status, limitRules:{[k]:{min,max,def}}}` | |
 | `PATCH /v1/admin/settings` | cualquiera de `{registrationOpen, features:{…}, limits:{…}, minVersion: "x.y.z"\|null, notice: {text: 1..200, level?, hours?: 1..720}\|null}` | igual que GET | `400 bad_setting` |

@@ -11,6 +11,21 @@ export interface Blockable {
 /** The columns every sign-in query selects along with the user, so checking costs nothing extra. */
 export const BLOCK_COLUMNS = "u.blocked_until AS blockedUntil, u.blocked_reason AS blockedReason";
 
+/** A password set by an admin: how long it works. */
+export const TEMP_PASSWORD_SECONDS = 24 * 3600;
+
+export interface Resettable {
+  tempUntil?: number | null;
+}
+
+export const PASSWORD_COLUMNS = "u.temp_password_until AS tempUntil, u.password_reset_at AS passwordResetAt";
+
+export function requireUnexpired(u: Resettable): void {
+  if (u.tempUntil != null && u.tempUntil <= now()) {
+    throw new ApiError(403, "temp_password_expired", "That temporary password expired. Ask an administrator for a new one.");
+  }
+}
+
 export const isBlocked = (u: Blockable): boolean => u.blockedUntil != null && (u.blockedUntil === 0 || u.blockedUntil > now());
 
 export const blockedMessage = (u: Blockable): string => {

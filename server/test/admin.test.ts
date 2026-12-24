@@ -104,6 +104,54 @@ describe("sanctions", () => {
   });
 });
 
+describe("password reset by an admin", () => {
+  const reset = (name: string) => api("POST", `/v1/admin/users/${name}/reset-password`, { token: admin });
+  const login = (username: string, password: string) => api("POST", "/v1/login", { body: { username, password } });
+
+  it("only lets the temporary password be changed, and keeps telling the owner", async () => {
+    await user("root");
+    const old = await user("maria");
+    const oldGame = await gameToken("maria");
+    const temp = (await reset("maria")).body.temporaryPassword as string;
+    expect((await api("GET", "/v1/me", { token: old })).status).toBe(401);
+    expect((await api("GET", "/v1/friends", { token: oldGame })).status).toBe(401);
+    const entered = (await login("maria", temp)).body;
+    expect(entered.user).toMatchObject({ mustChangePassword: true, email: null, passwordResetAt: expect.any(Number) });
+    for (const [method, path] of [["GET", "/v1/friends"], ["GET", "/v1/messages/unread"], ["GET", "/v1/messages?with=root"], ["GET", "/v1/files/1"], ["GET", "/v1/shared"], ["PATCH", "/v1/me"], ["DELETE", "/v1/me"], ["GET", "/v1/skin"]] as const) {
+      expect((await api(method, path, { token: entered.token })).body.error?.code, path).toBe("password_change_required");
+    }
+    expect((await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "maria", password: temp } })).status).toBe(403);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "maria", password: temp } })).status).toBe(403);
+    const change = (newPassword: string) => api("POST", "/v1/me/password", { token: entered.token, body: { password: temp, newPassword } });
+    expect((await change(temp)).body.error.code).toBe("bad_password");
+    const fresh = (await change("my-own-password")).body.token;
+    const me = (await api("GET", "/v1/me", { token: fresh })).body.user;
+    expect([me.mustChangePassword, me.passwordResetAt]).toEqual([undefined, entered.user.passwordResetAt]);
+    expect((await api("GET", "/v1/messages/unread", { token: fresh })).body.passwordResetAt).toBe(entered.user.passwordResetAt);
+    const record = (await api("GET", "/v1/admin/audit", { token: admin })).body.entries;
+    expect(record.map((e: any) => [e.action, e.targetUser])).toContainEqual(["user.reset_password", "maria"]);
+  });
+
+  it("expires after a day", async () => {
+    await user("root");
+    await user("maria");
+    const r = (await reset("maria")).body;
+    const session = (await login("maria", r.temporaryPassword)).body.token;
+    await env.DB.prepare("UPDATE users SET temp_password_until = 1 WHERE username_lower = 'maria'").run();
+    expect((await login("maria", r.temporaryPassword)).body.error.code).toBe("temp_password_expired");
+    expect((await api("GET", "/v1/me", { token: session })).body.error.code).toBe("temp_password_expired");
+  });
+
+  it("never reaches another admin", async () => {
+    await user("root");
+    await user("other");
+    await api("PUT", "/v1/admin/users/other/role", { token: admin, body: { admin: true } });
+    expect((await reset("other")).body.error.code).toBe("target_is_admin");
+    expect((await reset("root")).body.error.code).toBe("target_is_admin");
+    expect((await login("other", "correct-horse")).status).toBe(200);
+  });
+});
+
 describe("settings", () => {
   it("opens and closes registration without a deploy", async () => {
     await user("root");

@@ -9,7 +9,7 @@ import { filesEnabled } from "./chat/storage";
 import { drop as dropMember, removeCommunity } from "./communities/manage";
 import { communityName } from "./communities/names";
 import * as news from "./news";
-import { blockedMessage, disconnect, isBlocked, sessionStatements } from "./sanctions";
+import { blockedMessage, disconnect, isBlocked, sessionStatements, TEMP_PASSWORD_SECONDS } from "./sanctions";
 import { FEATURES, LIMIT_RULES, type Feature, type Limits, save, settings, VERSION_RE } from "./settings";
 import { cleanup as sharedCleanup } from "./shared/mailbox";
 import { EGRESS_MONTH_BYTES, month, WORLDS_TOTAL_BYTES } from "./shared/sync";
@@ -94,9 +94,17 @@ async function listUsers(env: Env): Promise<Response> {
 async function resetPassword(env: Env, user: AuthUser, username: string): Promise<Response> {
   const t = await target(env, username);
   const temp = randomCode().replace("-", "").toLowerCase() + "!x";
-  await env.DB.batch([env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(temp), t.id), ...sessionStatements(env, t.id)]);
+  const at = now();
+  const expiresAt = at + TEMP_PASSWORD_SECONDS;
+  // One admin never gets into another's account.
+  const r = await env.DB.prepare("UPDATE users SET password_hash = ?, temp_password_until = ?, password_reset_at = ? WHERE id = ? AND is_admin = 0")
+    .bind(await hashPassword(temp), expiresAt, at, t.id)
+    .run();
+  if (!r.meta.changes) throw new ApiError(409, "target_is_admin", "An administrator's password cannot be reset by another one.");
+  await disconnect(env, t.id);
+  await env.DB.batch(sessionStatements(env, t.id));
   await audit(env, user.id, "user.reset_password", { type: "user", id: t.id });
-  return json({ username: t.username, temporaryPassword: temp });
+  return json({ username: t.username, temporaryPassword: temp, expiresAt });
 }
 
 /** `days` omitted or null bans for good; 1-365 suspends. The reason is shown to the sanctioned person. */

@@ -121,10 +121,12 @@ async function loginRow(env: Env, req: Request, username: unknown, password: unk
   // Limits are per account (so a botnet cannot guess one password) and per IP (so one host cannot try many accounts).
   await rateLimit(env, `ygg:user:${username.toLowerCase()}`, 10, 60);
   await rateLimit(env, `ygg:ip:${ip}`, 40, 60);
-  const row = await env.DB.prepare(`SELECT u.id, u.username, u.uuid, u.password_hash, ${BLOCK_COLUMNS} FROM users u WHERE u.username_lower = ?`).bind(username.toLowerCase()).first<UserRow & Blockable & { password_hash: string }>();
+  const row = await env.DB.prepare(`SELECT u.id, u.username, u.uuid, u.password_hash, u.temp_password_until AS tempUntil, ${BLOCK_COLUMNS} FROM users u WHERE u.username_lower = ?`).bind(username.toLowerCase()).first<UserRow & Blockable & { password_hash: string; tempUntil: number | null }>();
   const ok = await verifyPassword(password, row?.password_hash ?? "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
   if (!row || !ok) throw badCredentials();
   requireAllowed(row);
+  // No game token for a temporary password: it would open the chats.
+  if (row.tempUntil != null) throw new YggError(403, "ForbiddenOperationException", "Change your temporary password on the website first.");
   return row;
 }
 
