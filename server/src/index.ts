@@ -11,6 +11,8 @@ import * as friends from "./friends";
 import * as gameInvites from "./gameinvites";
 import * as messages from "./messages";
 import * as relay from "./relay";
+import { cleanup as sharedCleanup } from "./shared/mailbox";
+import { sharedRoute } from "./shared/routes";
 import * as skins from "./skins";
 import * as yggdrasil from "./yggdrasil";
 import { ApiError, type Env, json } from "./util";
@@ -35,7 +37,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
-  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/");
+  const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/");
   const user = await authenticate(req, env, forLauncher);
 
   if (pathname === "/v1/me" && m === "GET") return json({ user });
@@ -81,6 +83,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   r = /^\/v1\/friends\/([A-Za-z0-9_]{3,16})$/.exec(pathname);
   if (r && m === "DELETE") return friends.remove(env, user, r[1]!);
 
+  const shared = sharedRoute(req, env, user, pathname);
+  if (shared) return shared;
+
   const community = communityRoute(req, env, user, url);
   if (community) return community;
 
@@ -100,5 +105,6 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     await calls.cleanup(env);
     await chatFiles.cleanup(env);
+    await sharedCleanup(env);
   },
 } satisfies ExportedHandler<Env>;

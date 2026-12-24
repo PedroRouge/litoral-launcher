@@ -67,6 +67,8 @@ pub struct ServerInfo {
     pub address: Option<String>,
     pub auto_restart: bool,
     pub backup_hours: u32,
+    /// Set when this server is shared with friends.
+    pub shared_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -94,6 +96,8 @@ pub(crate) struct Entry {
     ready: bool,
     /// Being deleted: no copy on the way out.
     deleting: bool,
+    /// The lock of a shared server while it runs.
+    pub(crate) lease: Option<crate::shared::Lease>,
     pub(crate) last_copy_ms: Option<u64>,
     pub(crate) copy_error: Option<String>,
 }
@@ -178,6 +182,7 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
             _ => ("stopped".to_string(), None),
         }
     };
+    let shared_id = crate::shared::link(app, &s.id).map(|l| l.shared_id);
     ServerInfo {
         id: s.id,
         name: s.name,
@@ -194,6 +199,7 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         address,
         auto_restart: s.auto_restart,
         backup_hours: s.backup_hours,
+        shared_id,
     }
 }
 
@@ -248,6 +254,8 @@ fn mark_requested(app: &AppHandle, id: &str) {
     if waiting {
         push_log(app, id, say(app, "[launcher] Automatic restart cancelled", "[launcher] Reinicio automático cancelado"), "info");
         set_status(app, id, "stopped", None);
+        let (app, id) = (app.clone(), id.to_string());
+        tauri::async_runtime::spawn(async move { crate::shared::end(&app, &id, crate::shared::Outcome::Broken).await });
     }
 }
 
@@ -275,6 +283,10 @@ pub async fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
     with_entry(app, id, |e| e.deleting = true);
     let result = async {
         stop_and_wait(app, id).await?;
+        // Best effort: an offline delete must still work.
+        if let Err(e) = crate::shared::stop_sharing_of(app, id).await {
+            tracing::warn!("could not end the sharing of {id}: {e}");
+        }
         let _world = world_lock(app, id).lock_owned().await;
         core(app).server_delete(id).await.map_err(err)
     }
@@ -298,7 +310,27 @@ pub async fn start(app: &AppHandle, id: &str) -> Result<(), String> {
         e.generation += 1;
         e.policy = RestartPolicy::default();
     });
-    launch(app, id).await
+    // A shared server first takes the lock and receives the newest version.
+    if crate::shared::link(app, id).is_some() {
+        set_status(app, id, "preparing", None);
+        let generation = with_entry(app, id, |e| e.generation);
+        if let Err(e) = crate::shared::begin(app, id).await {
+            push_log(app, id, say(app, format!("[launcher] Could not start: {e}"), format!("[launcher] No se pudo iniciar: {e}")), "error");
+            set_status(app, id, "stopped", None);
+            return Err(e);
+        }
+        if with_entry(app, id, |e| e.generation != generation) {
+            crate::shared::end(app, id, crate::shared::Outcome::NeverRan).await;
+            set_status(app, id, "stopped", None);
+            return Ok(());
+        }
+    }
+    let started = launch(app, id).await;
+    if started.is_err() {
+        crate::shared::end(app, id, crate::shared::Outcome::NeverRan).await;
+        set_status(app, id, "stopped", None);
+    }
+    started
 }
 
 /// Starts the process and follows it. Used by the player's start and by automatic restarts.
@@ -375,6 +407,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
             }
             if done {
                 with_entry(&a1, &id1, |e| e.ready = true);
+                crate::shared::mark_ran(&a1, &id1);
                 set_status(&a1, &id1, "running", None);
                 server_copies::schedule(&a1, &id1);
                 // Whitelist and operators are typed into the console once the server accepts commands.
@@ -411,9 +444,12 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
     let quitting = servers(app).quitting.load(Ordering::SeqCst);
     if quitting || !server_watch::is_crash(requested, code, fatal.is_some()) {
         // Only a clean exit leaves a world worth keeping.
-        if code == Some(0) && with_entry(app, id, |e| e.ready && !e.deleting) {
+        let ready = with_entry(app, id, |e| e.ready && !e.deleting);
+        if code == Some(0) && ready {
             server_copies::after_stop(app, id).await;
         }
+        let outcome = if ready && code == Some(0) { crate::shared::Outcome::Clean } else { crate::shared::Outcome::Broken };
+        crate::shared::end(app, id, outcome).await;
         with_entry(app, id, |e| e.address = None);
         set_status(app, id, "stopped", code);
         return;
@@ -473,6 +509,7 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
             return;
         }
     }
+    crate::shared::end(app, id, crate::shared::Outcome::Broken).await;
     with_entry(app, id, |e| e.address = None);
     set_status(app, id, "stopped", code);
 }

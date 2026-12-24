@@ -41,6 +41,9 @@ pub struct ChatMessage {
     pub text: Option<String>,
     #[serde(default)]
     pub instance: Option<SharedInstance>,
+    /// Invitation to a shared server, passed to the UI as the account server wrote it.
+    #[serde(default)]
+    pub server: Option<Value>,
     #[serde(default)]
     pub reply_to: Option<i64>,
     #[serde(default)]

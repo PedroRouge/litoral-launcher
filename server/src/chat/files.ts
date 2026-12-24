@@ -79,7 +79,7 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
   const type = detectType(req.headers.get("content-type"), bytes);
   const name = safeName(headerText(req, "x-file-name"), type);
 
-  const used = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS total, COALESCE(SUM(CASE WHEN owner_id = ? THEN size END), 0) AS mine FROM attachments").bind(user.id).first<{ total: number; mine: number }>();
+  const used = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) + (SELECT COALESCE(SUM(size), 0) FROM shared_chunks) AS total, COALESCE(SUM(CASE WHEN owner_id = ? THEN size END), 0) AS mine FROM attachments").bind(user.id).first<{ total: number; mine: number }>();
   if ((used?.mine ?? 0) + bytes.length > USER_QUOTA_BYTES) throw new ApiError(409, "quota_exceeded", "You reached your file space. Old files free up after 30 days.");
   if ((used?.total ?? 0) + bytes.length > TOTAL_LIMIT_BYTES) throw new ApiError(507, "storage_full", "The file space is full. Try again another day.");
 

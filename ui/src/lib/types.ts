@@ -31,7 +31,7 @@ export interface PerfRec {
 export interface WorldBackup {
   id: string;
   world: string;
-  reason: "manual" | "auto" | "before-restore";
+  reason: "manual" | "auto" | "before-restore" | "before-sync";
   /** Unix seconds */
   created: number;
   size: number;
@@ -384,6 +384,8 @@ export interface ServerInfo {
   autoRestart: boolean;
   /** Hours between automatic world copies; 0 = off. */
   backupHours: number;
+  /** Set when the server is shared with friends. */
+  sharedId?: string | null;
 }
 
 export type PlayerAction = "kick" | "op" | "deop";
@@ -511,6 +513,8 @@ export interface ChatMessage {
   /** Text sent along with a file. */
   caption?: string | null;
   attachment?: ChatAttachment | null;
+  /** Invitation to a shared server; `text` carries a sentence for older launchers. */
+  server?: SharedInvite | null;
   /** Who wrote it; only community channels say it. */
   from?: string;
 }
@@ -746,4 +750,74 @@ export interface UiSnapshot {
   view: string;
   chatPeer: string | null;
   selectedId: string | null;
+}
+
+export interface SharedInvite {
+  id: string;
+  /** Null once the owner stopped sharing it. */
+  name: string | null;
+  mcVersion: string | null;
+  loader: Loader | null;
+  size: number;
+}
+
+export interface SharedMember {
+  username: string;
+  me: boolean;
+  /** `current`, `waiting` (can download the latest) or `expired` (it has to be sent again). */
+  state: "current" | "waiting" | "expired";
+}
+
+export interface SharedServer {
+  id: string;
+  name: string;
+  owner: string;
+  mine: boolean;
+  mcVersion: string;
+  loader: Loader;
+  version: number;
+  size: number;
+  runningBy: string | null;
+  members: SharedMember[];
+}
+
+export interface SharedList {
+  items: SharedServer[];
+  usage: { stored: number; downloaded: number; downloadLimit: number; worldLimit: number };
+}
+
+export interface SharedPreview {
+  bytes: number;
+  limit: number;
+  files: number;
+  ownMods: string[];
+  catalogMods: number;
+  withheld: string[];
+}
+
+export interface SharedTransfer {
+  version: number;
+  bytes: number;
+  files: number;
+  manualMods: string[];
+  withheld: string[];
+}
+
+export interface SharedJoined {
+  serverId: string;
+  received: SharedTransfer;
+  /** Why the files did not arrive yet. */
+  pending: string | null;
+}
+
+export type SharedChoice = "theirs" | "mine" | "trust";
+
+export interface SharedProgress {
+  /** Local server id, or the shared id while joining. */
+  id: string;
+  stage: "share-upload" | "share-download" | (string & {});
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
 }

@@ -16,6 +16,7 @@ mod server_copies;
 mod server_progress;
 mod server_stats;
 mod servers;
+mod shared;
 mod sleep;
 mod state;
 mod tray;
@@ -207,6 +208,14 @@ pub fn run() {
             commands::server_set_backup_hours,
             commands::server_stats,
             commands::server_player_action,
+            commands::shared_list,
+            commands::shared_preview,
+            commands::shared_share,
+            commands::shared_sync,
+            commands::shared_resolve,
+            commands::shared_join,
+            commands::shared_remove_member,
+            commands::shared_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the launcher");

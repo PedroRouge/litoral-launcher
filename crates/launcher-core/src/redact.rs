@@ -52,6 +52,30 @@ static NAMED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .collect()
 });
 
+static DISCORD: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"discord(?:app)?\.com/api/webhooks/\d+/[\w\-]+|\b[MNO][A-Za-z0-9_\-]{23,}\.[\w\-]{6}\.[\w\-]{27,}")
+});
+static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+    re(r#"(?i)(?:token|secret|passw(?:or)?d|api[_\-]?key|webhook)[\w\-]*["']?\s*[:=]\s*["']?([A-Za-z0-9_\-.+/=:]{8,})"#)
+});
+static PUBLIC_IP: LazyLock<Regex> = LazyLock::new(|| {
+    re(r#"(?i)(?:ip|address|host)["']?\s*[:=]\s*["']?((?:\d{1,3}\.){3}\d{1,3})"#)
+});
+
+/// Whether a config file looks like it carries a key, a password or a public address, so it must
+/// not be uploaded at all.
+pub fn holds_secret(text: &str) -> bool {
+    let private = |ip: &str| ip.starts_with("0.") || ip.starts_with("127.") || ip.starts_with("10.") || ip.starts_with("192.168.");
+    DISCORD.is_match(text)
+        || JWT.is_match(text)
+        || BCRYPT.is_match(text)
+        || text.contains("sb_secret_")
+        || text.contains("PRIVATE KEY-----")
+        // A number or a plain word is a setting ("tokenCount = 20000000"), not a key.
+        || ASSIGNED.captures_iter(text).any(|c| c[1].chars().any(|x| x.is_ascii_digit()) && c[1].chars().any(char::is_alphabetic))
+        || PUBLIC_IP.captures_iter(text).any(|c| !private(&c[1]))
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Redactor {
     names: BTreeSet<String>,

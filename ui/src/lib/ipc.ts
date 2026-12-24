@@ -4,6 +4,8 @@
  * In a plain browser (`npm run dev`) the same API is served by typed mocks,
  * so the whole UI can be reviewed without the Rust side.
  */
+import { createMockShared } from "./mockShared";
+import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgress, SharedTransfer } from "./types";
 import { createMockCf } from "./mockCf";
 import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
@@ -397,7 +399,17 @@ for (const type of ["keydown", "keyup"] as const) {
   });
 }
 
+const mockShared = createMockShared(() => mockServers);
+
 const mockBackend = {
+  sharedList: () => mockShared.list(),
+  sharedPreview: (id: string) => mockShared.preview(id),
+  sharedShare: (id: string, username: string) => mockShared.share(id, username),
+  sharedSync: (id: string) => mockShared.sync(id),
+  sharedResolve: (id: string, choice: SharedChoice) => mockShared.resolve(id, choice),
+  sharedJoin: (sharedId: string, acceptEula: boolean) => mockShared.join(sharedId, acceptEula),
+  sharedRemoveMember: (sharedId: string, username: string) => mockShared.removeMember(sharedId, username),
+  sharedStop: (id: string) => mockShared.stop(id),
   callPoll: (after: number) => mockCalls.poll(after),
   callStart: (username: string) => mockCalls.start(username),
   callAccept: (id: number) => mockCalls.accept(id),
@@ -992,6 +1004,14 @@ const real = {
   serverCommand: (id: string, line: string) => tauriInvoke<void>("server_command", { id, line }),
   serverLogs: (id: string) => tauriInvoke<ServerLog[]>("server_logs", { id }),
   serverShare: (id: string) => tauriInvoke<string>("server_share", { id }),
+  sharedList: () => tauriInvoke<SharedList>("shared_list"),
+  sharedPreview: (id: string) => tauriInvoke<SharedPreview>("shared_preview", { id }),
+  sharedShare: (id: string, username: string) => tauriInvoke<SharedTransfer>("shared_share", { id, username }),
+  sharedSync: (id: string) => tauriInvoke<SharedTransfer>("shared_sync", { id }),
+  sharedResolve: (id: string, choice: SharedChoice) => tauriInvoke<void>("shared_resolve", { id, choice }),
+  sharedJoin: (sharedId: string, acceptEula: boolean) => tauriInvoke<SharedJoined>("shared_join", { sharedId, acceptEula }),
+  sharedRemoveMember: (sharedId: string, username: string) => tauriInvoke<void>("shared_remove_member", { sharedId, username }),
+  sharedStop: (id: string) => tauriInvoke<void>("shared_stop", { id }),
   serverUnshare: () => tauriInvoke<void>("server_unshare"),
   cfKeyStatus: () => tauriInvoke<boolean>("cf_key_status"),
   litoralSkin: () => tauriInvoke<string | null>("litoral_skin"),
@@ -1195,6 +1215,16 @@ export const ipc = {
   /** Opens a tunnel to the server's port and returns the address friends use. */
   serverShare: wrap((id: string) => backend().serverShare(id)),
   serverUnshare: wrap(() => backend().serverUnshare()),
+  sharedList: wrap(() => backend().sharedList()),
+  sharedPreview: wrap((id: string) => backend().sharedPreview(id)),
+  /** Uploads a server and invites a friend. */
+  sharedShare: wrap((id: string, username: string) => backend().sharedShare(id, username)),
+  sharedSync: wrap((id: string) => backend().sharedSync(id)),
+  sharedResolve: wrap((id: string, choice: SharedChoice) => backend().sharedResolve(id, choice)),
+  sharedJoin: wrap((sharedId: string, acceptEula: boolean) => backend().sharedJoin(sharedId, acceptEula)),
+  sharedRemoveMember: wrap((sharedId: string, username: string) => backend().sharedRemoveMember(sharedId, username)),
+  sharedStop: wrap((id: string) => backend().sharedStop(id)),
+  onSharedProgress: (cb: (p: SharedProgress) => void) => listen<SharedProgress>("shared-progress", cb),
   onServerLog: (cb: (l: ServerLog) => void) => listen<ServerLog>("server-log", cb),
   onServerState: (cb: (e: ServerStateEvent) => void) => listen<ServerStateEvent>("server-state", cb),
   litoralStatus: wrap(() => backend().litoralStatus()),
