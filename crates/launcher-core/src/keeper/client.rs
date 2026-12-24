@@ -215,6 +215,9 @@ pub(crate) async fn spawn(exe: &Path, server_dir: &Path, data_root: &Path, java:
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
+    // Collected when it ends, so this launcher does not pile up zombies while it stays open.
+    #[cfg(unix)]
+    std::thread::spawn(move || child.wait());
     if let Some(e) = state.error {
         return Err(Error::Java(e));
     }

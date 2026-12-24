@@ -14,7 +14,7 @@ pub mod host;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 pub use client::{attach, forget, install, running, saved_share, save_share, Attached, RunningServer};
 pub(crate) use client::spawn;
@@ -74,7 +74,9 @@ impl ProcessId {
         let pid = Pid::from_u32(pid);
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-        sys.process(pid).map(f)
+        // On Unix an ended process stays listed until its parent collects it. It holds no file or
+        // port any more, so it counts as gone.
+        sys.process(pid).filter(|p| !matches!(p.status(), ProcessStatus::Zombie | ProcessStatus::Dead)).map(f)
     }
 
     pub fn of(pid: u32) -> Option<Self> {
@@ -146,4 +148,25 @@ fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, serde_json::to_vec(value)?)?;
     std::fs::rename(&tmp, path)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ended_process_nobody_collected_is_not_alive() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let id = ProcessId::of(child.id()).unwrap();
+        child.kill().unwrap();
+        // Not waited for yet: it is a zombie until `wait` below.
+        for _ in 0..100 {
+            if !id.alive() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!id.alive());
+        child.wait().unwrap();
+    }
 }
