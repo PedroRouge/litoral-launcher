@@ -513,6 +513,8 @@ export interface ChatMessage {
   attachment?: ChatAttachment | null;
   /** Who wrote it; only community channels say it. */
   from?: string;
+  /** The sender's own id, echoed only to them; matches what was shown while sending. */
+  clientId?: string;
 }
 
 export interface ChatReaction {
@@ -538,6 +540,9 @@ export interface ChatUpload {
   caption?: string | null;
   replyTo?: number | null;
   durationMs?: number | null;
+  clientId: string;
+  /** A second attempt: the server must not post it twice. */
+  retry: boolean;
 }
 
 export interface Unread {
@@ -612,7 +617,7 @@ export type CommunityAction =
   | { kind: "createChannel"; id: number; name: string }
   | { kind: "renameChannel"; channelId: number; name: string }
   | { kind: "deleteChannel"; channelId: number }
-  | { kind: "send"; channelId: number; text: string; replyTo: number | null }
+  | { kind: "send"; channelId: number; text: string; replyTo: number | null; clientId: string; retry: boolean }
   | { kind: "react"; channelId: number; messageId: number; emoji: string; on: boolean }
   | { kind: "typing"; channelId: number };
 

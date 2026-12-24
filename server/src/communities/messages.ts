@@ -1,6 +1,6 @@
 /** Text channels: the same messages, reactions, replies and typing as a chat between friends. */
 import type { AuthUser } from "../auth";
-import { clean, KEEP_SECONDS, TEXT_MAX } from "../chat/common";
+import { clean, KEEP_SECONDS, parseClientId, TEXT_MAX } from "../chat/common";
 import { parseEmoji, REACTIONS_PER_MESSAGE, TYPING_SECONDS } from "../chat/signals";
 import { filesEnabled } from "../chat/storage";
 import { toMessage, type MessageRow } from "../messages";
@@ -25,9 +25,16 @@ export async function send(req: Request, env: Env, user: AuthUser, channelId: nu
   const body = await readJson(req);
   const text = clean(body.text, TEXT_MAX, "Message");
   const replyTo = await channelReplyTo(env, channelId, body.replyTo);
-  const r = await env.DB.prepare("INSERT INTO channel_messages (channel_id, from_id, body, created_at, reply_to) VALUES (?, ?, ?, ?, ?)").bind(channelId, user.id, text, now(), replyTo).run();
-  await env.DB.prepare("DELETE FROM channel_typing WHERE channel_id = ? AND user_id = ?").bind(channelId, user.id).run();
-  return json({ ok: true, id: r.meta.last_row_id }, 201);
+  const clientId = parseClientId(body.clientId);
+  if (clientId && body.retry === true) {
+    const saved = await env.DB.prepare("SELECT id FROM channel_messages WHERE channel_id = ? AND from_id = ? AND client_id = ?").bind(channelId, user.id, clientId).first<{ id: number }>();
+    if (saved) return json({ ok: true, id: saved.id }, 201);
+  }
+  const [r] = await env.DB.batch([
+    env.DB.prepare("INSERT INTO channel_messages (channel_id, from_id, body, created_at, reply_to, client_id) VALUES (?, ?, ?, ?, ?, ?)").bind(channelId, user.id, text, now(), replyTo, clientId),
+    env.DB.prepare("DELETE FROM channel_typing WHERE channel_id = ? AND user_id = ?").bind(channelId, user.id),
+  ]);
+  return json({ ok: true, id: r!.meta.last_row_id }, 201);
 }
 
 interface Row extends MessageRow {
@@ -39,7 +46,7 @@ export async function page(env: Env, user: AuthUser, channelId: number, url: URL
   await channelFor(env, user, channelId);
   const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
   const { results } = await env.DB.prepare(
-    `SELECT m.id AS id, m.from_id AS fromId, u.username AS "from", m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo,
+    `SELECT m.id AS id, m.from_id AS fromId, u.username AS "from", m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo, m.client_id AS clientId,
             a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
        FROM channel_messages m JOIN users u ON u.id = m.from_id LEFT JOIN attachments a ON a.id = m.file_id
       WHERE m.channel_id = ?1 AND m.id > ?2 AND m.created_at >= ?3

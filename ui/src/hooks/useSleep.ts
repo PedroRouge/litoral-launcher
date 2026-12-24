@@ -1,6 +1,7 @@
 /** The page's side of `sleep.rs`: says whether it can be freed, and returns to the same screen afterwards. */
 import { useEffect, useRef } from "react";
 import { hasDrafts } from "../lib/drafts";
+import { outbox } from "../lib/outbox";
 import { ipc, ipcPending } from "../lib/ipc";
 import { useCall } from "./useCall";
 import { useLauncher } from "./useLauncher";
@@ -14,7 +15,7 @@ const TYPED = ".welcome input, .friends-add input, .srv-cmd input";
 const unsavedOnPage = (): boolean =>
   document.querySelector(OPEN_WORK) !== null ||
   Array.from(document.querySelectorAll<HTMLInputElement>(TYPED)).some((el) => el.value.trim() !== "") ||
-  hasDrafts();
+  hasDrafts() || outbox.hasUnsent();
 
 const VIEWS: readonly View[] = ["play", "instances", "mods", "friends", "communities", "servers", "settings", "console", "chat"];
 const isView = (v: string): v is View => (VIEWS as readonly string[]).includes(v);

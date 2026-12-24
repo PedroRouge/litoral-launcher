@@ -1,5 +1,6 @@
 //! Chat commands, and the Windows notification for messages that arrive while the launcher is not in front.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use launcher_core::chat::{self, ChatPage, Seen, Unread, Upload};
@@ -22,15 +23,26 @@ fn text(e: launcher_core::Error) -> String {
     e.to_string()
 }
 
+/// One client for chat and communities, so sending and polling reuse the connection instead of paying a
+/// new TLS handshake every time.
+pub(crate) fn http() -> CmdResult<reqwest::Client> {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = HTTP.get() {
+        return Ok(client.clone());
+    }
+    let client = yggdrasil::http_client().map_err(text)?;
+    Ok(HTTP.get_or_init(|| client).clone())
+}
+
 async fn session(app: &AppHandle) -> CmdResult<(reqwest::Client, yggdrasil::Account)> {
     let account = friends_account(app).await?.ok_or_else(need_account)?;
-    Ok((yggdrasil::http_client().map_err(text)?, account))
+    Ok((http()?, account))
 }
 
 #[tauri::command]
-pub async fn chat_send(app: AppHandle, username: String, text: String, reply_to: Option<i64>) -> CmdResult<()> {
+pub async fn chat_send(app: AppHandle, username: String, text: String, reply_to: Option<i64>, client_id: Option<String>, retry: bool) -> CmdResult<i64> {
     let (http, a) = session(&app).await?;
-    chat::send_text(&http, &a, &username, &text, reply_to).await.map_err(self::text)
+    chat::send_text(&http, &a, &username, &text, reply_to, client_id.as_deref(), retry).await.map_err(self::text)
 }
 
 #[tauri::command]
@@ -82,7 +94,7 @@ struct UploadMeta {
 
 /// The file arrives as the raw IPC body and its description in the `x-meta` header (percent-encoded JSON).
 #[tauri::command]
-pub async fn chat_upload(app: AppHandle, request: Request<'_>) -> CmdResult<()> {
+pub async fn chat_upload(app: AppHandle, request: Request<'_>) -> CmdResult<i64> {
     let bad = || "invalid_upload: the file could not be read".to_string();
     let InvokeBody::Raw(bytes) = request.body() else { return Err(bad()) };
     let meta = request.headers().get("x-meta").and_then(|v| v.to_str().ok()).and_then(percent_decode).ok_or_else(bad)?;
@@ -144,7 +156,7 @@ pub async fn watch(app: AppHandle) {
         if account.uuid != who {
             (who, seen, groups) = (account.uuid.clone(), Seen::default(), Seen::default());
         }
-        let Ok(http) = yggdrasil::http_client() else { continue };
+        let Ok(http) = http() else { continue };
         let Ok(inbox) = communities::inbox(&http, &account).await else { continue };
         let news = seen.news(&inbox.unread);
         let group_news = groups.news(&community_news(&inbox.communities));

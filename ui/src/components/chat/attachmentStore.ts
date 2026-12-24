@@ -10,7 +10,18 @@ export interface LoadedFile {
 }
 
 const MAX_CACHED_BYTES = 32 * 1024 * 1024;
-const cache = new Map<number, { file: Promise<LoadedFile>; size: number }>();
+/** `ready` is set once the bytes are here, so showing them again does not blink. */
+const cache = new Map<number, { file: Promise<LoadedFile>; size: number; ready?: LoadedFile }>();
+
+const toFile = (data: ArrayBuffer, mime: string): LoadedFile => ({ data, url: URL.createObjectURL(new Blob([data], { type: mime })) });
+
+/** A file the player is sending is already here: nothing to download, before or after the server has it. */
+export function primeAttachment(id: number, bytes: Uint8Array, mime: string): void {
+  if (cache.has(id)) return;
+  const ready = toFile(new Uint8Array(bytes).buffer, mime);
+  cache.set(id, { file: Promise.resolve(ready), size: bytes.length, ready });
+  trim();
+}
 
 function trim() {
   let total = [...cache.values()].reduce((n, e) => n + e.size, 0);
@@ -36,7 +47,7 @@ export function loadAttachment(a: ChatAttachment): Promise<LoadedFile> {
     cache.set(a.id, hit);
     return hit.file;
   }
-  const file = ipc.chatFile(a.id).then((data) => ({ data, url: URL.createObjectURL(new Blob([data], { type: a.mime })) }));
+  const file = ipc.chatFile(a.id).then((data) => toFile(data, a.mime));
   cache.set(a.id, { file, size: a.size });
   file.catch(() => cache.delete(a.id));
   trim();
@@ -45,7 +56,7 @@ export function loadAttachment(a: ChatAttachment): Promise<LoadedFile> {
 
 /** Loads when `wanted` turns true; `retry` asks again after a failure. */
 export function useAttachment(a: ChatAttachment, wanted: boolean) {
-  const [file, setFile] = useState<LoadedFile | null>(null);
+  const [file, setFile] = useState<LoadedFile | null>(() => cache.get(a.id)?.ready ?? null);
   const [error, setError] = useState<AppError | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {

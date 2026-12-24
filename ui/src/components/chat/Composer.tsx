@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent } from "react";
 import { ACCEPT, MAX_TEXT, checkFile, formatDuration, formatSize, isAudio, isImage } from "../../lib/chat";
 import { chatError } from "../../lib/chatText";
-import { toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import type { ChatMessage, ChatUpload } from "../../lib/types";
+import type { OutFile } from "../../lib/outbox";
+import type { ChatMessage } from "../../lib/types";
 import { ClipIcon, CloseIcon, FileIcon, MicIcon, SendIcon, SmileIcon, StopIcon } from "../glass/Icons";
 import { AudioPlayer } from "./AudioPlayer";
 import { EmojiPicker } from "./EmojiPicker";
@@ -27,7 +27,10 @@ export interface ChatTarget {
   /** Unsent text is kept under this key when switching conversations. */
   key: string;
   placeholder: string;
-  send: (text: string, replyTo: number | null) => Promise<unknown>;
+  /** My name on the messages of this conversation; only channels show one. */
+  from?: string;
+  /** Answers the new message's id. */
+  send: (text: string, replyTo: number | null, clientId: string, retry: boolean) => Promise<number>;
   typing: () => Promise<unknown>;
   upload: { to: string; channel?: number };
 }
@@ -38,17 +41,16 @@ interface Props {
   replyTo: ChatMessage | null;
   replyAuthor: string;
   onCancelReply: () => void;
-  onSent: () => void;
-  onUpload: (file: ChatUpload, bytes: Uint8Array) => void;
+  /** The message is shown and sent by the outbox; this box is free at once. */
+  onPost: (text: string, replyTo: number | null, file: OutFile | null) => void;
 }
 
-export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelReply, onSent, onUpload }: Props) {
+export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelReply, onPost }: Props) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const [text, setText] = useState(() => drafts.get(target.key) ?? "");
   const [file, setFile] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const [picking, setPicking] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -96,33 +98,17 @@ export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelR
     }
   };
 
-  const send = async (e?: FormEvent) => {
+  const send = (e?: FormEvent) => {
     e?.preventDefault();
     const body = text.trim();
-    if (sending || (!body && !file)) return;
+    if (!body && !file) return;
     setError(null);
-    const replyId = replyTo?.id ?? null;
-    if (file) {
-      onUpload({ ...target.upload, name: file.name, mime: file.mime, caption: body || null, replyTo: replyId, durationMs: file.durationMs ?? null }, new Uint8Array(file.data));
-      setFile(null);
-      write("");
-      onCancelReply();
-      return;
-    }
-    setSending(true);
-    try {
-      await target.send(body, replyId);
-      write("");
-      lastTyping.current = 0;
-      onCancelReply();
-      onSent();
-    } catch (x) {
-      const err = toAppError(x);
-      setError(chatError(language, err.code, err.message));
-    } finally {
-      setSending(false);
-      input.current?.focus();
-    }
+    onPost(body, replyTo?.id ?? null, file ? { name: file.name, mime: file.mime, bytes: new Uint8Array(file.data), durationMs: file.durationMs ?? null } : null);
+    setFile(null);
+    write("");
+    lastTyping.current = 0;
+    onCancelReply();
+    input.current?.focus();
   };
 
   return (
@@ -160,7 +146,7 @@ export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelR
             onChange={(e) => write(e.target.value)}
             onPaste={paste}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
             }}
             placeholder={target.placeholder}
             aria-label={t("Message", "Mensaje")}
@@ -171,7 +157,7 @@ export function Composer({ target, filesEnabled, replyTo, replyAuthor, onCancelR
             {picking && <EmojiPicker onClose={() => setPicking(false)} onPick={(e) => { setPicking(false); write((text + e).slice(0, MAX_TEXT)); input.current?.focus(); }} />}
           </span>
           <button type="button" className="cicon" data-off={!filesEnabled || undefined} onClick={() => (filesEnabled ? void recorder.start() : unavailable())} aria-label={t("Record audio", "Grabar audio")}><MicIcon /></button>
-          <button type="submit" className="composer-send" disabled={sending || (!text.trim() && !file)} aria-label={t("Send", "Enviar")}><SendIcon /></button>
+          <button type="submit" className="composer-send" disabled={!text.trim() && !file} aria-label={t("Send", "Enviar")}><SendIcon /></button>
         </div>
       )}
     </form>

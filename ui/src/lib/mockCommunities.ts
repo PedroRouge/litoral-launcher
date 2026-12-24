@@ -1,6 +1,6 @@
 /** Communities for the browser build (`npm run dev`), so the screen can be reviewed without the Rust side. */
 import { channelSlug } from "./community";
-import { mockAttach, mockChat } from "./mockChat";
+import { mockAttach, mockChat, mockReaction, mockSend } from "./mockChat";
 import type { ChannelPage, ChatMessage, ChatReaction, ChatUpload, CommunityAction, CommunityDetail, CommunityResult, Inbox } from "./types";
 
 interface Group {
@@ -102,7 +102,7 @@ function act(a: CommunityAction): CommunityResult {
       g.channels = g.channels.filter((c) => c.id !== a.channelId);
       break;
     }
-    case "send": ofChannel(a.channelId); push(a.channelId, { mine: true, from: me(), kind: "text", text: a.text, replyTo: a.replyTo }); break;
+    case "send": ofChannel(a.channelId); return { id: push(a.channelId, { mine: true, from: me(), kind: "text", text: a.text, replyTo: a.replyTo, clientId: a.clientId }) };
     case "react": {
       const at = reactions.findIndex((r) => r.messageId === a.messageId && r.emoji === a.emoji && r.mine);
       if (a.on && at < 0) reactions.push({ channel: a.channelId, messageId: a.messageId, emoji: a.emoji, mine: true });
@@ -140,12 +140,14 @@ export const mockCommunities = {
     };
   },
   communityAction: async (action: CommunityAction): Promise<CommunityResult> => {
-    await wait();
+    if (action.kind === "send") await mockSend(action.text, action.clientId);
+    else if (action.kind === "react") await mockReaction();
+    else await wait();
     return act(action);
   },
-  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<void> => {
+  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<number> => {
     if (file.channel == null) return mockChat.chatUpload(file, bytes, onProgress);
     const attachment = await mockAttach(file, bytes, onProgress);
-    push(file.channel, { mine: true, from: me(), kind: "file", caption: file.caption, text: file.caption, replyTo: file.replyTo, attachment });
+    return push(file.channel, { mine: true, from: me(), kind: "file", caption: file.caption, text: file.caption, replyTo: file.replyTo, clientId: file.clientId, attachment });
   },
 };

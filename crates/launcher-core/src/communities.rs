@@ -101,7 +101,15 @@ pub enum Action {
     CreateChannel { id: i64, name: String },
     RenameChannel { channel_id: i64, name: String },
     DeleteChannel { channel_id: i64 },
-    Send { channel_id: i64, text: String, reply_to: Option<i64> },
+    Send {
+        channel_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        retry: bool,
+    },
     React { channel_id: i64, message_id: i64, emoji: String, on: bool },
     Typing { channel_id: i64 },
 }
@@ -123,7 +131,9 @@ impl Action {
             CreateChannel { id, name } => (Method::POST, community(id, "/channels"), Some(json!({ "name": name }))),
             RenameChannel { channel_id, name } => (Method::PATCH, channel(channel_id, ""), Some(json!({ "name": name }))),
             DeleteChannel { channel_id } => (Method::DELETE, channel(channel_id, ""), None),
-            Send { channel_id, text, reply_to } => (Method::POST, channel(channel_id, "/messages"), Some(json!({ "text": text, "replyTo": reply_to }))),
+            Send { channel_id, text, reply_to, client_id, retry } => {
+                (Method::POST, channel(channel_id, "/messages"), Some(json!({ "text": text, "replyTo": reply_to, "clientId": client_id, "retry": retry })))
+            }
             React { channel_id, message_id, emoji, on } => (Method::POST, channel(channel_id, "/reactions"), Some(json!({ "id": message_id, "emoji": emoji, "on": on }))),
             Typing { channel_id } => (Method::POST, channel(channel_id, "/typing"), Some(json!({}))),
         })

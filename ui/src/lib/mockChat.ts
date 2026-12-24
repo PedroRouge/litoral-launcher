@@ -15,6 +15,23 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** `sessionStorage.mockNoFiles` shows the server without storage configured. */
 const filesOn = () => !window.sessionStorage.getItem("mockNoFiles");
 
+/** Makes the preview slow and breakable: `!fail` or `!fail:<code>` fails once, `!always:<code>` every time.
+ * `sessionStorage.mockDelay` sets the send time in ms and `mockReactFail` an error code for reactions. */
+const tried = new Set<string>();
+export async function mockSend(text: string, clientId: string): Promise<void> {
+  await wait(Number(window.sessionStorage.getItem("mockDelay") ?? 900));
+  const asked = /^!(fail|always)(?::([a-z_]+))?/.exec(text);
+  if (!asked || (asked[1] === "fail" && tried.has(clientId))) return;
+  tried.add(clientId);
+  const code = asked[2] ?? "auth_server";
+  throw new Error(`${code}: ${code}`);
+}
+export async function mockReaction(): Promise<void> {
+  await wait(600);
+  const code = window.sessionStorage.getItem("mockReactFail");
+  if (code) throw new Error(`${code}: ${code}`);
+}
+
 function push(peer: string, m: Omit<ChatMessage, "id" | "createdAt">, ago = 0): number {
   const id = ++nextId;
   messages.push({ ...m, id, createdAt: now() - ago, with: peer });
@@ -73,9 +90,9 @@ async function seed(peer: string) {
 }
 
 export const mockChat = {
-  chatSend: async (username: string, text: string, replyTo: number | null): Promise<void> => {
-    await wait(150);
-    push(username, { mine: true, kind: "text", text, replyTo });
+  chatSend: async (username: string, text: string, replyTo: number | null, clientId: string, _retry: boolean): Promise<number> => {
+    await mockSend(text, clientId);
+    return push(username, { mine: true, kind: "text", text, replyTo, clientId });
   },
   chatConversation: async (username: string, after: number): Promise<ChatPage> => {
     await seed(username);
@@ -91,6 +108,7 @@ export const mockChat = {
   chatUnread: async (): Promise<Unread[]> =>
     window.sessionStorage.getItem("mockLitoral") ? [...unread].map(([username, count]) => ({ username, count, lastId: 1 })) : [],
   chatReact: async (username: string, id: number, emoji: string, on: boolean): Promise<void> => {
+    await mockReaction();
     const at = reactions.findIndex((r) => r.messageId === id && r.emoji === emoji && r.mine);
     if (on && at < 0) reactions.push({ with: username, messageId: id, emoji, mine: true });
     if (!on && at >= 0) reactions.splice(at, 1);
@@ -99,9 +117,9 @@ export const mockChat = {
   chatTyping: async (username: string): Promise<void> => {
     if (!typingUntil.has(username)) typingUntil.set(username, now() + 9);
   },
-  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<void> => {
+  chatUpload: async (file: ChatUpload, bytes: Uint8Array, onProgress: (sent: number, total: number) => void): Promise<number> => {
     const attachment = await mockAttach(file, bytes, onProgress);
-    push(file.to, { mine: true, kind: "file", caption: file.caption, text: file.caption, replyTo: file.replyTo, attachment });
+    return push(file.to, { mine: true, kind: "file", caption: file.caption, text: file.caption, replyTo: file.replyTo, clientId: file.clientId, attachment });
   },
   chatFile: async (id: number): Promise<ArrayBuffer> => {
     await wait(200);
@@ -124,6 +142,6 @@ export async function mockAttach(file: ChatUpload, bytes: Uint8Array, onProgress
       await wait(110);
       onProgress(Math.round((bytes.length * i) / 8), bytes.length);
     }
-    if (file.name.startsWith("fail")) throw new Error("storage_failed: The file service did not answer.");
+    if (file.name.startsWith("fail") && !file.retry) throw new Error("storage_failed: The file service did not answer.");
     return store(new Blob([bytes.slice()], { type: file.mime }), file.name, file.durationMs ?? undefined);
 }

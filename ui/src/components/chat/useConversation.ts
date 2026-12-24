@@ -17,12 +17,13 @@ export interface Conversation<T = unknown> {
   reactions: ChatReaction[];
   typing: T;
   files: boolean;
+  /** `performance.now()` when the last applied request left. */
+  polledAt: number;
   /** False until the first answer. */
   loaded: boolean;
   error: AppError | null;
-  /** Ask now (after sending, reacting or a retry). */
+  /** Ask now (after sending or a retry). */
   refresh: () => void;
-  setReaction: (messageId: number, emoji: string, on: boolean) => void;
 }
 
 /** One conversation, polled only while the window is visible and more slowly the longer nothing happens. */
@@ -33,6 +34,7 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
   const [reactions, setReactions] = useState<ChatReaction[]>([]);
   const [typing, setTyping] = useState<T>(nobody);
   const [files, setFiles] = useState(true);
+  const [polledAt, setPolledAt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const kick = useRef<() => void>(() => undefined);
@@ -54,6 +56,7 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
       }
       running = true;
       let more = false;
+      const sentAt = performance.now();
       try {
         const page = await loader.current(after);
         if (!alive) return;
@@ -67,6 +70,7 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
         setReactions(page.reactions);
         setTyping(page.typing);
         setFiles(page.files);
+        setPolledAt(sentAt);
         setLoaded(true);
         setError(null);
       } catch (e) {
@@ -95,11 +99,5 @@ export function useConversation<T extends boolean | string[]>(key: string, load:
   }, [key]);
 
   const refresh = useCallback(() => kick.current(), []);
-  const setReaction = useCallback((messageId: number, emoji: string, on: boolean) => {
-    setReactions((cur) => {
-      const rest = cur.filter((r) => !(r.mine && r.messageId === messageId && r.emoji === emoji));
-      return on ? [...rest, { messageId, emoji, mine: true }] : rest;
-    });
-  }, []);
-  return { messages, reactions, typing, files, loaded, error, refresh, setReaction };
+  return { messages, reactions, typing, files, polledAt, loaded, error, refresh };
 }

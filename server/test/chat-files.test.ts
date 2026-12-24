@@ -197,3 +197,15 @@ describe("replies, reactions and typing", () => {
     expect(Object.keys((await api("GET", "/v1/messages?with=beto", { token: ana })).body)).toEqual(["messages"]);
   });
 });
+
+describe("a retried upload", () => {
+  it("answers with the first message and stores nothing again", async () => {
+    const { ana } = await pair();
+    // A single storage interceptor: a second upload would have nowhere to go.
+    expectUpload();
+    const first = await send(ana, {}, "with=beto&clientId=abcdefgh-0002");
+    const again = await send(ana, {}, "with=beto&clientId=abcdefgh-0002&retry=1");
+    expect([first.status, again.status, again.body.id]).toEqual([201, 201, first.body.id]);
+    expect((await api("GET", "/v1/messages?with=beto", { token: ana })).body.messages).toHaveLength(1);
+  });
+});

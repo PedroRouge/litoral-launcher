@@ -2,7 +2,7 @@ import type { AuthUser } from "../auth";
 import { channelFor } from "../communities/access";
 import { channelReplyTo } from "../communities/messages";
 import { ApiError, type Env, json, now, parseUsername, rateLimit } from "../util";
-import { areFriends, friendOf, KEEP_SECONDS, parseReplyTo, stripControls, TEXT_MAX } from "./common";
+import { areFriends, friendOf, KEEP_SECONDS, parseClientId, parseReplyTo, stripControls, TEXT_MAX } from "./common";
 import { detectType, MAX_FILE_BYTES, safeName } from "./filetypes";
 import { filesEnabled, getObject, putObject, removeObjects } from "./storage";
 
@@ -26,11 +26,13 @@ interface Destination {
   peerId: number;
   channelId: number | null;
   replyTo: number | null;
+  /** The message an earlier attempt with this client id already left, if any. */
+  saved: (clientId: string) => Promise<{ id: number } | null>;
   /** The statements that add the message; they find the attachment by its path. */
-  statements: (path: string, caption: string, t: number) => D1PreparedStatement[];
+  statements: (path: string, caption: string, t: number, clientId: string | null) => D1PreparedStatement[];
 }
 
-/** `POST /v1/messages/files?with=&replyTo=&durationMs=` with the raw file as the body. */
+/** `POST /v1/messages/files?with=&replyTo=&durationMs=&clientId=&retry=` with the raw file as the body. */
 export async function upload(req: Request, env: Env, user: AuthUser, url: URL): Promise<Response> {
   return store(req, env, user, url, async () => {
     const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
@@ -39,8 +41,9 @@ export async function upload(req: Request, env: Env, user: AuthUser, url: URL): 
       peerId: other.id,
       channelId: null,
       replyTo,
-      statements: (path, caption, t) => [
-        env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(user.id, other.id, caption, t, replyTo, path),
+      saved: (clientId) => env.DB.prepare("SELECT id FROM messages WHERE from_id = ? AND to_id = ? AND client_id = ?").bind(user.id, other.id, clientId).first<{ id: number }>(),
+      statements: (path, caption, t, clientId) => [
+        env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, client_id, file_id) SELECT ?, ?, 'file', ?, ?, ?, ?, id FROM attachments WHERE path = ?").bind(user.id, other.id, caption, t, replyTo, clientId, path),
         env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id),
       ],
     };
@@ -56,8 +59,9 @@ export async function uploadToChannel(req: Request, env: Env, user: AuthUser, ch
       peerId: user.id,
       channelId,
       replyTo,
-      statements: (path, caption, t) => [
-        env.DB.prepare("INSERT INTO channel_messages (channel_id, from_id, kind, body, created_at, reply_to, file_id) SELECT ?, ?, 'file', ?, ?, ?, id FROM attachments WHERE path = ?").bind(channelId, user.id, caption, t, replyTo, path),
+      saved: (clientId) => env.DB.prepare("SELECT id FROM channel_messages WHERE channel_id = ? AND from_id = ? AND client_id = ?").bind(channelId, user.id, clientId).first<{ id: number }>(),
+      statements: (path, caption, t, clientId) => [
+        env.DB.prepare("INSERT INTO channel_messages (channel_id, from_id, kind, body, created_at, reply_to, client_id, file_id) SELECT ?, ?, 'file', ?, ?, ?, ?, id FROM attachments WHERE path = ?").bind(channelId, user.id, caption, t, replyTo, clientId, path),
         env.DB.prepare("DELETE FROM channel_typing WHERE channel_id = ? AND user_id = ?").bind(channelId, user.id),
       ],
     };
@@ -68,6 +72,10 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
   if (!filesEnabled(env)) throw new ApiError(503, "files_unavailable", "Sending files is not available yet.");
   await rateLimit(env, `file:${user.id}`, 20, 600);
   const to = await destination();
+  const clientId = parseClientId(url.searchParams.get("clientId"));
+  // A retry of a file that did arrive stores nothing again.
+  const saved = clientId && url.searchParams.get("retry") === "1" ? await to.saved(clientId) : null;
+  if (saved) return json({ ok: true, id: saved.id }, 201);
   if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) throw tooLarge();
   const caption = stripControls(headerText(req, "x-caption"));
   if (caption.length > TEXT_MAX) throw new ApiError(400, "bad_message", `Message must be 1-${TEXT_MAX} characters.`);
@@ -89,7 +97,7 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
   try {
     const [, message] = await env.DB.batch([
       env.DB.prepare("INSERT INTO attachments (owner_id, peer_id, channel_id, path, name, mime, size, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(user.id, to.peerId, to.channelId, path, name, type.mime, bytes.length, duration > 0 && duration <= 3_600_000 ? duration : null, t),
-      ...to.statements(path, caption, t),
+      ...to.statements(path, caption, t, clientId),
     ]);
     return json({ ok: true, id: message!.meta.last_row_id }, 201);
   } catch (e) {

@@ -20,6 +20,9 @@ export const clean = (v: unknown, max: number, what: string): string => {
   return t;
 };
 
+/** The sender's own id for a message; anything odd is ignored. */
+export const parseClientId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9-]{8,40}$/.test(v) ? v : null);
+
 export async function areFriends(env: Env, a: number, b: number): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS ok FROM friendships WHERE pair_key = ? AND status = 'accepted'").bind(pairKey(a, b)).first());
 }

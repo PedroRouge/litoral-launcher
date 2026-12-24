@@ -1,5 +1,5 @@
 import type { AuthUser } from "./auth";
-import { clean, friendOf, KEEP_SECONDS, pairKey, parseReplyTo, TEXT_MAX } from "./chat/common";
+import { clean, friendOf, KEEP_SECONDS, pairKey, parseClientId, parseReplyTo, TEXT_MAX } from "./chat/common";
 import { filesEnabled } from "./chat/storage";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
@@ -41,12 +41,18 @@ export async function send(req: Request, env: Env, user: AuthUser): Promise<Resp
   const kind = body.instance !== undefined ? "instance" : "text";
   const text = kind === "instance" ? parseRecipe(body.instance) : clean(body.text, TEXT_MAX, "Message");
   const replyTo = await parseReplyTo(env, user.id, other.id, body.replyTo);
-  const t = now();
-  // Old text goes on every send; files are removed by the daily cleanup, which also deletes their messages.
-  await env.DB.prepare("DELETE FROM messages WHERE created_at < ? AND file_id IS NULL").bind(t - KEEP_SECONDS).run();
-  const r = await env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to) VALUES (?, ?, ?, ?, ?, ?)").bind(user.id, other.id, kind, text, t, replyTo).run();
-  await env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id).run();
-  return json({ ok: true, id: r.meta.last_row_id }, 201);
+  const clientId = parseClientId(body.clientId);
+  // Only a retry pays for the lookup: the first attempt may have been saved before the answer got lost.
+  if (clientId && body.retry === true) {
+    const saved = await env.DB.prepare("SELECT id FROM messages WHERE from_id = ? AND to_id = ? AND client_id = ?").bind(user.id, other.id, clientId).first<{ id: number }>();
+    if (saved) return json({ ok: true, id: saved.id }, 201);
+  }
+  // One round trip. Old messages are left to the daily cleanup, so sending never scans the table.
+  const [r] = await env.DB.batch([
+    env.DB.prepare("INSERT INTO messages (from_id, to_id, kind, body, created_at, reply_to, client_id) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(user.id, other.id, kind, text, now(), replyTo, clientId),
+    env.DB.prepare("DELETE FROM chat_typing WHERE from_id = ? AND to_id = ?").bind(user.id, other.id),
+  ]);
+  return json({ ok: true, id: r!.meta.last_row_id }, 201);
 }
 
 export interface MessageRow {
@@ -61,10 +67,13 @@ export interface MessageRow {
   mime: string | null;
   size: number | null;
   durationMs: number | null;
+  clientId: string | null;
 }
 
 export function toMessage(m: MessageRow, me: number) {
-  const base = { id: m.id, mine: m.fromId === me, kind: m.kind, createdAt: m.createdAt, replyTo: m.replyTo };
+  const mine = m.fromId === me;
+  // Only the sender has a use for its own id.
+  const base = { id: m.id, mine, kind: m.kind, createdAt: m.createdAt, replyTo: m.replyTo, ...(mine && m.clientId ? { clientId: m.clientId } : {}) };
   if (m.kind === "instance") return { ...base, instance: JSON.parse(m.body) };
   if (m.kind !== "file" || m.fileId === null) return { ...base, text: m.body };
   return {
@@ -84,7 +93,7 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
   const other = await friendOf(env, user, parseUsername(url.searchParams.get("with")));
   const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
   const { results } = await env.DB.prepare(
-    `SELECT m.id AS id, m.from_id AS fromId, m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo,
+    `SELECT m.id AS id, m.from_id AS fromId, m.kind AS kind, m.body AS body, m.created_at AS createdAt, m.reply_to AS replyTo, m.client_id AS clientId,
             a.id AS fileId, a.name AS name, a.mime AS mime, a.size AS size, a.duration_ms AS durationMs
        FROM messages m LEFT JOIN attachments a ON a.id = m.file_id
       WHERE ((m.from_id = ?1 AND m.to_id = ?2) OR (m.from_id = ?2 AND m.to_id = ?1)) AND m.id > ?3
