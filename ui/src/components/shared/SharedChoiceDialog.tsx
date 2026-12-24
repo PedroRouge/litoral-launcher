@@ -1,5 +1,6 @@
 import type { SharedChoice } from "../../lib/types";
 import { tx, useLanguage } from "../../lib/language";
+import { newJarsText } from "../../lib/sharedText";
 import { Button, Dialog } from "../glass/Glass";
 
 /** Asked when starting a shared server would replace something without permission. */
@@ -32,7 +33,7 @@ export default function SharedChoiceDialog({ code, detail, onPick, onClose }: { 
       ) : (
         <>
           <p>{t("Mods run code on your PC. Continue only if you expected these:", "Los mods ejecutan código en tu PC. Seguí solo si esperabas estos:")}</p>
-          <p>{detail}</p>
+          <p>{newJarsText(language, detail)}</p>
         </>
       )}
     </Dialog>

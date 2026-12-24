@@ -37,7 +37,7 @@ export function createMockShared(servers: () => ServerInfo[]) {
       if (!servers().find((s) => s.id === id)?.sharedId) return;
       if (mode() === "locked") throw new Error("locked: Alex_Lit has this server running right now.");
       if (mode() === "conflict") throw new Error("shared_conflict: a friend published a newer version");
-      if (mode() === "jars") throw new Error("shared_new_jars: Alex_Lit added: create-addon-1.0.jar");
+      if (mode() === "jars") throw new Error("shared_new_jars: Alex_Lit: create-addon-1.0.jar");
     },
     preview: async (_id: string): Promise<SharedPreview> => {
       await wait(700);

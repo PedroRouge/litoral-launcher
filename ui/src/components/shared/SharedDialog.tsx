@@ -162,11 +162,13 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
           {!stopping ? (
             <Button disabled={busy} onClick={() => setStopping(true)}>{mine ? t("Stop sharing", "Dejar de compartir") : t("Unlink", "Desvincular")}</Button>
           ) : (
-            <>
+            <div className="shared-confirm">
               <span>{t("Everyone keeps their local copy, but they stop syncing.", "Cada uno conserva su copia local, pero dejan de sincronizarse.")}</span>
-              <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.sharedStop(s.id), () => t("No longer shared.", "Ya no está compartido.")).then(onClose)}>{t("Confirm", "Confirmar")}</Button>
-              <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setStopping(false); }}>{t("Cancel", "Cancelar")}</Button>
-            </>
+              <span className="shared-confirm-actions">
+                <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setStopping(false); }}>{t("Cancel", "Cancelar")}</Button>
+                <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.sharedStop(s.id), () => t("No longer shared.", "Ya no está compartido.")).then(onClose)}>{t("Confirm", "Confirmar")}</Button>
+              </span>
+            </div>
           )}
         </div>
       )}

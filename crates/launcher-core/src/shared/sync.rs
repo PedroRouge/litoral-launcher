@@ -264,8 +264,9 @@ impl LauncherCore {
             if !jars.is_empty() {
                 link.offered = version;
                 save_link(&dir, &link).await?;
-                let by = head.updated_by.as_deref().unwrap_or("a friend");
-                return Err(Error::auth("shared_new_jars", format!("{by} added: {}", jars.join(", "))));
+                // Only data ("who: jars"): the UI writes the sentence in the player's language.
+                let by = head.updated_by.as_deref().unwrap_or("");
+                return Err(Error::auth("shared_new_jars", format!("{by}: {}", jars.join(", "))));
             }
         }
 

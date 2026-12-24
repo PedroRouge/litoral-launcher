@@ -288,8 +288,10 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
             <span title={s.skippedMods.join("\n")}>{t(`Client-only mods left out: ${s.skippedMods.length}`, `Mods solo de cliente no incluidos: ${s.skippedMods.length}`)}</span>
           )}
         </div>
-        {s.sharedId && <span className="tag-pill" data-kind="dep">{t("Shared", "Compartido")}</span>}
-        <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+        <span className="srv-tags">
+          {s.sharedId && <span className="tag-pill" data-kind="dep">{t("Shared", "Compartido")}</span>}
+          <span className="tag-pill" data-kind={s.status === "running" ? "ok" : "dep"} role="status">{t(...STATUS_LABEL[s.status])}</span>
+        </span>
       </div>
       <div className="srv-note">
         <RamAdvice quiet kind="server" id={s.id} currentMb={s.ramMb} disabled={live} onApplied={onChanged} />

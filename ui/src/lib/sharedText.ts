@@ -20,8 +20,18 @@ const COPY: Record<string, [string, string]> = {
   too_many: ["You reached the limit of shared servers or people.", "Llegaste al límite de servidores compartidos o de personas."],
 };
 
+/** `detail` of `shared_new_jars` is "who: jars"; who can be empty. */
+export function newJarsText(language: Language, detail: string): string {
+  const at = detail.indexOf(": ");
+  const by = detail.slice(0, Math.max(at, 0)) || tx(language, "A friend", "Un amigo");
+  return `${by} ${tx(language, "added", "agregó")}: ${detail.slice(at < 0 ? 0 : at + 2)}`;
+}
+
 export function sharedError(language: Language, error: unknown): { code: string | null; message: string } {
   const e = toAppError(error);
   const copy = e.code ? COPY[e.code] : undefined;
+  if (e.code === "shared_new_jars") {
+    return { code: e.code, message: `${newJarsText(language, e.message)}. ${tx(language, "Press Start to review them.", "Tocá Iniciar para revisarlos.")}` };
+  }
   return { code: e.code, message: copy ? tx(language, ...copy) : e.message };
 }

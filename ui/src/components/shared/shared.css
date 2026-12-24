@@ -8,5 +8,7 @@
 .shared-list small { display: block; }
 .shared-facts { margin: 0 0 14px; display: grid; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .shared-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.shared-confirm { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.shared-confirm-actions { display: inline-flex; gap: 8px; margin-left: auto; }
 .shared-row .input { flex: 1; min-width: 160px; }
 @media (prefers-reduced-motion: reduce) { .shared-meter i { transition: none; } }
