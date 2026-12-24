@@ -152,50 +152,8 @@ fn diagnose_dir(dir: &Path, side: Side, console: &str) -> Report {
     Report { analysis: analyze(side, &crash, &log, console), sources }
 }
 
-/// `modid version` of a jar, from the metadata of its loader.
-pub(crate) fn jar_info(path: &Path) -> Option<String> {
-    let mut zip = zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
-    let mut entry = |name: &str| -> Option<String> {
-        let mut text = String::new();
-        zip.by_name(name).ok()?.take(256 * 1024).read_to_string(&mut text).ok()?;
-        Some(text)
-    };
-    if let Some(json) = entry("quilt.mod.json") {
-        let v: serde_json::Value = serde_json::from_str(&json).ok()?;
-        let q = &v["quilt_loader"];
-        return Some(format!("{} {}", q["id"].as_str()?, q["version"].as_str().unwrap_or("?")));
-    }
-    if let Some(json) = entry("fabric.mod.json") {
-        let v: serde_json::Value = serde_json::from_str(&json).ok()?;
-        return Some(format!("{} {}", v["id"].as_str()?, v["version"].as_str().unwrap_or("?")));
-    }
-    let toml = entry("META-INF/neoforge.mods.toml").or_else(|| entry("META-INF/mods.toml"))?;
-    let mods = &toml[toml.find("[[mods]]")?..];
-    let value = |key: &str| {
-        mods.lines().find_map(|l| {
-            let rest = l.trim().strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
-            rest.strip_prefix('"')?.split('"').next().map(str::to_string)
-        })
-    };
-    let id = value("modId")?;
-    let mut version = value("version").unwrap_or_else(|| "?".into());
-    if version.starts_with("${") {
-        version = entry("META-INF/MANIFEST.MF")
-            .and_then(|m| m.lines().find_map(|l| l.strip_prefix("Implementation-Version:").map(|v| v.trim().to_string())))
-            .unwrap_or_else(|| "?".into());
-    }
-    Some(format!("{id} {version}"))
-}
-
-pub(crate) fn jar_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = fs::read_dir(dir.join("mods")) else { return Vec::new() };
-    let mut out: Vec<PathBuf> =
-        rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).collect();
-    out.sort();
-    out
-}
-
 fn mod_list(dir: &Path) -> String {
+    use crate::modmeta::{jar_files, jar_info};
     let lines: Vec<String> = jar_files(dir)
         .iter()
         .map(|p| format!("{} | {}", file_name(p), jar_info(p).unwrap_or_else(|| "unknown".into())))
@@ -326,7 +284,7 @@ impl LauncherCore {
                 };
                 let mods = match server.loader {
                     Loader::Vanilla => 0,
-                    _ => jar_files(&hosting::server_dir(paths, id)?).len() as u32,
+                    _ => crate::modmeta::jar_files(&hosting::server_dir(paths, id)?).len() as u32,
                 };
                 let partner_id = partner.as_ref().map(|i| i.id.clone());
                 let advice = advise(total, mods, server.ram_mb, partner.map(|i| (i.name, i.ram_mb)));

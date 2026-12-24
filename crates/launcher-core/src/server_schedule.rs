@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::{Days, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::backups::{Retention, Store};
 use crate::error::{Error, Result};
 use crate::hosting;
 use crate::paths::Paths;
@@ -107,6 +108,19 @@ impl Schedule {
         }
         Ok(self)
     }
+}
+
+impl Schedule {
+    /// How many automatic world copies to keep, and for how long.
+    pub fn retention(&self) -> Retention {
+        Retention { keep_auto: self.keep_auto as usize, max_age_ms: u64::from(self.max_age_days) * 24 * HOUR_MS }
+    }
+}
+
+/// The world copies of a server, kept as its schedule says.
+pub fn store(paths: &Paths, id: &str) -> Result<Store> {
+    let retention = read(&hosting::server_dir(paths, id)?).retention();
+    Store::server(paths, id, retention)
 }
 
 fn file(server_dir: &Path) -> PathBuf {

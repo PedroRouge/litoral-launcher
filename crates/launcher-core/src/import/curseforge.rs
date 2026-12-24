@@ -34,11 +34,8 @@ struct ModLoader {
 /// `forge-47.2.0`, `neoforge-21.1.77`, `fabric-0.15.7-1.20.1` (the Minecraft version may follow).
 fn loader_of(name: &str, mc: &str) -> (Option<Loader>, Option<String>) {
     let Some((kind, version)) = name.split_once('-') else { return (None, None) };
-    let loader = match kind.to_ascii_lowercase().as_str() {
-        "forge" => Loader::Forge,
-        "neoforge" => Loader::NeoForge,
-        "fabric" => Loader::Fabric,
-        "quilt" => Loader::Quilt,
+    let loader = match kind.parse::<Loader>() {
+        Ok(l) if l != Loader::Vanilla => l,
         _ => return (None, None),
     };
     let version = version.strip_suffix(&format!("-{mc}")).unwrap_or(version);

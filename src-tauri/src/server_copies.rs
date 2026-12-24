@@ -5,8 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use launcher_core::backups::Store;
-use launcher_core::server_panel;
+use launcher_core::{server_panel, server_schedule};
 use tauri::AppHandle;
 use tokio::sync::oneshot;
 
@@ -28,7 +27,7 @@ async fn zip(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static str) ->
     let paths = core(app).paths().clone();
     let id = id.to_string();
     tokio::task::spawn_blocking(move || {
-        let store = Store::server(&paths, &id)?;
+        let store = server_schedule::store(&paths, &id)?;
         let names = match worlds {
             Worlds::All => store.list_worlds()?,
             Worlds::One(w) => vec![w],
@@ -67,7 +66,7 @@ async fn copy_live(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static s
     let made = server_panel::copy_while_running(type_line, rx, SAVE_WAIT, zip(app, id, worlds, reason)).await?;
     // Stopped from inside the game while copying: the files may have changed underneath.
     if !handle.is_running() {
-        if let Ok(store) = Store::server(core(app).paths(), id) {
+        if let Ok(store) = server_schedule::store(core(app).paths(), id) {
             for b in &made {
                 let _ = store.delete_backup(&b.id);
             }

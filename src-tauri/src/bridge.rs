@@ -180,10 +180,20 @@ pub async fn update_instance(app: &AppHandle, id: &str, patch: InstancePatch) ->
     Ok(to_model(&out))
 }
 
-/// Release ids only, newest first.
-pub async fn list_versions(app: &AppHandle) -> Result<Vec<String>, String> {
-    let all = core(app).list_versions().await.map_err(err)?;
-    Ok(all.into_iter().filter(|v| v.kind == "release").map(|v| v.id).collect())
+/// Release ids only, newest first. With a loader, only the ones it can be installed on; if its
+/// own listing cannot be reached the full list is returned and the build lookup still decides.
+pub async fn list_versions(app: &AppHandle, loader: Option<Loader>) -> Result<Vec<String>, String> {
+    let c = core(app);
+    let all = c.list_versions().await.map_err(err)?;
+    let releases = all.into_iter().filter(|v| v.kind == "release").map(|v| v.id);
+    let supported = match loader {
+        Some(l) if l != Loader::Vanilla => c.loader_game_versions(loader_to_core(l)).await.ok().flatten(),
+        _ => None,
+    };
+    Ok(match supported {
+        Some(ok) => releases.filter(|v| ok.contains(v)).collect(),
+        None => releases.collect(),
+    })
 }
 
 /// Selectable loader builds for a Minecraft version, newest first.
@@ -322,7 +332,7 @@ async fn server_store<T: Send + 'static>(
     run: impl FnOnce(launcher_core::backups::Store) -> launcher_core::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     let (paths, id) = (core(app).paths().clone(), id.to_string());
-    tokio::task::spawn_blocking(move || run(launcher_core::backups::Store::server(&paths, &id)?))
+    tokio::task::spawn_blocking(move || run(launcher_core::server_schedule::store(&paths, &id)?))
         .await
         .map_err(|e| e.to_string())?
         .map_err(err)

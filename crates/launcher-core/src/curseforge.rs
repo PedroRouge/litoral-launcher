@@ -1050,12 +1050,9 @@ pub fn parse_loader_id(id: &str) -> Result<(Loader, String)> {
     let (name, ver) = id
         .split_once('-')
         .ok_or_else(|| Error::Invalid(format!("bad modLoader id: {id}")))?;
-    let loader = match name.to_ascii_lowercase().as_str() {
-        "forge" => Loader::Forge,
-        "neoforge" => Loader::NeoForge,
-        "fabric" => Loader::Fabric,
-        "quilt" => Loader::Quilt,
-        other => return Err(Error::Unsupported(format!("mod loader '{other}' is not supported"))),
+    let loader = match name.parse::<Loader>() {
+        Ok(l) if l != Loader::Vanilla => l,
+        _ => return Err(Error::Unsupported(format!("mod loader '{}' is not supported", name.to_ascii_lowercase()))),
     };
     crate::loader::validate_token(ver)?;
     Ok((loader, ver.to_string()))

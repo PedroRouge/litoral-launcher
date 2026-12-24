@@ -7,6 +7,7 @@ use launcher_core::help::TargetKind;
 use launcher_core::server_schedule::{self, Schedule};
 use launcher_core::software::{self, Plugin, Software, SoftwareBuild, SoftwareUpdate};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::server_progress::{self, Plan};
@@ -44,11 +45,19 @@ pub async fn server_plugins_list(app: AppHandle, id: String) -> Result<Vec<Plugi
 }
 
 /// Plugins only change while the server is stopped: a running one holds its jars open.
+/// A plugin is code that runs on this PC, so the path comes from the system dialog, never from the page.
+/// Returns `None` when the player cancels.
 #[tauri::command]
-pub async fn server_plugin_add(app: AppHandle, id: String, path: String) -> Result<Plugin, String> {
+pub async fn server_plugin_add(app: AppHandle, id: String) -> Result<Option<Plugin>, String> {
+    let dialog = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.dialog().file().add_filter("Plugin", &["jar"]).blocking_pick_file())
+        .await
+        .map_err(err)?;
+    let Some(picked) = picked else { return Ok(None) };
+    let path: PathBuf = picked.into_path().map_err(err)?;
     let _world = world_lock(&app, &id).lock_owned().await;
     ensure_stopped(&app, &id)?;
-    software::add_plugin(core(&app).paths(), &id, PathBuf::from(path)).await.map_err(err)
+    software::add_plugin(core(&app).paths(), &id, path).await.map(Some).map_err(err)
 }
 
 #[tauri::command]

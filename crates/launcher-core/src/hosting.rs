@@ -12,7 +12,7 @@ use crate::download::{DownloadTask, Downloader, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::instance::Loader;
 use crate::serverfiles;
-use crate::software::Software;
+use crate::software_kind::Software;
 use crate::jvm_flags::{build_flags, JvmPreset};
 use crate::keeper;
 use crate::launch::{emit, LogStream, LogTx};
@@ -319,7 +319,7 @@ pub(crate) async fn set_port(paths: &Paths, id: &str, port: u16) -> Result<()> {
 pub(crate) async fn set_java_major(paths: &Paths, id: &str, major: Option<u32>) -> Result<()> {
     let mut s = get(paths, id).await?;
     s.java_major = major;
-    write_atomic(&server_dir(paths, id)?.join("server.json"), &serde_json::to_vec_pretty(&s)?).await
+    save(&server_dir(paths, id)?, &s).await
 }
 
 /// Applies `set` over an existing `server.properties`: known keys are replaced in place, the rest is kept.

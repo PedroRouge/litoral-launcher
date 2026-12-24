@@ -32,6 +32,20 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// How many automatic copies a server keeps and for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retention {
+    pub keep_auto: usize,
+    /// Automatic copies older than this are removed, the newest one excepted; 0 = no limit.
+    pub max_age_ms: u64,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self { keep_auto: KEEP_AUTO, max_age_ms: 0 }
+    }
+}
+
 /// Where one instance or server keeps its worlds and their backups.
 pub struct Store {
     dir: PathBuf,
@@ -49,11 +63,10 @@ impl Store {
     }
 
     /// A server keeps its world folders (`world`, plus the nether and end of some loaders) at its root.
-    pub fn server(paths: &Paths, id: &str) -> Result<Self> {
+    /// The caller decides the retention (`server_schedule::store` reads it from the server's schedule).
+    pub fn server(paths: &Paths, id: &str, retention: Retention) -> Result<Self> {
         let root = crate::hosting::server_dir(paths, id)?;
-        let schedule = crate::server_schedule::read(&root);
-        let max_age_ms = u64::from(schedule.max_age_days) * 24 * 60 * 60 * 1000;
-        Ok(Self { dir: root.join("world_backups"), saves: root, strict: true, keep_auto: schedule.keep_auto as usize, max_age_ms })
+        Ok(Self { dir: root.join("world_backups"), saves: root, strict: true, keep_auto: retention.keep_auto, max_age_ms: retention.max_age_ms })
     }
 
     /// A world is a folder in `saves/` that has a `level.dat`.
@@ -396,7 +409,7 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("1000.zip"), b"z").unwrap();
         fs::write(old.join("1000.json"), br#"{"id":"1000","world":"world","reason":"auto","created":1,"size":1}"#).unwrap();
-        let store = Store::server(&paths, "srv1").unwrap();
+        let store = crate::server_schedule::store(&paths, "srv1").unwrap();
         store.backup_world("world", "auto").unwrap();
         assert!(!old.join("1000.zip").exists(), "expired");
         for _ in 0..3 {

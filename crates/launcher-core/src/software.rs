@@ -7,11 +7,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use md5::Md5;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::backups::Store;
 use crate::download::{DownloadTask, ProgressTx, Tracker};
 use crate::error::{Error, Result};
 use crate::hosting::{self, HostedServer};
@@ -27,30 +26,8 @@ const PLUGINS: &str = "plugins";
 const REMOVED: &str = "plugins-removed";
 const DISABLED: &str = ".disabled";
 
-/// What the server jar is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Software {
-    /// Mojang's jar, or a mod loader on top of it.
-    #[default]
-    Vanilla,
-    Paper,
-    Purpur,
-}
-
-impl Software {
-    pub fn is_vanilla(&self) -> bool {
-        *self == Software::Vanilla
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Software::Vanilla => "vanilla",
-            Software::Paper => "paper",
-            Software::Purpur => "purpur",
-        }
-    }
-}
+// The type lives in a leaf module so that `hosting` need not depend on this one.
+pub use crate::software_kind::Software;
 
 /// API roots; tests point them at a local server.
 #[derive(Debug, Clone)]
@@ -322,7 +299,7 @@ impl LauncherCore {
         self.fetch_jar(&jar, &fresh, progress).await?;
         let (paths, sid) = (self.paths.clone(), id.to_string());
         out.backups = tokio::task::spawn_blocking(move || -> Result<u32> {
-            let store = Store::server(&paths, &sid)?;
+            let store = crate::server_schedule::store(&paths, &sid)?;
             let worlds = store.list_worlds()?;
             for world in &worlds {
                 store.backup_world(world, "before-update")?;
@@ -442,7 +419,8 @@ pub async fn add_plugin(paths: &crate::Paths, id: &str, source: PathBuf) -> Resu
     blocking(move || {
         let file = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         plugin_file(&file)?;
-        let meta = std::fs::metadata(&source)?;
+        // A symlink could point anywhere: only a plain file is accepted.
+        let meta = std::fs::symlink_metadata(&source)?;
         if !meta.is_file() || meta.len() > MAX_PLUGIN_BYTES || file.ends_with(DISABLED) || plugin_meta(&source).is_none() {
             return Err(Error::auth("not_a_plugin", "choose a Paper, Spigot or Bukkit plugin (.jar)"));
         }

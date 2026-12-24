@@ -14,7 +14,6 @@ use super::api::{self, request};
 use super::files::{self, Entry, WORLD_DIRS, WORLD_MAX};
 use super::mods::ModRef;
 use super::{blocking, link_of, save_link, Link};
-use crate::backups::Store;
 use crate::download::{sha1_file, Progress, ProgressTx};
 use crate::error::{Error, Result};
 use crate::hosting::{self, HostedServer};
@@ -345,7 +344,7 @@ impl LauncherCore {
         if ready.iter().map(|r| r.0.as_str()).chain(stale.iter().map(String::as_str)).any(touches_world) {
             let (paths, sid) = (self.paths().clone(), server_id.to_string());
             blocking(move || {
-                let store = Store::server(&paths, &sid)?;
+                let store = crate::server_schedule::store(&paths, &sid)?;
                 for world in store.list_worlds()? {
                     store.backup_world(&world, "before-sync")?;
                 }
@@ -519,13 +518,7 @@ impl LauncherCore {
         let server = match linked {
             Some(s) => s,
             None => {
-                let loader = match shared.loader.as_str() {
-                    "fabric" => Loader::Fabric,
-                    "forge" => Loader::Forge,
-                    "neoforge" => Loader::NeoForge,
-                    "quilt" => Loader::Quilt,
-                    _ => Loader::Vanilla,
-                };
+                let loader = shared.loader.parse::<Loader>().unwrap_or(Loader::Vanilla);
                 let ram_mb = if loader == Loader::Vanilla { 2048 } else { 6144 };
                 let req = hosting::NewServer { name: shared.name.chars().take(40).collect(), mc_version: shared.mc_version.clone(), ram_mb, litoral_only: true, accept_eula, instance_id: None, software: Default::default(), allow_experimental: false };
                 let mut s = self.server_create(req, tx.cloned()).await?;

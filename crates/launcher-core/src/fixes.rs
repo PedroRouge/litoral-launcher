@@ -11,10 +11,11 @@ use serde::Serialize;
 
 use crate::diagnosis::{Cause, Finding};
 use crate::error::{Error, Result};
-use crate::help::{jar_files, jar_info, RamAdvice, TargetKind};
+use crate::help::{RamAdvice, TargetKind};
+use crate::modmeta::{jar_files, jar_info, mod_ids};
 use crate::instance::{Instance, Loader};
 use crate::curseforge::ReleaseType;
-use crate::serversync::{exclude_mods, mod_ids};
+use crate::serversync::exclude_mods;
 use crate::util::now_ms;
 use crate::{hosting, instance, CfKind, LauncherCore};
 
@@ -83,6 +84,11 @@ fn more_memory(a: &RamAdvice) -> Option<u32> {
 fn less_memory(a: &RamAdvice) -> Option<u32> {
     let new = (a.current_mb / 4 * 3 / 256 * 256).min(a.recommended_mb).max(1024);
     (new < a.current_mb).then_some(new)
+}
+
+/// Running out of memory is never fixed by giving less: a figure that does not go up is refused.
+fn memory_fix_is_safe(cause: Cause, ram_mb: u32, current_mb: u32) -> bool {
+    cause != Cause::OutOfMemory || ram_mb > current_mb
 }
 
 /// Where Modrinth is likely to have the mod that goes by this id.
@@ -349,16 +355,21 @@ impl LauncherCore {
         let t = self.fix_target(kind, id).await?;
         let mut changed = Vec::new();
         match &chosen.action {
-            FixAction::SetMemory { ram_mb, .. } => match &t.server {
-                Some(_) => hosting::set_ram(self.paths(), id, *ram_mb).await?,
-                None => {
-                    let mut inst = instance::get(self.paths(), id).await?;
-                    inst.ram_mb = *ram_mb;
-                    // A profile would be shown as still in force.
-                    inst.perf_profile = None;
-                    self.update_instance(inst).await?;
+            FixAction::SetMemory { ram_mb, current_mb } => {
+                if !memory_fix_is_safe(chosen.cause, *ram_mb, *current_mb) {
+                    return Err(Error::auth("fix_outdated", "this problem changed, look at the diagnosis again"));
                 }
-            },
+                match &t.server {
+                    Some(_) => hosting::set_ram(self.paths(), id, *ram_mb).await?,
+                    None => {
+                        let mut inst = instance::get(self.paths(), id).await?;
+                        inst.ram_mb = *ram_mb;
+                        // A profile would be shown as still in force.
+                        inst.perf_profile = None;
+                        self.update_instance(inst).await?;
+                    }
+                }
+            }
             FixAction::UseAutomaticJava => {
                 let mut inst = instance::get(self.paths(), id).await?;
                 inst.java_path = None;
@@ -464,6 +475,26 @@ mod tests {
         assert_eq!(more_memory(&advice(12288, 6144, 12288)), None, "nothing left to give");
         assert_eq!(less_memory(&advice(16384, 6144, 12288)), Some(6144));
         assert_eq!(less_memory(&advice(1024, 6144, 12288)), None);
+    }
+
+    /// A 12 GB game that ran out of memory on a PC with a 12 GB budget has nothing to gain: no fix, never a cut.
+    #[test]
+    fn running_out_of_memory_never_lowers_what_the_target_already_has() {
+        let advice = |current_mb, recommended_mb, budget_mb| RamAdvice {
+            total_mb: 0, mod_count: 0, current_mb, recommended_mb, together_mb: 0, budget_mb, partner_id: None, partner_name: None, partner_mb: None, over: false,
+        };
+        // More than the recommendation and the budget allows: nothing is offered.
+        assert_eq!(more_memory(&advice(12288, 10752, 12288)), None);
+        assert_eq!(more_memory(&advice(16384, 10752, 12288)), None, "already over the budget");
+        // More than recommended but with room left: it only goes up.
+        for current in [4096u32, 6144, 8192, 10240] {
+            let new = more_memory(&advice(current, 4096, 12288)).expect("room to grow");
+            assert!(new > current, "{current} -> {new}");
+        }
+        assert!(memory_fix_is_safe(Cause::OutOfMemory, 8192, 6144));
+        assert!(!memory_fix_is_safe(Cause::OutOfMemory, 6144, 12288), "never a cut for OutOfMemory");
+        assert!(!memory_fix_is_safe(Cause::OutOfMemory, 6144, 6144));
+        assert!(memory_fix_is_safe(Cause::MemoryTooHigh, 6144, 16384), "lowering is the point of MemoryTooHigh");
     }
 
     #[tokio::test]

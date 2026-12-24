@@ -17,6 +17,7 @@ pub mod redact;
 pub mod download;
 pub mod error;
 pub mod forward;
+pub mod friend_invites;
 mod friend_skins;
 pub use friend_skins::persist_in as persist_skins_in;
 pub mod friends;
@@ -47,6 +48,8 @@ pub mod server_panel;
 pub mod server_watch;
 pub mod server_schedule;
 pub mod software;
+mod software_kind;
+mod modmeta;
 pub mod fixes;
 mod util;
 
@@ -240,6 +243,11 @@ impl LauncherCore {
     /// Loader builds available for an MC version, newest first (cached 1 h, stale on offline).
     pub async fn list_loader_versions(&self, loader: Loader, mc_version: &str) -> Result<Vec<LoaderVersion>> {
         loader::list_versions(&self.downloader, &self.paths, loader, mc_version).await
+    }
+
+    /// Minecraft versions this loader can be installed on (cached 1 h). `None` = any.
+    pub async fn loader_game_versions(&self, loader: Loader) -> Result<Option<Vec<String>>> {
+        loader::game_versions(&self.downloader, &self.paths, loader).await
     }
 
     pub async fn update_instance(&self, inst: Instance) -> Result<Instance> {

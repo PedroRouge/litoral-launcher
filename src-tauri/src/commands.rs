@@ -121,8 +121,8 @@ pub fn running_instance(state: State<'_, AppState>) -> Option<String> {
 
 /// Stable Minecraft release ids (newest first) for the create-instance dialog.
 #[tauri::command]
-pub async fn list_versions(app: AppHandle) -> CmdResult<Vec<String>> {
-    bridge::list_versions(&app).await
+pub async fn list_versions(app: AppHandle, loader: Option<Loader>) -> CmdResult<Vec<String>> {
+    bridge::list_versions(&app, loader).await
 }
 
 /// Loader builds available for a Minecraft version (empty for Vanilla).

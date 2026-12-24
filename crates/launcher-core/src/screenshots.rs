@@ -98,6 +98,7 @@ fn shrink(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
     let small = reader.decode().map_err(bad)?.thumbnail(THUMB.0, THUMB.1).into_rgb8();
     let mut out = Vec::new();

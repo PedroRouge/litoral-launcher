@@ -78,7 +78,7 @@ static SIGNS: LazyLock<Vec<(Cause, bool, Regex)>> = LazyLock::new(|| {
     .collect()
 });
 
-static CHAT: LazyLock<Regex> = LazyLock::new(|| re(r"\]: (?:\[Not Secure\] )?(?:<|\* |\[Server\] )|\[CHAT\]"));
+static CHAT: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\]: (?:\[Not Secure\] )?(?:<|\* |\[Server\] )|\[CHAT\])"));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re("§."));
 static CLASS_VERSION: LazyLock<Regex> = LazyLock::new(|| re(r"class file (?:major )?version (\d+)"));
 static JAVA_ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)requires (?:version )?(?:java )?(\d+)(?: or \w+)?(?: of '?Java'?.*)?"));
@@ -320,5 +320,20 @@ mod tests {
         assert!(a.key_lines[0].contains("odd thing"));
         // Server-only rules do not fire for the game.
         assert!(analyze(Side::Game, "", "Address already in use", "").findings.is_empty());
+    }
+
+    #[test]
+    fn only_chat_lines_are_dropped() {
+        let text = [
+            "[1] [Server thread/INFO]: <Bob> hello",
+            "[1] [Server thread/INFO]: [Not Secure] <Bob> hello",
+            "[1] [Server thread/INFO]: * Bob waves",
+            "[1] [Server thread/INFO]: [Server] announcement",
+            "[12:00:00] [Render thread/INFO]: [CHAT] hi",
+            "[1] [Server thread/ERROR]: Could not load mod",
+            "Caused by: java.lang.NullPointerException",
+        ]
+        .join("\n");
+        assert_eq!(lines(&text), vec!["[1] [Server thread/ERROR]: Could not load mod".to_string(), "Caused by: java.lang.NullPointerException".to_string()]);
     }
 }

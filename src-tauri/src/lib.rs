@@ -11,6 +11,7 @@ mod events;
 mod help;
 mod hosting_offer;
 mod ingame;
+mod invite_links;
 mod model;
 mod server_copies;
 mod server_extras;
@@ -61,6 +62,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
         events::show_window(app);
     }));
+    // After single-instance, which hands it the link of a second launch.
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     let builder = builder
         .on_window_event(background::on_window_event)
         .plugin(tauri_plugin_notification::init())
@@ -83,6 +86,7 @@ pub fn run() {
             // Friends' heads paint from disk on the next start instead of being downloaded again.
             launcher_core::persist_skins_in(core.paths().cache().join("skins"));
             app.manage(core);
+            invite_links::setup(app);
             // Before the window can ask for anything: a server still running is never started twice.
             tauri::async_runtime::block_on(servers::adopt_all(app.handle()));
             // Sign the catalog in early so Mods works as soon as the player opens it.
@@ -201,6 +205,12 @@ pub fn run() {
             commands::friend_join_check,
             commands::friend_join_address,
             commands::friend_join_prepare,
+            invite_links::friend_invite_take,
+            invite_links::friend_invite_create,
+            invite_links::friend_invites_list,
+            invite_links::friend_invite_revoke,
+            invite_links::friend_invite_lookup,
+            invite_links::friend_invite_redeem,
             commands::world_share,
             commands::server_list,
             commands::server_create,
