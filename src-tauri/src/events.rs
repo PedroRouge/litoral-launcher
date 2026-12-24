@@ -1,5 +1,5 @@
 //! Single place that talks to the UI: emits events, keeps the log buffer,
-//! and implements the low-power window lifecycle (close on run, reopen on exit).
+//! and reopens the window (freeing it lives in `sleep`).
 
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 use crate::model::{GameExit, GameLog, InstallProgress, LaunchPhase, LaunchProgress, LogLevel};
 use crate::state::{lock, AppState, MAX_LOG_LINES};
-use crate::tray;
+use crate::{sleep, tray};
 
 pub const MAIN: &str = "main";
 
@@ -28,17 +28,10 @@ pub fn emit_progress(app: &AppHandle, p: LaunchProgress) {
     }
 }
 
-/// Destroys the window, leaving the tray icon. A call lives in the window: it stays while there is one.
+/// Frees the window while a game runs. A call lives in the window: it stays while there is one.
 pub fn close_for_low_power(app: &AppHandle) {
-    if app.state::<AppState>().call_active.load(Ordering::Relaxed) {
-        return;
-    }
-    if let Some(win) = app.get_webview_window(MAIN) {
-        // Tray first so the process never ends up with no way back in.
-        // `destroy`, not `close`: closing by hand with a server running only hides the window.
-        if tray::show(app).is_ok() {
-            let _ = win.destroy();
-        }
+    if !app.state::<AppState>().call_active.load(Ordering::Relaxed) {
+        sleep::want_low_power(app);
     }
 }
 
@@ -75,22 +68,37 @@ pub fn emit_exit(app: &AppHandle, instance_id: String, code: Option<i32>) {
         *lock(&state.task) = None;
         *lock(&state.game) = None;
     }
-    let _ = show_window(app);
+    show_window(app);
     let _ = app.emit("game-exit", &GameExit { instance_id, code });
 }
 
-/// Re-creates the main window from `tauri.conf.json` if it was closed, then focuses it.
-pub fn show_window(app: &AppHandle) -> tauri::Result<()> {
-    if app.get_webview_window(MAIN).is_none() {
-        if let Some(cfg) = app.config().app.windows.first() {
-            WebviewWindowBuilder::from_config(app, cfg)?.build()?;
-        }
+/// Re-creates the main window from `tauri.conf.json` if it was freed, then focuses it.
+pub fn show_window(app: &AppHandle) {
+    sleep::wake(app);
+    if app.get_webview_window(MAIN).is_some() {
+        bring_forward(app);
+        return;
     }
+    // Off the event loop: on Windows, building a webview inside a tray or plugin handler deadlocks.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(cfg) = app.config().app.windows.first() else { return };
+        match WebviewWindowBuilder::from_config(&app, cfg).and_then(|b| b.build()) {
+            Ok(win) => {
+                sleep::restore_geometry(&app, &win);
+                bring_forward(&app);
+            }
+            // Two quick clicks: the first one is already building it.
+            Err(e) => tracing::warn!("could not open the window: {e}"),
+        }
+    });
+}
+
+fn bring_forward(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(MAIN) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
         tray::hide(app);
     }
-    Ok(())
 }

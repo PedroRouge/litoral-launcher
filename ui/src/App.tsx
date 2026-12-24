@@ -1,6 +1,5 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { CallBar } from "./components/call/CallBar";
-import { ChatScreen } from "./components/chat/ChatScreen";
 import { Scene } from "./components/glass/Scene";
 import { Sidebar } from "./components/glass/Sidebar";
 import { UpdateNotice } from "./components/glass/UpdateNotice";
@@ -8,21 +7,26 @@ import { TitleBar } from "./components/glass/TitleBar";
 import { Welcome } from "./components/glass/Welcome";
 import { CallProvider } from "./hooks/useCall";
 import { LauncherProvider, useLauncher } from "./hooks/useLauncher";
+import { useSleep } from "./hooks/useSleep";
 import { UpdaterProvider, useUpdater } from "./hooks/useUpdater";
 import { ipc, isTauri, toAppError } from "./lib/ipc";
 import { LanguageProvider, useLanguage } from "./lib/language";
-import { ConsoleView } from "./views/Console";
-import { FriendsView } from "./views/Friends";
-import { InstancesView } from "./views/Instances";
-import { ModsView } from "./views/Mods";
 import { PlayView } from "./views/Play";
-import { ServersView } from "./views/Servers";
-import { SettingsView } from "./views/Settings";
+
+// Screens other than Play are loaded when first opened.
+const ChatScreen = lazy(() => import("./components/chat/ChatScreen").then((m) => ({ default: m.ChatScreen })));
+const ConsoleView = lazy(() => import("./views/Console").then((m) => ({ default: m.ConsoleView })));
+const FriendsView = lazy(() => import("./views/Friends").then((m) => ({ default: m.FriendsView })));
+const InstancesView = lazy(() => import("./views/Instances").then((m) => ({ default: m.InstancesView })));
+const ModsView = lazy(() => import("./views/Mods").then((m) => ({ default: m.ModsView })));
+const ServersView = lazy(() => import("./views/Servers").then((m) => ({ default: m.ServersView })));
+const SettingsView = lazy(() => import("./views/Settings").then((m) => ({ default: m.SettingsView })));
 
 function Shell() {
   const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify } = useLauncher();
   const { language } = useLanguage();
   const { noticeVisible } = useUpdater();
+  useSleep();
 
   // A signed-in Litoral account that was never picked as the active one just becomes the active one.
   useEffect(() => {
@@ -42,9 +46,10 @@ function Shell() {
       </div>
       <TitleBar />
       <CallBar />
-      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <ChatScreen /> : <div className="window-body">
+      {needsAccount ? <Welcome /> : view === "chat" && litoral ? <Suspense><ChatScreen /></Suspense> : <div className="window-body">
         <Sidebar />
         <main className="content" key={view} id="main" data-notice={noticeVisible || undefined}>
+          <Suspense>
           {view === "play" && <PlayView />}
           {view === "instances" && <InstancesView />}
           {view === "mods" && <ModsView />}
@@ -52,6 +57,7 @@ function Shell() {
           {view === "servers" && <ServersView />}
           {view === "settings" && <SettingsView />}
           {view === "console" && <ConsoleView />}
+          </Suspense>
         </main>
       </div>}
       <UpdateNotice />
@@ -71,9 +77,11 @@ export default function App() {
 
   return (
     <div className="stage">
-      <div className="stage-wall" aria-hidden="true">
-        <Scene scene="atm" />
-      </div>
+      {!isTauri() && (
+        <div className="stage-wall" aria-hidden="true">
+          <Scene scene="atm" />
+        </div>
+      )}
       <LanguageProvider>
         <LauncherProvider>
           <CallProvider>

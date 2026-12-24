@@ -592,8 +592,8 @@ async fn playing(app: &AppHandle) -> Option<String> {
     core(app).get_instance(&id).await.ok().map(|i| activity_label(&i.name))
 }
 
-/// Tells friends we are here. It runs in the app itself because the window is closed (low power)
-/// or throttled by Windows while the game runs, and friends would see the player as offline.
+/// Tells friends we are here. It runs in the app itself because the window may be closed (minimized,
+/// tray, low power) or throttled by Windows, and friends would see the player as offline.
 pub async fn presence_heartbeat(app: AppHandle) {
     // What was last told: the game being played and the address being offered.
     let mut tick = tokio::time::interval(Duration::from_secs(20));
@@ -602,15 +602,22 @@ pub async fn presence_heartbeat(app: AppHandle) {
     loop {
         tick.tick().await;
         let now = (playing(&app).await, crate::hosting_offer::current(&app).await.map(|j| j.address));
-        let active = now.0.is_some() || now.1.is_some();
-        // Sent at once when a game or a hosting starts or ends, then every minute while it lasts.
-        let due = match &last {
-            None => active,
-            Some((sent, at)) => *sent != now || (active && at.elapsed() >= Duration::from_secs(60)),
-        };
+        // Without a window nobody else pings, so the player would drop off the friends' lists.
+        let alone = app.get_webview_window(crate::events::MAIN).is_none();
+        let active = now.0.is_some() || now.1.is_some() || alone;
+        let due = presence_due(last.as_ref().map(|(sent, at)| (*sent != now, at.elapsed())), active);
         if due && friends_presence(&app, "online".into(), None).await.is_ok() {
             last = Some((now, tokio::time::Instant::now()));
         }
+    }
+}
+
+/// Sent at once when a game or a hosting starts or ends, then every minute while there is a reason.
+/// `last` is whether what was told has changed since, and how long ago it was told.
+fn presence_due(last: Option<(bool, Duration)>, active: bool) -> bool {
+    match last {
+        None => active,
+        Some((changed, ago)) => changed || (active && ago >= Duration::from_secs(60)),
     }
 }
 
@@ -1446,6 +1453,19 @@ pub async fn mr_remove(app: &AppHandle, instance_id: &str, project: &str) -> Res
 
 #[cfg(test)]
 mod presence_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn presence_is_sent_on_changes_and_every_minute_while_active() {
+        let secs = Duration::from_secs;
+        assert!(!super::presence_due(None, false));
+        assert!(super::presence_due(None, true));
+        assert!(super::presence_due(Some((true, secs(1))), false));
+        assert!(!super::presence_due(Some((false, secs(59))), true));
+        assert!(super::presence_due(Some((false, secs(60))), true));
+        assert!(!super::presence_due(Some((false, secs(600))), false));
+    }
+
     #[test]
     fn the_activity_fits_the_server_limit() {
         assert_eq!(super::activity_label("All the Mods 10"), "Jugando All the Mods 10");

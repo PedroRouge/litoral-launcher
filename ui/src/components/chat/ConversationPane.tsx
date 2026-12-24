@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { MAX_PEOPLE } from "../../lib/call";
@@ -8,7 +8,6 @@ import { findSkin } from "../../lib/friendSkin";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { ChatMessage } from "../../lib/types";
-import { CallStage } from "../call/CallStage";
 import { Button } from "../glass/Glass";
 import { PhoneIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
@@ -16,6 +15,9 @@ import { Composer } from "./Composer";
 import { MessageItem } from "./MessageItem";
 import { useConversation } from "./useConversation";
 import type { useUploads } from "./useUploads";
+
+// The call screen is only loaded when there is a call to show.
+const CallStage = lazy(() => import("../call/CallStage").then((m) => ({ default: m.CallStage })));
 
 function dayLabel(language: "en" | "es", seconds: number): string {
   const d = new Date(seconds * 1000);
@@ -118,7 +120,7 @@ export function ConversationPane({ peer, uploads, sentTick }: { peer: string; up
         <CallButton peer={peer} online={!!friend?.online} />
       </header>
 
-      {inStage && <CallStage />}
+      {inStage && <Suspense><CallStage /></Suspense>}
 
       <div
         className="conv-log"

@@ -3,6 +3,7 @@ import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { sortPeers } from "../../lib/chat";
 import { tx, useLanguage } from "../../lib/language";
+import { clearAttachments } from "./attachmentStore";
 import { BackIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { ConversationPane } from "./ConversationPane";
@@ -18,6 +19,8 @@ export function ChatScreen() {
   const { setStage } = useCall();
   const uploads = useUploads(() => setSentTick((n) => n + 1));
   const list = sortPeers(friends?.friends ?? [], unreadBy);
+
+  useEffect(() => clearAttachments, []);
 
   // Leaving unmounts the chat: hand the focus back to the button that opened it.
   const origin = useRef(chatPeer);

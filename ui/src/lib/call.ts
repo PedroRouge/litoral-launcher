@@ -40,10 +40,12 @@ export function pollDelay(phase: CallPhase, settled: boolean, friendsOnline: boo
 
 /** Level above which someone counts as talking, and how long the mark stays after they stop. */
 const SPEAK_LEVEL = 0.035;
+/** My own microphone is judged lower: a quiet one must still light my face, and noise suppression keeps silence near 0. */
+export const SELF_SPEAK_LEVEL = 0.012;
 const SPEAK_HOLD_MS = 280;
 
-export function speaking(level: number, lastLoud: number, now: number): { on: boolean; lastLoud: number } {
-  const loud = level >= SPEAK_LEVEL ? now : lastLoud;
+export function speaking(level: number, lastLoud: number, now: number, threshold = SPEAK_LEVEL): { on: boolean; lastLoud: number } {
+  const loud = level >= threshold ? now : lastLoud;
   return { on: now - loud < SPEAK_HOLD_MS, lastLoud: loud };
 }
 

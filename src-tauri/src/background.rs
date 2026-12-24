@@ -62,15 +62,16 @@ pub fn copy_failed(app: &AppHandle, server: &str) {
 }
 
 /// Said once ever, the first time the window goes to the tray.
-fn tray_notice(app: &AppHandle) {
+pub(crate) fn tray_notice(app: &AppHandle) {
     let marker = app.state::<launcher_core::LauncherCore>().paths().root().join("tray-notice-shown");
     if marker.exists() {
         return;
     }
-    let body = if prefs(app).spanish {
-        "Tu servidor sigue encendido. Abrí el launcher o salí desde el ícono de la bandeja."
-    } else {
-        "Your server keeps running. Open the launcher or quit from the tray icon."
+    let body = match (prefs(app).spanish, servers::any_active(app)) {
+        (true, true) => "Tu servidor sigue encendido. Abrí el launcher o salí desde el ícono de la bandeja.",
+        (false, true) => "Your server keeps running. Open the launcher or quit from the tray icon.",
+        (true, false) => "El launcher sigue en la bandeja para ahorrar memoria. Abrilo o salí desde su ícono.",
+        (false, false) => "The launcher stays in the tray to save memory. Open it or quit from its icon.",
     };
     show(app, "Litoral Launcher", body);
     if let Err(e) = std::fs::write(&marker, b"") {

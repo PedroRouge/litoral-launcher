@@ -14,6 +14,7 @@ import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
 import type {
+  UiSnapshot,
   CallPoll,
   CallSignalKind,
   Accounts,
@@ -1093,16 +1094,28 @@ function listen<T>(event: string, cb: (p: T) => void): () => void {
   };
 }
 
+let inFlight = 0;
+/** Commands still waiting for an answer: freeing the window now would lose it. */
+export const ipcPending = (): number => inFlight;
+
 const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
   async (...a: A): Promise<R> => {
+    inFlight += 1;
     try {
       return await fn(...a);
     } catch (e) {
       throw toAppError(e);
+    } finally {
+      inFlight -= 1;
     }
   };
 
 export const ipc = {
+  /** Frees the window; the browser preview has none to free. */
+  uiSleep: (snapshot: UiSnapshot): Promise<boolean> => (isTauri() ? tauriInvoke<boolean>("ui_sleep", { snapshot }) : Promise.resolve(false)),
+  uiRestore: (): Promise<UiSnapshot | null> => (isTauri() ? tauriInvoke<UiSnapshot | null>("ui_restore") : Promise.resolve(null)),
+  onSleepRequest: (cb: () => void) => listen<null>("sleep-request", cb),
+  onWindowAway: (cb: (away: boolean) => void) => listen<boolean>("window-away", cb),
   callPoll: wrap((after: number) => backend().callPoll(after)),
   callStart: wrap((username: string) => backend().callStart(username)),
   callAccept: wrap((id: number) => backend().callAccept(id)),
