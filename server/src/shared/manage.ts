@@ -5,7 +5,7 @@ import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson, USER
 import { COLUMNS, memberOf, ownerOf, type Shared } from "./access";
 import { collectDelivered, drop, stored } from "./mailbox";
 import { current, EGRESS_MONTH_BYTES, month } from "./sync";
-import { WORLD_MAX_BYTES } from "./manifest";
+import { settings } from "../settings";
 
 const MAX_OWNED = 2;
 const MAX_MEMBERS = 5;
@@ -73,7 +73,7 @@ export async function list(env: Env, user: AuthUser): Promise<Response> {
     });
   }
   const used = await env.DB.prepare("SELECT (SELECT COALESCE(SUM(size), 0) FROM shared_chunks) AS stored, (SELECT COALESCE(SUM(bytes), 0) FROM shared_egress WHERE month = ?) AS downloaded").bind(month()).first<{ stored: number; downloaded: number }>();
-  return json({ items, usage: { stored: used?.stored ?? 0, downloaded: used?.downloaded ?? 0, downloadLimit: EGRESS_MONTH_BYTES, worldLimit: WORLD_MAX_BYTES } });
+  return json({ items, usage: { stored: used?.stored ?? 0, downloaded: used?.downloaded ?? 0, downloadLimit: EGRESS_MONTH_BYTES, worldLimit: (await settings(env)).limits.maxWorldBytes } });
 }
 
 /** Adds a friend. `card: true` also posts the invitation in the chat (done once the files are up). */

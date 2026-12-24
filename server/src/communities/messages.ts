@@ -4,6 +4,7 @@ import { clean, KEEP_SECONDS, parseClientId, TEXT_MAX } from "../chat/common";
 import { parseEmoji, REACTIONS_PER_MESSAGE, TYPING_SECONDS } from "../chat/signals";
 import { filesEnabled } from "../chat/storage";
 import { toMessage, type MessageRow } from "../messages";
+import { settings } from "../settings";
 import { ApiError, type Env, json, now, rateLimit, readJson } from "../util";
 import { channelFor } from "./access";
 
@@ -73,7 +74,7 @@ export async function page(env: Env, user: AuthUser, channelId: number, url: URL
     messages: results.map((m) => ({ ...toMessage(m, user.id), from: m.from })),
     reactions: reactions.reverse().map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
     typing: typing.map((t) => t.username),
-    files: filesEnabled(env),
+    files: filesEnabled(env) && (await settings(env)).features.uploads,
   });
 }
 

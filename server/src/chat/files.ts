@@ -3,15 +3,16 @@ import { channelFor } from "../communities/access";
 import { channelReplyTo } from "../communities/messages";
 import { ApiError, type Env, json, now, parseUsername, rateLimit } from "../util";
 import { areFriends, friendOf, KEEP_SECONDS, parseClientId, parseReplyTo, stripControls, TEXT_MAX } from "./common";
-import { detectType, MAX_FILE_BYTES, safeName } from "./filetypes";
+import { detectType, safeName } from "./filetypes";
+import { settings } from "../settings";
 import { filesEnabled, getObject, putObject, removeObjects } from "./storage";
 
 /** What one account may keep stored at once; files expire after 30 days. */
 export const USER_QUOTA_BYTES = 200 * 1024 * 1024;
 /** Supabase's free plan holds 1 GB; stop before reaching it. */
-const TOTAL_LIMIT_BYTES = 900 * 1024 * 1024;
+export const TOTAL_LIMIT_BYTES = 900 * 1024 * 1024;
 
-const tooLarge = () => new ApiError(413, "too_large", "Files can be up to 10 MB.");
+const tooLarge = (max: number) => new ApiError(413, "too_large", `Files can be up to ${Math.floor(max / (1024 * 1024))} MB.`);
 
 const headerText = (req: Request, name: string): string => {
   try {
@@ -76,13 +77,14 @@ async function store(req: Request, env: Env, user: AuthUser, url: URL, destinati
   // A retry of a file that did arrive stores nothing again.
   const saved = clientId && url.searchParams.get("retry") === "1" ? await to.saved(clientId) : null;
   if (saved) return json({ ok: true, id: saved.id }, 201);
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) throw tooLarge();
+  const max = (await settings(env)).limits.maxFileBytes;
+  if (Number(req.headers.get("content-length") ?? 0) > max) throw tooLarge(max);
   const caption = stripControls(headerText(req, "x-caption"));
   if (caption.length > TEXT_MAX) throw new ApiError(400, "bad_message", `Message must be 1-${TEXT_MAX} characters.`);
   const duration = Math.round(Number(url.searchParams.get("durationMs") ?? 0));
 
   const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > MAX_FILE_BYTES) throw tooLarge();
+  if (bytes.length > max) throw tooLarge(max);
   if (!bytes.length) throw new ApiError(400, "empty_file", "That file is empty.");
   const type = detectType(req.headers.get("content-type"), bytes);
   const name = safeName(headerText(req, "x-file-name"), type);

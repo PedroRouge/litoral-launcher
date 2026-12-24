@@ -3,6 +3,7 @@
  * Litoral account and show skins. Spec: https://github.com/yushijinhun/authlib-injector (wiki/src/en).
  * Mounted under /yggdrasil/, which is the "API root" handed to authlib-injector.
  */
+import { BLOCK_COLUMNS, blockedMessage, isBlocked, type Blockable } from "./sanctions";
 import { ApiError, type Env, newToken, now, rateLimit, sha256Hex, verifyPassword } from "./util";
 
 const TOKEN_TTL = 15 * 24 * 3600;
@@ -16,6 +17,11 @@ class YggError extends Error {
 }
 const forbiddenToken = () => new YggError(403, "ForbiddenOperationException", "Invalid token.");
 const badCredentials = () => new YggError(403, "ForbiddenOperationException", "Invalid credentials. Invalid username or password.");
+
+/** The sanction and its reason, told to the person in the game's own error shape. */
+function requireAllowed(u: Blockable): void {
+  if (isBlocked(u)) throw new YggError(403, "ForbiddenOperationException", blockedMessage(u));
+}
 
 const j = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -89,11 +95,12 @@ async function issueToken(env: Env, userId_: number, clientToken: string): Promi
 async function findToken(env: Env, accessToken: unknown, clientToken?: unknown) {
   if (typeof accessToken !== "string" || !accessToken) throw forbiddenToken();
   const row = await env.DB.prepare(
-    `SELECT t.token_hash, t.client_token, u.id AS id, u.username AS username, u.uuid AS uuid
+    `SELECT t.token_hash, t.client_token, u.id AS id, u.username AS username, u.uuid AS uuid, ${BLOCK_COLUMNS}
        FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?`,
-  ).bind(await sha256Hex(accessToken), now()).first<UserRow & { token_hash: string; client_token: string }>();
+  ).bind(await sha256Hex(accessToken), now()).first<UserRow & Blockable & { token_hash: string; client_token: string }>();
   if (!row) throw forbiddenToken();
   if (typeof clientToken === "string" && clientToken !== row.client_token) throw forbiddenToken();
+  requireAllowed(row);
   return row;
 }
 
@@ -114,9 +121,10 @@ async function loginRow(env: Env, req: Request, username: unknown, password: unk
   // Limits are per account (so a botnet cannot guess one password) and per IP (so one host cannot try many accounts).
   await rateLimit(env, `ygg:user:${username.toLowerCase()}`, 10, 60);
   await rateLimit(env, `ygg:ip:${ip}`, 40, 60);
-  const row = await env.DB.prepare("SELECT id, username, uuid, password_hash FROM users WHERE username_lower = ?").bind(username.toLowerCase()).first<UserRow & { password_hash: string }>();
+  const row = await env.DB.prepare(`SELECT u.id, u.username, u.uuid, u.password_hash, ${BLOCK_COLUMNS} FROM users u WHERE u.username_lower = ?`).bind(username.toLowerCase()).first<UserRow & Blockable & { password_hash: string }>();
   const ok = await verifyPassword(password, row?.password_hash ?? "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
   if (!row || !ok) throw badCredentials();
+  requireAllowed(row);
   return row;
 }
 
@@ -218,8 +226,9 @@ async function route(req: Request, env: Env, path: string): Promise<Response> {
     const ip = url.searchParams.get("ip");
     const row = await env.DB.prepare(
       `SELECT j.ip AS ip, u.id AS id, u.username AS username, u.uuid AS uuid FROM ygg_joins j JOIN users u ON u.id = j.user_id
-        WHERE j.server_id = ? AND j.created_at >= ? AND u.username_lower = ?`,
-    ).bind(serverId, now() - JOIN_TTL, username.toLowerCase()).first<UserRow & { ip: string | null }>();
+        WHERE j.server_id = ?1 AND j.created_at >= ?2 AND u.username_lower = ?3
+          AND (u.blocked_until IS NULL OR (u.blocked_until <> 0 AND u.blocked_until <= ?4))`,
+    ).bind(serverId, now() - JOIN_TTL, username.toLowerCase(), now()).first<UserRow & { ip: string | null }>();
     if (!row || (ip && row.ip && ip !== row.ip)) return noContent();
     await env.DB.prepare("DELETE FROM ygg_joins WHERE server_id = ?").bind(serverId).run();
     return j(await profile(env, origin, row, { properties: true, signed: true }));

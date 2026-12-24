@@ -1,6 +1,6 @@
-import { forget as leaveCall } from "./calls";
-import { forget as leaveVoice } from "./voice/rooms";
 import { purgeUser } from "./chat/files";
+import { BLOCK_COLUMNS, disconnect, requireNotBlocked, sessionStatements } from "./sanctions";
+import { settings } from "./settings";
 import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
 
 const SESSION_TTL = 30 * 24 * 3600;
@@ -22,6 +22,8 @@ async function startSession(env: Env, userId: number): Promise<{ token: string; 
   return { token, expiresAt };
 }
 
+const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
 const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local";
 
 export async function register(req: Request, env: Env): Promise<Response> {
@@ -34,12 +36,13 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const email = parseEmail(body.email);
   const invite = typeof body.invite === "string" ? body.invite.trim().toUpperCase() : "";
   const lower = username.toLowerCase();
+  const open = (await settings(env)).registrationOpen;
 
   // Before anyone exists, the SETUP_CODE secret stands in for an invite and the account becomes admin.
   const first = ((await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>())?.n ?? 0) === 0;
   if (first) {
     if (!env.SETUP_CODE || body.invite !== env.SETUP_CODE) throw new ApiError(403, "setup_code", "The setup code is wrong or not configured.");
-  } else if (env.OPEN_REGISTRATION !== "true") {
+  } else if (!open) {
     const inv = await env.DB.prepare("SELECT code FROM invites WHERE code = ? AND used_by IS NULL AND expires_at > ?").bind(invite, now()).first();
     if (!inv) throw new ApiError(403, "bad_invite", "That invite code is invalid, used or expired.");
   }
@@ -57,7 +60,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
   } catch {
     throw new ApiError(409, "username_taken", "That username is already taken.");
   }
-  if (!first && env.OPEN_REGISTRATION !== "true") {
+  if (!first && !open) {
     // Single-use: if two people race for one code, the loser's account is rolled back.
     const claim = await env.DB.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL").bind(id, now(), invite).run();
     if (!claim.meta.changes) {
@@ -75,14 +78,24 @@ export async function login(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   const username = typeof body.username === "string" ? body.username : "";
   const password = typeof body.password === "string" ? body.password : "";
-  const row = await env.DB.prepare("SELECT id, username, password_hash, email, is_admin FROM users WHERE username_lower = ?")
+  const row = await env.DB.prepare(`SELECT u.id, u.username, u.password_hash, u.email, u.is_admin, ${BLOCK_COLUMNS} FROM users u WHERE u.username_lower = ?`)
     .bind(username.toLowerCase())
-    .first<{ id: number; username: string; password_hash: string; email: string | null; is_admin: number }>();
+    .first<{ id: number; username: string; password_hash: string; email: string | null; is_admin: number; blockedUntil: number | null; blockedReason: string | null }>();
   // Always run a hash so a missing user costs the same as a wrong password.
-  const ok = await verifyPassword(password, row?.password_hash ?? "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+  const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !ok) throw new ApiError(401, "bad_credentials", "Wrong username or password.");
+  // Only after the password: a stranger learns nothing about someone else's account.
+  requireNotBlocked(row);
   const s = await startSession(env, row.id);
   return json({ user: { id: row.id, username: row.username, email: row.email, isAdmin: !!row.is_admin }, ...s });
+}
+
+type SignedIn = { id: number; username: string; email: string | null; isAdmin: number; blockedUntil: number | null; blockedReason: string | null };
+
+/** Every signed-in request passes here, so a sanction applies to all of them. */
+function toUser({ blockedUntil, blockedReason, ...row }: SignedIn): AuthUser {
+  requireNotBlocked({ blockedUntil, blockedReason });
+  return { ...row, isAdmin: !!row.isAdmin };
 }
 
 export async function authenticate(req: Request, env: Env, allowLauncherToken = false): Promise<AuthUser> {
@@ -94,17 +107,17 @@ export async function authenticate(req: Request, env: Env, allowLauncherToken = 
     // accepted for the friends features only; everything else still needs a website session.
     const hash = await sha256Hex(m[1]!);
     const viaGame = await env.DB.prepare(
-      "SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?",
-    ).bind(hash, now()).first<{ id: number; username: string; email: string | null; isAdmin: number }>();
-    if (viaGame) return { ...viaGame, isAdmin: !!viaGame.isAdmin };
+      `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS} FROM ygg_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.expires_at > ?`,
+    ).bind(hash, now()).first<SignedIn>();
+    if (viaGame) return toUser(viaGame);
   }
   const row = await env.DB.prepare(
-    "SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+    `SELECT u.id AS id, u.username AS username, u.email AS email, u.is_admin AS isAdmin, ${BLOCK_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(await sha256Hex(m[1]!), now())
-    .first<{ id: number; username: string; email: string | null; isAdmin: number }>();
+    .first<SignedIn>();
   if (!row) throw new ApiError(401, "unauthorized", "Session expired. Sign in again.");
-  return { ...row, isAdmin: !!row.isAdmin };
+  return toUser(row);
 }
 
 export async function logout(req: Request, env: Env): Promise<Response> {
@@ -123,8 +136,8 @@ export async function changePassword(req: Request, env: Env, user: AuthUser): Pr
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(next), user.id),
-    // Every other device must sign in again.
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    // Every other device must sign in again, launchers included.
+    ...sessionStatements(env, user.id),
   ]);
   const s = await startSession(env, user.id);
   return json({ ok: true, ...s });
@@ -137,18 +150,36 @@ export async function deleteAccount(req: Request, env: Env, user: AuthUser): Pro
   if (!row || !(await verifyPassword(typeof body.password === "string" ? body.password : "", row.password_hash))) {
     throw new ApiError(401, "bad_credentials", "Password is wrong.");
   }
-  await leaveCall(env, user.id);
-  await leaveVoice(env, user.id);
-  await purgeUser(env, user.id);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM skins WHERE user_id = ?").bind(user.id),
-    env.DB.prepare("DELETE FROM presence_join WHERE user_id = ?").bind(user.id),
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
-    env.DB.prepare("DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?").bind(user.id, user.id),
-    env.DB.prepare("DELETE FROM messages WHERE from_id = ? OR to_id = ?").bind(user.id, user.id),
-    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
-  ]);
+  await erase(env, user.id);
   return json({ ok: true });
+}
+
+/** A sanctioned account cannot sign in, but its owner can still delete it. */
+export async function deleteWithCredentials(req: Request, env: Env): Promise<Response> {
+  await rateLimit(env, `erase:${clientIp(req)}`, 5, 600);
+  const body = await readJson(req);
+  const username = typeof body.username === "string" ? body.username.toLowerCase() : "";
+  const row = await env.DB.prepare("SELECT id, password_hash FROM users WHERE username_lower = ?").bind(username).first<{ id: number; password_hash: string }>();
+  const ok = await verifyPassword(typeof body.password === "string" ? body.password : "", row?.password_hash ?? DUMMY_HASH);
+  if (!row || !ok) throw new ApiError(401, "bad_credentials", "Wrong username or password.");
+  await erase(env, row.id);
+  return json({ ok: true });
+}
+
+async function erase(env: Env, userId: number): Promise<void> {
+  const alone = await env.DB.prepare(
+    "SELECT 1 AS ok FROM users WHERE id = ?1 AND is_admin = 1 AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1 AND id <> ?1) AND EXISTS (SELECT 1 FROM users WHERE id <> ?1)",
+  ).bind(userId).first();
+  if (alone) throw new ApiError(409, "last_admin", "Give someone else the admin role before deleting this account.");
+  await disconnect(env, userId);
+  await purgeUser(env, userId);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM skins WHERE user_id = ?").bind(userId),
+    ...sessionStatements(env, userId),
+    env.DB.prepare("DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?").bind(userId, userId),
+    env.DB.prepare("DELETE FROM messages WHERE from_id = ? OR to_id = ?").bind(userId, userId),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+  ]);
 }
 
 export async function updateEmail(req: Request, env: Env, user: AuthUser): Promise<Response> {

@@ -1,0 +1,192 @@
+import { SELF, env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { resetSettingsCache } from "../src/settings";
+
+let ip = 0;
+async function api(method: string, path: string, o: { token?: string; body?: unknown; ua?: string } = {}) {
+  const headers: Record<string, string> = { "cf-connecting-ip": `10.9.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` };
+  if (o.token) headers.authorization = `Bearer ${o.token}`;
+  if (o.ua) headers["user-agent"] = o.ua;
+  if (o.body !== undefined) headers["content-type"] = "application/json";
+  const res = await SELF.fetch(`https://api.test${path}`, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+let admin = "";
+beforeEach(async () => {
+  resetSettingsCache();
+  admin = "";
+  await env.DB.batch(["settings", "admin_audit", "news", "communities", "calls", "friendships", "ygg_tokens", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+});
+
+async function user(name: string): Promise<string> {
+  const invite = admin ? (await api("POST", "/v1/admin/invites", { token: admin, body: { days: 7 } })).body.codes[0] : "setup-secret-123";
+  const r = await api("POST", "/v1/register", { body: { username: name, password: "correct-horse", invite } });
+  expect(r.status).toBe(201);
+  admin ||= r.body.token;
+  return r.body.token;
+}
+const gameToken = async (name: string) =>
+  (await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: name, password: "correct-horse" } })).body.accessToken as string;
+const set = (body: unknown) => api("PATCH", "/v1/admin/settings", { token: admin, body });
+
+describe("admin only", () => {
+  it("refuses anonymous callers, members and game tokens on every route", async () => {
+    await user("root");
+    const member = await user("member");
+    const game = await gameToken("root");
+    const routes: [string, string][] = [
+      ["GET", "/v1/admin/users"], ["GET", "/v1/admin/settings"], ["PATCH", "/v1/admin/settings"], ["GET", "/v1/admin/usage"], ["GET", "/v1/admin/audit"],
+      ["GET", "/v1/admin/communities"], ["DELETE", "/v1/admin/communities/1"], ["POST", "/v1/admin/storage/cleanup"], ["POST", "/v1/admin/news"],
+      ["DELETE", "/v1/admin/news/1"], ["POST", "/v1/admin/users/root/block"], ["PUT", "/v1/admin/users/root/role"], ["POST", "/v1/admin/users/root/sessions/revoke"],
+    ];
+    for (const [method, path] of routes) {
+      expect((await api(method, path)).status, path).toBe(401);
+      expect((await api(method, path, { token: member })).status, path).toBe(403);
+      expect((await api(method, path, { token: game })).status, path).toBe(401);
+    }
+  });
+});
+
+describe("sanctions", () => {
+  it("applies on the website, the launcher and the game, with the reason, until lifted", async () => {
+    await user("root");
+    const web = await user("troll");
+    const game = await gameToken("troll");
+    expect((await api("POST", "/v1/admin/users/troll/block", { token: admin, body: {} })).body.error.code).toBe("bad_reason");
+    expect((await api("POST", "/v1/admin/users/troll/block", { token: admin, body: { reason: "Insultos", days: 3 } })).status).toBe(200);
+    for (const token of [web, game]) {
+      const r = await api("GET", "/v1/friends", { token });
+      expect([r.status, r.body.error.code, r.body.error.reason]).toEqual([403, "account_suspended", "Insultos"]);
+      expect(r.body.error.until).toBeGreaterThan(0);
+    }
+    for (const [method, path] of [["GET", "/v1/calls"], ["GET", "/v1/shared"], ["GET", "/v1/messages/unread"], ["POST", "/v1/relay/ticket"], ["PUT", "/v1/presence"], ["POST", "/v1/voice/1/token"], ["POST", "/v1/game-invites"]] as const) {
+      expect((await api(method, path, { token: game })).status, path).toBe(403);
+    }
+    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "correct-horse" } })).body.error.code).toBe("account_suspended");
+    // A wrong password says nothing about the sanction.
+    expect((await api("POST", "/v1/login", { body: { username: "troll", password: "wrong-wrong-1" } })).body.error.code).toBe("bad_credentials");
+    const ygg = await api("POST", "/yggdrasil/authserver/authenticate", { body: { username: "troll", password: "correct-horse" } });
+    expect(ygg.status).toBe(403);
+    expect(ygg.body.errorMessage).toContain("Insultos");
+    expect((await api("POST", "/yggdrasil/authserver/refresh", { body: { accessToken: game } })).status).toBe(403);
+    expect((await api("POST", "/yggdrasil/sessionserver/session/minecraft/join", { body: { accessToken: game, serverId: "abc", selectedProfile: "0".repeat(32) } })).status).toBe(403);
+    expect((await api("DELETE", "/v1/admin/users/troll/block", { token: admin })).status).toBe(200);
+    expect((await api("GET", "/v1/friends", { token: game })).status).toBe(200);
+  });
+
+  it("never sanctions an admin or oneself, and a banned account can still be erased", async () => {
+    await user("root");
+    await user("other");
+    await api("PUT", "/v1/admin/users/other/role", { token: admin, body: { admin: true } });
+    expect((await api("POST", "/v1/admin/users/other/block", { token: admin, body: { reason: "x" } })).body.error.code).toBe("target_is_admin");
+    expect((await api("POST", "/v1/admin/users/root/block", { token: admin, body: { reason: "x" } })).body.error.code).toBe("self");
+    await api("PUT", "/v1/admin/users/other/role", { token: admin, body: { admin: false } });
+    await api("POST", "/v1/admin/users/other/block", { token: admin, body: { reason: "x" } });
+    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "nope-nope-1" } })).status).toBe(401);
+    expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "correct-horse" } })).status).toBe(200);
+  });
+
+  it("closes every session on demand, the launcher's included", async () => {
+    await user("root");
+    const web = await user("maria");
+    const game = await gameToken("maria");
+    expect((await api("POST", "/v1/admin/users/maria/sessions/revoke", { token: admin })).status).toBe(200);
+    expect((await api("GET", "/v1/me", { token: web })).status).toBe(401);
+    expect((await api("GET", "/v1/friends", { token: game })).status).toBe(401);
+  });
+
+  it("keeps at least one admin", async () => {
+    await user("root");
+    await user("maria");
+    expect((await api("PUT", "/v1/admin/users/root/role", { token: admin, body: { admin: false } })).body.error.code).toBe("self");
+    expect((await api("DELETE", "/v1/me", { token: admin, body: { password: "correct-horse" } })).body.error.code).toBe("last_admin");
+  });
+});
+
+describe("settings", () => {
+  it("opens and closes registration without a deploy", async () => {
+    await user("root");
+    const join = (name: string) => api("POST", "/v1/register", { body: { username: name, password: "correct-horse" } });
+    expect((await join("free1")).status).toBe(403);
+    await set({ registrationOpen: true });
+    expect((await join("free2")).status).toBe(201);
+    await set({ registrationOpen: false });
+    expect((await join("free3")).status).toBe(403);
+  });
+
+  it("enforces the switches, without errors on the polls", async () => {
+    await user("root");
+    const game = await gameToken("root");
+    await set({ features: { voice: false, communities: false, sharing: false, uploads: false } });
+    expect((await api("GET", "/v1/calls", { token: game })).body).toEqual({ call: null, signals: [] });
+    expect((await api("GET", "/v1/voice/1", { token: game })).body).toEqual({ call: null, signals: [] });
+    for (const [method, path] of [["POST", "/v1/calls"], ["POST", "/v1/voice/1/join"], ["POST", "/v1/communities"], ["GET", "/v1/channels/1/messages"], ["POST", "/v1/shared"], ["POST", "/v1/messages/files?with=a"]] as const) {
+      const r = await api(method, path, { token: game, body: method === "GET" ? undefined : {} });
+      expect([r.status, r.body.error.code], path).toEqual([503, "feature_disabled"]);
+    }
+    expect((await api("GET", "/v1/shared", { token: game })).status).toBe(200);
+    expect((await api("POST", "/v1/calls/leave", { token: game, body: { id: 1 } })).status).toBe(200);
+    const inbox = (await api("GET", "/v1/messages/unread", { token: game })).body;
+    expect([inbox.communities, inbox.server.features.voice]).toEqual([[], false]);
+  });
+
+  it("validates limits against the hard caps and applies them", async () => {
+    await user("root");
+    expect((await set({ limits: { maxFileBytes: 50 * 1024 * 1024 } })).body.error.code).toBe("bad_setting");
+    expect((await set({ limits: { nope: 1 } })).status).toBe(400);
+    expect((await set({ surprise: true })).status).toBe(400);
+    expect((await set({ limits: { communitiesOwned: 0 } })).status).toBe(200);
+    expect((await api("POST", "/v1/communities", { token: await gameToken("root"), body: { name: "x" } })).body.error.code).toBe("owned_limit");
+  });
+
+  it("turns away older launchers, never the website or the status", async () => {
+    await user("root");
+    const game = await gameToken("root");
+    await set({ minVersion: "0.2.0", notice: { text: "Mantenimiento el sábado", level: "warning" } });
+    const old = await api("GET", "/v1/friends", { token: game, ua: "LitoralLauncher/0.1.35" });
+    expect([old.status, old.body.error.code, old.body.error.minVersion]).toEqual([426, "launcher_outdated", "0.2.0"]);
+    expect((await api("GET", "/v1/friends", { token: game, ua: "LitoralLauncher/0.2.0" })).status).toBe(200);
+    expect((await api("GET", "/v1/friends", { token: admin, ua: "Mozilla/5.0" })).status).toBe(200);
+    const status = (await api("GET", "/v1/status", { ua: "LitoralLauncher/0.1.0" })).body;
+    expect([status.minVersion, status.notice.text]).toEqual(["0.2.0", "Mantenimiento el sábado"]);
+    expect((await api("PUT", "/v1/presence", { token: game, ua: "LitoralLauncher/0.2.0", body: {} })).body.server.notice.level).toBe("warning");
+  });
+});
+
+describe("news, moderation and the record", () => {
+  it("publishes plain text with https links only", async () => {
+    await user("root");
+    const make = (body: object) => api("POST", "/v1/admin/news", { token: admin, body: { title: "Hola", body: "Primera novedad", ...body } });
+    expect((await make({ body: "<img src=x onerror=a()>" })).body.error.code).toBe("bad_news");
+    for (const link of ["http://a.com", "javascript:alert(1)", "https://u:p@a.com"]) expect((await make({ link })).body.error.code, link).toBe("bad_link");
+    const id = (await make({ link: "https://example.com/a" })).body.id;
+    expect((await api("PATCH", `/v1/admin/news/${id}`, { token: admin, body: { title: "Cambiado", link: null } })).status).toBe(200);
+    const list = (await api("GET", "/v1/news")).body;
+    expect(list.news).toMatchObject([{ id, title: "Cambiado", body: "Primera novedad", link: null }]);
+    expect((await api("GET", "/v1/status")).body.newsRev).toBe(list.rev);
+    expect((await api("DELETE", `/v1/admin/news/${id}`, { token: admin })).status).toBe(200);
+    expect((await api("GET", "/v1/news")).body.news).toEqual([]);
+  });
+
+  it("moderates communities without showing messages, and records it without content", async () => {
+    await user("root");
+    const owner = await user("owner");
+    const made = (await api("POST", "/v1/communities", { token: owner, body: { name: "Mala" } })).body;
+    await api("POST", `/v1/channels/${made.channelId}/messages`, { token: owner, body: { text: "privadisimo" } });
+    const seen = JSON.stringify([
+      (await api("GET", "/v1/admin/communities", { token: admin })).body,
+      (await api("GET", `/v1/admin/communities/${made.id}`, { token: admin })).body,
+    ]);
+    expect(seen).not.toContain("privadisimo");
+    expect((await api("DELETE", `/v1/admin/communities/${made.id}/members/owner`, { token: admin })).body.error.code).toBe("is_owner");
+    expect((await api("PATCH", `/v1/admin/communities/${made.id}`, { token: admin, body: { name: "Buena" } })).status).toBe(200);
+    expect((await api("DELETE", `/v1/admin/communities/${made.id}`, { token: admin })).status).toBe(200);
+    const usage = (await api("GET", "/v1/admin/usage", { token: admin })).body;
+    expect(usage.users.total).toBe(2);
+    expect(usage.quotas.databaseBytes.used).toBeGreaterThan(0);
+    const audit = (await api("GET", "/v1/admin/audit", { token: admin })).body.entries;
+    expect(audit.map((e: any) => e.action)).toEqual(expect.arrayContaining(["community.rename", "community.delete"]));
+    expect(JSON.stringify(audit)).not.toMatch(/privadisimo|Buena|Mala/);
+  });
+});

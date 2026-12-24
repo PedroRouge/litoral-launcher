@@ -1,6 +1,7 @@
 import type { AuthUser } from "./auth";
 import { clean, friendOf, KEEP_SECONDS, pairKey, parseClientId, parseReplyTo, TEXT_MAX } from "./chat/common";
 import { filesEnabled } from "./chat/storage";
+import { settings } from "./settings";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
 const LOADERS = ["vanilla", "fabric", "forge", "neoforge"];
@@ -122,7 +123,7 @@ export async function conversation(env: Env, user: AuthUser, url: URL): Promise<
     messages,
     reactions: reactions.results.map((r) => ({ messageId: r.messageId, emoji: r.emoji, mine: r.userId === user.id })),
     typing: !!typing,
-    files: filesEnabled(env),
+    files: filesEnabled(env) && (await settings(env)).features.uploads,
   });
 }
 

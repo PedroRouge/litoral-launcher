@@ -251,6 +251,8 @@ describe("communities", () => {
     await say(beto, general, "de beto");
     await api("DELETE", "/v1/me", { token: beto, body: { password: "correct-horse" } });
     expect([await count("channel_messages"), await count("community_members")]).toEqual([0, 1]);
+    // The only admin has to hand the role over before leaving.
+    await env.DB.prepare("UPDATE users SET is_admin = 1 WHERE username_lower = 'eve'").run();
     await api("DELETE", "/v1/me", { token: ana, body: { password: "correct-horse" } });
     expect([await count("communities"), await count("channels"), await count("community_members")]).toEqual([0, 0, 0]);
   });
