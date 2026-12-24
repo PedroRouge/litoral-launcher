@@ -1,0 +1,88 @@
+import type { CSSProperties } from "react";
+import { PlayButton } from "../components/glass/PlayButton";
+import { useLauncher } from "../hooks/useLauncher";
+import { useNews } from "../hooks/useServer";
+import { LOADER_LABEL } from "../lib/format";
+import { ipc } from "../lib/ipc";
+import { useLanguage, tx } from "../lib/language";
+import type { NewsItem } from "../lib/server";
+
+/** Home: what is new, with the game one click away at the bottom. */
+export function NewsView() {
+  const { news, phase, retry } = useNews();
+  const { selected, loading, setView } = useLauncher();
+  const { language } = useLanguage();
+  const t = (en: string, es: string) => tx(language, en, es);
+  const date = (s: number) => new Date(s * 1000).toLocaleDateString(language, { day: "numeric", month: "long" });
+  const [first, ...rest] = news ?? [];
+
+  const link = (item: NewsItem) =>
+    item.link?.startsWith("https://") ? (
+      <button type="button" className="btn news-link" onClick={() => void ipc.openExternal(item.link!).catch(() => undefined)}>{t("Open link", "Abrir enlace")}</button>
+    ) : null;
+
+  return (
+    <div className="news-view">
+      <header className="page-head">
+        <h1 className="page-title">{t("News", "Novedades")}</h1>
+        {phase === "offline" && (
+          <p className="news-offline" role="status">
+            {news ? t("Offline: showing what was saved.", "Sin conexión: se muestra lo guardado.") : t("Offline.", "Sin conexión.")}
+            <button type="button" className="link" onClick={retry}>{t("Retry", "Reintentar")}</button>
+          </p>
+        )}
+      </header>
+
+      <div className="news-scroll">
+        {first ? (
+          <>
+            <article className="news-lead enter" style={{ "--i": 0 } as CSSProperties}>
+              <time dateTime={new Date(first.createdAt * 1000).toISOString()}>{date(first.createdAt)}</time>
+              <h2>{first.title}</h2>
+              <p>{first.body}</p>
+              {link(first)}
+            </article>
+            {rest.length > 0 && (
+              <ol className="news-list" aria-label={t("Earlier news", "Anteriores")}>
+                {rest.map((n, i) => (
+                  <li key={n.id} className="enter" style={{ "--i": Math.min(i + 1, 5) } as CSSProperties}>
+                    <time dateTime={new Date(n.createdAt * 1000).toISOString()}>{date(n.createdAt)}</time>
+                    <details>
+                      <summary>{n.title}</summary>
+                      <p>{n.body}</p>
+                      {link(n)}
+                    </details>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        ) : phase === "loading" ? (
+          <div className="news-skeleton" role="status" aria-label={t("Loading news", "Cargando novedades")}><i /><i /><i /></div>
+        ) : (
+          <div className="news-empty">
+            <p className="news-empty-title">{t("Nothing new yet", "Todavía no hay novedades")}</p>
+            <p>{phase === "offline" ? t("Connect to the internet to see them. You can play without it.", "Conectate para verlas. Para jugar no hace falta.") : t("When there is something to tell, it will show up here.", "Cuando haya algo para contar, aparece acá.")}</p>
+          </div>
+        )}
+      </div>
+
+      <section className="news-dock glass" aria-label={t("Quick play", "Jugar ahora")}>
+        {selected ? (
+          <>
+            <button type="button" className="news-instance" onClick={() => setView("play")} title={t("See the instance", "Ver la instancia")}>
+              <strong>{selected.name}</strong>
+              <span>v{selected.mcVersion} &middot; {LOADER_LABEL[selected.loader]}</span>
+            </button>
+            <PlayButton instanceId={selected.id} />
+          </>
+        ) : (
+          <>
+            <span className="news-instance"><strong>{loading ? t("Loading instances", "Cargando instancias") : t("No instances yet", "Todavía no hay instancias")}</strong></span>
+            {!loading && <button type="button" className="btn btn-primary" onClick={() => setView("instances")}>{t("Create instance", "Crear instancia")}</button>}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

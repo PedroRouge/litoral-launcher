@@ -135,7 +135,14 @@ fn api_error(status: StatusCode, body: &Value) -> Error {
     match status {
         StatusCode::TOO_MANY_REQUESTS => Error::auth("auth_rate_limited", "too many attempts, wait a minute and try again"),
         StatusCode::FORBIDDEN => {
-            if msg.contains("credentials") {
+            // A sanction is told as it is: it is not a wrong password nor an old session.
+            if msg.starts_with("This account is banned") {
+                Error::auth("account_banned", msg)
+            } else if msg.contains("temporary password") {
+                Error::auth("password_change_required", msg)
+            } else if msg.starts_with("This account is suspended") {
+                Error::auth("account_suspended", msg)
+            } else if msg.contains("credentials") {
                 Error::auth("auth_bad_credentials", "wrong username or password")
             } else {
                 Error::auth("auth_session_expired", "your session expired, sign in again")

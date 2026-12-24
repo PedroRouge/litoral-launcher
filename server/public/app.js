@@ -6,6 +6,7 @@ const REPO_URL = "https://github.com/PedroRouge/litoral-launcher";
 
 let token = localStorage.getItem("token");
 let me = null;
+let status = null; // public: notice, registration, news
 let skinInfo; // undefined = not loaded yet, null = no skin, object = { url, model }
 
 const h = (tag, props = {}, ...kids) => {
@@ -40,9 +41,21 @@ async function api(method, path, { body, raw } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && token && path !== "/v1/login") { setToken(null); skinInfo = undefined; render(); }
-    throw new Error(data?.error?.message || `Error ${res.status}`);
+    const e = data?.error ?? {};
+    const failure = new Error(explain(e) || e.message || `Error ${res.status}`);
+    failure.code = e.code;
+    throw failure;
   }
   return data;
+}
+
+/** Server answers the website says in Spanish. */
+function explain(e) {
+  if (e.code === "account_banned") return `Tu cuenta está bloqueada de forma permanente. Motivo: ${e.reason ?? "no se indicó"}.`;
+  if (e.code === "account_suspended") return `Tu cuenta está suspendida hasta el ${new Date(e.until * 1000).toLocaleString("es", { dateStyle: "long", timeStyle: "short" })}. Motivo: ${e.reason ?? "no se indicó"}.`;
+  if (e.code === "temp_password_expired") return "La contraseña temporal venció. Pedile una nueva a un administrador.";
+  if (e.code === "password_change_required") return "Primero cambiá tu contraseña temporal.";
+  return "";
 }
 
 function setToken(t) {
@@ -172,22 +185,27 @@ function authView(initial) {
     const invite = h("input", { type: "text", name: "invite", autocomplete: "off", placeholder: "Si no tenés uno, dejalo vacío" });
     const email = h("input", { type: "email", name: "email", autocomplete: "email", placeholder: "opcional" });
     const submit = h("button", { class: "btn btn-lime", type: "submit" }, mode === "login" ? "Entrar" : "Crear cuenta");
+    const extra = h("div", {});
     const form = h("form", {
       onsubmit: async (e) => {
         e.preventDefault();
-        err.textContent = ""; submit.disabled = true;
+        err.textContent = ""; extra.replaceChildren(); submit.disabled = true;
         try {
           const body = { username: user.value, password: pass.value };
           if (mode === "register") { body.invite = invite.value; if (email.value) body.email = email.value; }
           const r = await api("POST", mode === "login" ? "/v1/login" : "/v1/register", { body });
           setToken(r.token); skinInfo = undefined; location.hash = "#/cuenta"; await render();
-        } catch (ex) { err.textContent = ex.message; submit.disabled = false; }
+        } catch (ex) {
+          err.textContent = ex.message; submit.disabled = false;
+          if (ex.code === "account_banned" || ex.code === "account_suspended") extra.replaceChildren(eraseForm(user.value, pass.value));
+        }
       },
     },
       h("label", {}, "Usuario", user),
       h("label", {}, "Contraseña", pass),
-      mode === "register" ? [h("label", {}, "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
-      err, submit);
+      mode === "register" ? [h("label", {}, status?.registrationOpen === false ? "Código de invitación (el registro está cerrado)" : "Código de invitación (opcional)", invite), h("label", {}, "Email (opcional, solo para que te encuentren)", email)] : null,
+      err, submit, extra,
+      mode === "register" ? h("p", { class: "muted small" }, "Al crear la cuenta aceptás las ", h("a", { href: "/terms" }, "reglas de uso"), " y la ", h("a", { href: "/privacy" }, "política de privacidad"), ".") : null);
     const tab = (m, label) => h("button", { type: "button", role: "tab", class: "t-tab", "aria-selected": String(mode === m), onclick: () => { mode = m; draw(); } }, label);
     box.replaceChildren(h("div", { class: "t-tabs", role: "tablist" }, tab("login", "Entrar"), tab("register", "Crear cuenta")), form);
     user.focus();
@@ -324,45 +342,55 @@ function securityPanel() {
   return h("div", { class: "stack" }, pw, out, danger);
 }
 
-/* ---------- admin ---------- */
-async function adminCard() {
-  const box = h("section", { class: "card" });
+/* ---------- notices, temporary password ---------- */
+const longDate = (s) => new Date(s * 1000).toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
+
+/** The administrators' notice, and the permanent one after an admin reset this account's password. */
+function drawBands() {
+  const bands = [];
+  if (me?.passwordResetAt) bands.push(h("div", { class: "band", "data-level": "warning", role: "status" }, h("p", {}, `Un administrador restableció tu contraseña el ${longDate(me.passwordResetAt)}.`)));
+  const n = status?.notice;
+  if (n && String(n.id) !== localStorage.getItem("noticeDismissed") && (n.expiresAt === null || n.expiresAt * 1000 > Date.now())) {
+    const band = h("div", { class: "band", "data-level": n.level, role: n.level === "warning" ? "alert" : "status" }, h("p", {}, n.text),
+      h("button", { type: "button", onclick: () => { localStorage.setItem("noticeDismissed", String(n.id)); band.remove(); } }, "Descartar"));
+    bands.push(band);
+  }
+  document.getElementById("bands").replaceChildren(...bands);
+}
+
+/** With a temporary password this is the only thing the account can do. */
+function mustChangeView() {
   const err = h("p", { class: "err", role: "alert" });
-  const copy = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copiado"); } catch { toast(text); } };
-  const draw = async () => {
-    const [{ invites }, { users }] = await Promise.all([api("GET", "/v1/admin/invites"), api("GET", "/v1/admin/users")]);
-    const count = h("input", { type: "number", min: 1, max: 20, value: 1 });
-    const days = h("input", { type: "number", min: 1, max: 90, value: 7 });
-    const status = (i) => (i.usedBy ? `Usado por ${i.usedBy}` : i.expiresAt * 1000 < Date.now() ? "Vencido" : `Vence ${fmtDate(i.expiresAt)}`);
-    box.replaceChildren(
-      h("h2", {}, "Administración"),
-      h("form", { onsubmit: async (e) => { e.preventDefault(); err.textContent = ""; try {
-        const r = await api("POST", "/v1/admin/invites", { body: { count: Number(count.value), days: Number(days.value) } });
-        await draw(); const f = box.querySelector("[data-fresh]"); f.replaceChildren(...r.codes.map((c) => h("div", { class: "row" }, h("code", {}, c), h("button", { type: "button", onclick: () => copy(c) }, "Copiar"))));
-      } catch (ex) { err.textContent = ex.message; } } },
-        h("div", { class: "row" }, h("label", {}, "Cantidad", count), h("label", {}, "Días de validez", days), h("button", { class: "btn btn-lime", type: "submit" }, "Crear invitaciones"))),
-      h("div", { "data-fresh": "" }),
-      err,
-      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Código"), h("th", {}, "Estado"), h("th", {}))),
-        h("tbody", {}, invites.map((i) => h("tr", {}, h("td", {}, h("code", {}, i.code)), h("td", {}, status(i)),
-          h("td", {}, i.usedBy ? null : h("button", { class: "btn btn-danger", onclick: async () => { try { await api("DELETE", `/v1/admin/invites/${i.code}`); await draw(); } catch (ex) { err.textContent = ex.message; } } }, "Anular")))))),
-      h("h2", {}, "Usuarios"),
-      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Usuario"), h("th", {}, "Email"), h("th", {}, "Alta"), h("th", {}))),
-        h("tbody", {}, users.map((u) => h("tr", {}, h("td", {}, u.username + (u.isAdmin ? " ★" : "")), h("td", {}, u.email ?? "—"), h("td", {}, fmtDate(u.createdAt)),
-          h("td", {}, u.username === me.username ? null : h("button", { onclick: async () => {
-            if (!confirm(`¿Resetear la contraseña de ${u.username}? Se cerrarán sus sesiones.`)) return;
-            try { const r = await api("POST", `/v1/admin/users/${u.username}/reset-password`); prompt(`Contraseña temporal de ${u.username} (pasásela y que la cambie):`, r.temporaryPassword); } catch (ex) { err.textContent = ex.message; }
-          } }, "Resetear clave")))))));
-  };
-  await draw();
-  return box;
+  const cur = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const next = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 8, maxlength: 128 });
+  return [h("div", { class: "narrow" },
+    h("h1", { class: "display page-title" }, "Elegí tu contraseña"),
+    h("p", { class: "lede" }, "Entraste con una contraseña temporal. Vence a las 24 horas y solo sirve para elegir una nueva."),
+    h("section", { class: "card" }, h("form", { onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; e.submitter.disabled = true;
+      try { const r = await api("POST", "/v1/me/password", { body: { password: cur.value, newPassword: next.value } }); setToken(r.token); me = null; toast("Contraseña cambiada"); await render(); }
+      catch (ex) { err.textContent = ex.message; e.submitter.disabled = false; }
+    } }, h("label", {}, "Contraseña temporal", cur), h("label", {}, "Contraseña nueva (8+ caracteres)", next), err,
+      h("div", { class: "row" }, h("button", { type: "submit", class: "btn btn-lime" }, "Cambiar contraseña"), h("button", { type: "button", onclick: signOut }, "Salir")))))];
+}
+
+/** Someone sanctioned cannot sign in, but can still erase their account. */
+function eraseForm(username, password) {
+  const err = h("p", { class: "err", role: "alert" });
+  return h("div", { class: "stack" }, h("p", { class: "muted small" }, "Podés pedir una revisión en GitHub, o borrar tu cuenta y tus datos."), err,
+    h("div", { class: "row" }, h("a", { class: "linkish", href: `${REPO_URL}/issues`, rel: "noopener" }, "Pedir revisión"),
+      h("button", { type: "button", class: "btn-danger", onclick: async () => {
+        if (!confirm("¿Borrar tu cuenta para siempre?")) return;
+        try { await api("POST", "/v1/account/delete", { body: { username, password } }); toast("Cuenta borrada"); location.hash = "#/"; }
+        catch (ex) { err.textContent = ex.message; }
+      } }, "Borrar mi cuenta")));
 }
 
 /* ---------- shell ---------- */
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (parts[0] === "entrar") return { page: "auth", mode: parts[1] === "registro" ? "register" : "login" };
-  if (parts[0] === "cuenta") return { page: "account", tab: ["perfil", "skin", "seguridad", "admin"].includes(parts[1]) ? parts[1] : "perfil" };
+  if (parts[0] === "cuenta") return { page: "account", tab: ["perfil", "skin", "seguridad", "admin"].includes(parts[1]) ? parts[1] : "perfil", section: parts[2] };
   return { page: "home" };
 }
 
@@ -376,11 +404,19 @@ async function render() {
   if (id !== renderId) return;
   if (!token) me = null;
 
+  if (me?.mustChangePassword) {
+    document.getElementById("mainnav").replaceChildren();
+    document.getElementById("topend").replaceChildren();
+    drawBands();
+    app.replaceChildren(...mustChangeView());
+    return;
+  }
   if (route.page === "account" && !me) { location.hash = "#/entrar"; return; }
   if (route.page === "auth" && me) { location.hash = "#/cuenta"; return; }
   if (route.page === "account" && route.tab === "admin" && !me.isAdmin) { location.hash = "#/cuenta/perfil"; return; }
 
   drawHeader(route);
+  drawBands();
   let title = "Litoral Launcher | Tu cuenta para jugar Minecraft con amigos";
   let content;
   if (route.page === "home") content = homeView();
@@ -389,7 +425,7 @@ async function render() {
     const tabs = [["perfil", "Perfil"], ["skin", "Skin"], ["seguridad", "Seguridad"], me.isAdmin ? ["admin", "Administración"] : null].filter(Boolean);
     const label = Object.fromEntries(tabs)[route.tab];
     title = `${label} | Mi cuenta | Litoral Launcher`;
-    const panel = route.tab === "perfil" ? profilePanel() : route.tab === "skin" ? await skinCard() : route.tab === "seguridad" ? securityPanel() : await adminCard();
+    const panel = route.tab === "perfil" ? profilePanel() : route.tab === "skin" ? await skinCard() : route.tab === "seguridad" ? securityPanel() : await adminSection(route.section);
     if (id !== renderId) return;
     content = [
       h("div", { class: "acct-head" }, avatar("md"), h("h1", { class: "display page-title" }, "Hola, ", h("span", {}, me.username))),
@@ -402,5 +438,11 @@ async function render() {
   app.replaceChildren(...content);
 }
 
+async function adminSection(section) {
+  const { adminPanel, SECTIONS } = await import("./admin.js");
+  return adminPanel({ h, api, toast, me }, SECTIONS.some(([k]) => k === section) ? section : "usuarios");
+}
+
+api("GET", "/v1/status").then((s) => { status = s; drawBands(); }, () => {});
 window.addEventListener("hashchange", () => { render().then(() => { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }); });
 render();

@@ -10,6 +10,8 @@ import { PhoneIcon } from "../glass/Icons";
 import { SkinHead } from "../glass/Sidebar";
 import { Thread } from "./Thread";
 import { useConversation } from "./useConversation";
+import { useServerState } from "../../hooks/useServer";
+import { featureOn } from "../../lib/server";
 
 // The call screen is only loaded when there is a call to show.
 const CallStage = lazy(() => import("../call/CallStage").then((m) => ({ default: m.CallStage })));
@@ -18,11 +20,13 @@ function CallButton({ peer, online }: { peer: string; online: boolean }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { call, stage, dial, setStage } = useCall();
+  const voiceOn = featureOn(useServerState().status, "voice");
   if (call.members.some((m) => m.username === peer) || call.from === peer) {
     if (stage) return null;
     return <Button className="conv-call" onClick={() => setStage(true)}><PhoneIcon width={16} height={16} />{t("Open call", "Ver llamada")}</Button>;
   }
   if (call.phase === "incoming") return null;
+  if (!voiceOn) return <Button className="conv-call" disabled title={t("Calls are turned off for now", "Las llamadas están apagadas por ahora")}><PhoneIcon width={16} height={16} />{t("Calls off", "Llamadas apagadas")}</Button>;
   return (
     <Button className="conv-call" disabled={!online || call.busy || call.members.length >= MAX_PEOPLE - 1} title={online ? undefined : t(`${peer} is offline`, `${peer} está desconectado`)} onClick={() => { setStage(true); dial(peer); }}>
       <PhoneIcon width={16} height={16} />

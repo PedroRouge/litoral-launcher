@@ -2,10 +2,10 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import type { View } from "../../hooks/useLauncher";
-import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, CommunityIcon, PlayIcon, PlusIcon, SettingsIcon } from "./Icons";
+import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, CommunityIcon, PlayIcon, NewsIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 import { DownloadsDialog, DownloadStatus } from "./DownloadStatus";
-import { ipc, prefs } from "../../lib/ipc";
+import { AppError, ipc, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 import { communityBadge } from "../../lib/community";
 import { skinImage, skinReady } from "../../lib/skinImage";
@@ -13,8 +13,9 @@ import { skinImage, skinReady } from "../../lib/skinImage";
 /** Turns a backend `code: detail` error into a sentence in the player's language. */
 export function litoralMessage(language: ReturnType<typeof useLanguage>["language"], e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
-  const code = raw.split(":")[0]?.trim();
-  const detail = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
+  const app = e instanceof AppError;
+  const code = app ? e.code : raw.split(":")[0]?.trim();
+  const detail = !app && raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
   switch (code) {
     case "auth_bad_credentials": return tx(language, "Wrong username or password.", "Usuario o contraseña incorrectos.");
     case "auth_rate_limited": return tx(language, "Too many attempts. Wait a minute and try again.", "Demasiados intentos. Esperá un minuto y probá de nuevo.");
@@ -35,6 +36,7 @@ function radioArrows(e: ReactKeyEvent<HTMLElement>) {
 }
 
 const NAV: Array<{ id: View; label: string; Icon: ComponentType<SVGProps<SVGSVGElement>> }> = [
+  { id: "news", label: "News", Icon: NewsIcon },
   { id: "play", label: "Play", Icon: PlayIcon },
   { id: "instances", label: "Instances", Icon: InstancesIcon },
   { id: "mods", label: "Mods", Icon: ModsIcon },
@@ -286,7 +288,7 @@ export function Sidebar() {
             onClick={() => setView(id)}
           >
             <Icon width={19} height={19} />
-            <span>{id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "communities" ? tx(language, label, "Comunidades") : id === "servers" ? tx(language, label, "Servidores") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
+            <span>{id === "news" ? tx(language, label, "Novedades") : id === "play" ? tx(language, label, "Jugar") : id === "instances" ? tx(language, label, "Instancias") : id === "mods" ? tx(language, label, "Mods") : id === "friends" ? tx(language, label, "Amigos") : id === "communities" ? tx(language, label, "Comunidades") : id === "servers" ? tx(language, label, "Servidores") : id === "settings" ? tx(language, label, "Configuración") : tx(language, label, "Consola")}</span>
             {id === "friends" && !!litoral && (friends?.incoming.length ?? 0) + chatUnread > 0 && <b className="nav-badge" aria-label={tx(language, "Friend requests and unread messages", "Solicitudes de amistad y mensajes sin leer")}>{(friends?.incoming.length ?? 0) + chatUnread}</b>}
             {id === "communities" && !!litoral && communityNews > 0 && <b className="nav-badge" aria-label={tx(language, "Community invitations and unread messages", "Invitaciones y mensajes sin leer de comunidades")}>{communityNews}</b>}
             {id === "console" && running && <i className="nav-dot" aria-label={tx(language, "Game running", "Juego en ejecución")} />}

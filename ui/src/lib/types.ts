@@ -575,6 +575,10 @@ export interface Inbox {
   unread: Unread[];
   communities: CommunitySummary[];
   invites: CommunityInvite[];
+  /** Missing on an older server. */
+  server?: import("./server").ServerStatus | null;
+  /** When an administrator last reset my password. */
+  passwordResetAt?: number | null;
 }
 
 export interface CommunityChannel {
