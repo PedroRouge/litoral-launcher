@@ -431,9 +431,9 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       }, 90);
     });
     const offJava = ipc.onJavaPrefetch((e) => {
-      if (e.state === "installing") flash(`Installing Java ${e.major}\u2026 you can keep using the launcher.`);
-      else if (e.state === "done") flash(`Java ${e.major} is ready.`);
-      else flash(`Could not install Java ${e.major}: ${e.message}`, "err");
+      if (e.state === "installing") flash(tx(languageRef.current, `Installing Java ${e.major}\u2026 you can keep using the launcher.`, `Instalando Java ${e.major}\u2026 podés seguir usando el launcher.`));
+      else if (e.state === "done") flash(tx(languageRef.current, `Java ${e.major} is ready.`, `Java ${e.major} está listo.`));
+      else flash(tx(languageRef.current, `Could not install Java ${e.major}: ${e.message}`, `No se pudo instalar Java ${e.major}: ${e.message}`), "err");
     });
     // The Rust client reports its own install while a download job is open: feed the shared bar.
     const offRust = ipc.onRustInstallProgress((p) => {
@@ -461,7 +461,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
           .find((l) => l.line.startsWith("[launcher] Launch failed:"));
         const message = fail
           ? fail.line.replace("[launcher] Launch failed:", "").trim()
-          : `The game exited with code ${e.code}.`;
+          : tx(languageRef.current, `The game exited with code ${e.code}.`, `El juego terminó con el código ${e.code}.`);
         setLaunchError({ instanceId: e.instanceId, message });
         flash(toastText(message), "err");
       }
@@ -507,7 +507,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const created = await ipc.createInstance(n);
     setInstances((prev) => [...prev, created]);
     setSelectedId(created.id);
-    flash(`${created.name} created`);
+    flash(tx(languageRef.current, `${created.name} created`, `${created.name} creada`));
   }, [flash]);
 
   const updateInstance = useCallback(async (id: string, p: InstancePatch) => {
@@ -526,7 +526,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setSelectedId((cur) => (cur === id ? next[0]?.id ?? null : cur));
       return next;
     });
-    flash("Instance deleted");
+    flash(tx(languageRef.current, "Instance deleted", "Instancia eliminada"));
   }, [flash, setPending, setFailures, isInstalling, dropQueued]);
 
   const play = useCallback(async (id: string, server?: string) => {
@@ -545,7 +545,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!online && !accountsRef.current.active) {
-      const text = "Sign in or add a username first (bottom left).";
+      const text = tx(languageRef.current, "Sign in or add a username first (bottom left).", "Iniciá sesión o agregá un usuario primero (abajo a la izquierda).");
       setView("play");
       setLaunchError({ instanceId: id, message: text });
       flash(text, "err");

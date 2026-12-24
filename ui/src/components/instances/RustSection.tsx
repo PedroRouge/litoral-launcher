@@ -4,7 +4,7 @@ import { formatBytes } from "../../lib/format";
 import { useInlineConfirm } from "../../lib/inlineConfirm";
 import { ipc, isCancelled, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import { localized, openAccountMenu, originOf, rustPanel, shortHash, supportHint, supportLabel } from "../../lib/rust";
+import { localized, openAccountMenu, rustJobTitle, originOf, rustPanel, shortHash, supportHint, supportLabel } from "../../lib/rust";
 import type { RustData, RustPanel } from "../../lib/rust";
 import type { RustClientInfo, RustInstallStatus, RustVersion } from "../../lib/types";
 import { ExternalLink } from "../cf/ExternalLink";
@@ -152,7 +152,7 @@ function StateNote({ panel, state, mode }: { panel: Exclude<RustPanel, { kind: "
       <div className="notice notice-err" role="alert">
         <AlertIcon width={16} height={16} />
         <div>
-          <p>{t("Could not load the Rust client versions.", "No se pudieron cargar las versiones del cliente Rust.")} {panel.message}</p>
+          <p>{panel.message}</p>
           {retry(t("Retry", "Reintentar"))}
         </div>
       </div>
@@ -264,8 +264,9 @@ function ClientBox({ client, installed, tag, onChanged }: { client: RustClientIn
   // The sticky footer of the dialog must not hide the confirmation.
   useEffect(() => { if (ask) askRef.current?.scrollIntoView({ block: "nearest" }); }, [ask]);
 
-  const running = job?.title === client.name;
-  const waiting = !running && queued.some((q) => q.title === client.name);
+  const jobTitle = rustJobTitle(language === "es");
+  const running = job?.title === jobTitle;
+  const waiting = !running && queued.some((q) => q.title === jobTitle);
   const origin = originOf(client);
   const hash = shortHash(client.sha256);
   const size = client.sizeBytes ? formatBytes(client.sizeBytes, language) : null;
@@ -274,7 +275,7 @@ function ClientBox({ client, installed, tag, onChanged }: { client: RustClientIn
     setAsk(false);
     setErr(null);
     // Quiet: while this dialog is open the failure shows in it (a toast would sit over the Create button).
-    runInstall(client.name, false, null, () => ipc.rustInstall(client.id), true).then(
+    runInstall(jobTitle, false, null, () => ipc.rustInstall(client.id), true).then(
       () => alive.current && onChanged(),
       (e) => {
         if (isCancelled(e)) { if (alive.current) onChanged(); return; }
@@ -326,7 +327,7 @@ function ClientBox({ client, installed, tag, onChanged }: { client: RustClientIn
 
       {running && (
         <div className="rt-progress">
-          <DownloadStatus title={t("Downloading the Rust client", "Descargando el cliente Rust")} />
+          <DownloadStatus />
           <DownloadControls />
         </div>
       )}

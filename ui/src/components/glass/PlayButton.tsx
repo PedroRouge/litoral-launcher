@@ -4,7 +4,8 @@ import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
-import { FIX_LABEL, VCREDIST_URL, isRust, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
+import { codeText } from "../../lib/errorText";
+import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
@@ -29,7 +30,9 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // Forge/NeoForge first run: show what the installer is doing, one truncated line.
   let detail = "";
   let tone: "ready" | "busy" | "run" = "ready";
-  if (failed) { status = failed.message; tone = "ready"; }
+  // Rust errors keep only the reason code: the text is translated at render so a language change updates it.
+  const failedText = failed ? ((failed.code && codeText(failed.code, "", language === "es")) || failed.message) : "";
+  if (failed) { status = failedText; tone = "ready"; }
   if (busyElsewhere) status = tx(language, "Another instance is running", "Hay otra instancia en ejecución");
   else if (mine && phase === "verifying") { label = tx(language, "VERIFYING", "VERIFICANDO"); status = messageText(language, launch.message); tone = "busy"; }
   else if (mine && phase === "downloading") {
@@ -50,7 +53,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
     if (tone === "run") void kill();
     else if (tone === "ready" && !busyElsewhere) void play(instanceId);
   };
-  const openVcredist = () => ipc.openExternal(VCREDIST_URL).catch((e) => notify(toAppError(e).message, "err"));
+  const openUrl = (url: string) => ipc.openExternal(url).catch((e) => notify(toAppError(e).message, "err"));
 
   return (
     <div className="play">
@@ -92,8 +95,8 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           <div className="play-fail-links">
             {advice.fixes.map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
-            ) : f === "vcredist" ? (
-              <button key={f} type="button" className="link link-err" onClick={openVcredist}>{tx(language, FIX_LABEL.vcredist[0], FIX_LABEL.vcredist[1])}</button>
+            ) : f === "vcredist" || f === "vulkan" ? (
+              <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : VULKAN_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
             ) : (
               <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
             ))}
@@ -141,6 +144,9 @@ function messageText(language: "en" | "es", message: string): string {
   if (message.startsWith("First start:")) return "Primer inicio: el cliente baja los recursos del juego de Mojang. Puede tardar unos minutos.";
   if (message === "Verifying files") return "Verificando archivos";
   if (message === "Starting Java") return "Iniciando Java";
+  if (message === "Verifying libraries") return "Verificando bibliotecas";
+  if (message.startsWith("Downloading assets")) return `Descargando recursos${message.slice("Downloading assets".length)}`;
+  if (message.startsWith("Downloading libraries")) return `Descargando bibliotecas${message.slice("Downloading libraries".length)}`;
   if (message.startsWith("Verifying ")) return `Verificando ${message.slice("Verifying ".length)}`;
   if (message.startsWith("Downloading ")) return `Descargando ${message.slice("Downloading ".length)}`;
   return message;

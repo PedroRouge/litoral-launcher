@@ -12,6 +12,9 @@ import type {
   RustVersion,
 } from "./types";
 
+/** One noun for the client everywhere (dialog, sidebar, pause label). */
+export const rustJobTitle = (es: boolean): string => (es ? "cliente Rust" : "Rust client");
+
 export const isRust = (i: Pick<Instance, "runtime">): boolean => i.runtime === "rust";
 
 /** Instances that can take mods, loaders, memory and sharing. */
@@ -126,7 +129,7 @@ export function rustBlockReason(
 }
 
 /** What the player can do after a Rust client ended badly. */
-export type ExitFix = "log" | "vcredist" | "retry";
+export type ExitFix = "log" | "vcredist" | "vulkan" | "retry";
 
 export interface RustExitAdvice {
   code: string;
@@ -135,8 +138,8 @@ export interface RustExitAdvice {
 }
 
 const EXITS: Record<string, ExitFix[]> = {
-  rust_no_vulkan: ["log"],
-  rust_missing_library: ["vcredist", "log"],
+  rust_no_vulkan: ["retry", "vulkan", "log"],
+  rust_missing_library: ["retry", "vcredist", "log"],
   rust_early_exit: ["log", "retry"],
   rust_crashed: ["log", "retry"],
 };
@@ -148,15 +151,17 @@ export function rustExitAdvice(reason: string | undefined | null): RustExitAdvic
 }
 
 export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
-  log: ["View game log", "Ver registro del juego"],
+  log: ["Game log", "Registro"],
+  vulkan: ["Update the graphics driver", "Actualizar el driver de video"],
   vcredist: ["Get the Visual C++ runtime", "Obtener el runtime de Visual C++"],
-  retry: ["Try again", "Probar de nuevo"],
+  retry: ["Try again", "Reintentar"],
 };
 
 /** True when the error text of a launch is the "needs a Litoral account" refusal. */
 export const needsLitoralAccount = (code: string | null | undefined): boolean => code === "rust_needs_litoral_account";
 
 /** Official page of the Visual C++ runtime, for `rust_missing_library`. */
+export const VULKAN_URL = "https://www.vulkan.org/tools#vulkan-gpu-resources";
 export const VCREDIST_URL = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
 
 /** Asks the sidebar to open the account menu (sign in, or pick the Litoral account). */

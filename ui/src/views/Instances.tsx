@@ -133,6 +133,7 @@ function InstanceDialog({
         ? null
         : tx(language, "The version list is not available right now. Keep the current version or retry.", "La lista de versiones no está disponible ahora. Dejá la versión actual o reintentá.");
   const blocked = !nameOk || busy || noBuilds || reason !== null;
+  const hint = reason ?? (!nameOk ? tx(language, "Give it a name of at least 2 characters.", "Poné un nombre de al menos 2 caracteres.") : null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -156,9 +157,9 @@ function InstanceDialog({
       className="dialog-rt"
       footer={
         <>
-          {reason && <span className="foot-hint" id={hintId} role="status">{reason}</span>}
+          {hint && <span className="foot-hint" id={hintId} role="status">{hint}</span>}
           <Button onClick={onClose}>{tx(language, "Cancel", "Cancelar")}</Button>
-          <Button variant="primary" disabled={blocked} aria-describedby={reason ? hintId : undefined} onClick={(e) => void submit(e as unknown as FormEvent)}>
+          <Button variant="primary" disabled={blocked} aria-describedby={hint ? hintId : undefined} onClick={(e) => void submit(e as unknown as FormEvent)}>
             {mode === "create" ? tx(language, "Create instance", "Crear instancia") : tx(language, "Save changes", "Guardar cambios")}
           </Button>
         </>
@@ -299,7 +300,9 @@ function ConfirmDelete({ inst, onClose, onConfirm }: { inst: Instance; onClose: 
       }
     >
       <p className="dialog-text">
-        {tx(language, "This removes the instance, its worlds and its mods from disk. This cannot be undone.", "Se eliminarán del disco la instancia, sus mundos y sus mods. Esta acción no se puede deshacer.")}
+        {isRust(inst)
+          ? tx(language, "This removes the instance, its worlds and its files from disk. The Rust client stays installed. This cannot be undone.", "Se eliminarán del disco la instancia, sus mundos y sus archivos. El cliente Rust sigue instalado. Esta acción no se puede deshacer.")
+          : tx(language, "This removes the instance, its worlds and its mods from disk. This cannot be undone.", "Se eliminarán del disco la instancia, sus mundos y sus mods. Esta acción no se puede deshacer.")}
       </p>
       {err && <p className="form-err dialog-err" role="alert">{tx(language, "Could not delete the instance.", "No se pudo eliminar la instancia.")} {err}</p>}
     </Dialog>
