@@ -423,6 +423,10 @@ export interface ServerInfo {
   maxPlayers: number;
   status: ServerStatus;
   loader: Loader;
+  /** Paper and Purpur run plugins; their `loader` is "vanilla". */
+  software?: ServerSoftware;
+  /** Build of the Paper or Purpur jar. */
+  softwareBuild?: number | null;
   /** Client-only mods of the source instance that the server does not have. */
   skippedMods: string[];
   /** Instance whose mods this server follows; missing for servers made before that was saved. */
@@ -491,6 +495,10 @@ export interface NewServerParams {
   acceptEula: boolean;
   /** Instance whose loader and mods the server is made from; null = plain Minecraft. */
   instanceId: string | null;
+  /** Default "vanilla". Paper and Purpur cannot be combined with `instanceId`. */
+  software?: ServerSoftware;
+  /** Accept a beta or experimental build when there is no stable one. */
+  allowExperimental?: boolean;
 }
 
 // ----- Modrinth -----
@@ -919,4 +927,91 @@ export interface SharedProgress {
   filesTotal: number;
   bytesDone: number;
   bytesTotal: number;
+}
+
+// ----- Plugin servers, planned restarts and copies, fixes -----
+
+export type ServerSoftware = "vanilla" | "paper" | "purpur";
+
+/** The build of Paper or Purpur that would be installed for a Minecraft version. */
+export interface SoftwareBuild {
+  software: ServerSoftware;
+  mcVersion: string;
+  build: number;
+  /** `stable`, `recommended`, `beta`, `alpha` or `experimental`. */
+  channel: string;
+  /** When false, creating or updating needs `allowExperimental`. */
+  stable: boolean;
+}
+
+export interface SoftwareUpdate {
+  /** False when the server already had the newest build. */
+  updated: boolean;
+  fromVersion: string;
+  fromBuild: number | null;
+  toVersion: string;
+  toBuild: number;
+  channel: string;
+  /** Worlds copied before the change. */
+  backups: number;
+}
+
+export interface ServerPlugin {
+  /** File name in `plugins/`; a disabled one ends in `.jar.disabled`. */
+  file: string;
+  name: string;
+  version: string | null;
+  enabled: boolean;
+  size: number;
+}
+
+export type RestartMode = "off" | "daily" | "interval";
+
+export interface ServerSchedule {
+  restartMode: RestartMode;
+  /** "HH:MM", local time, for `daily`. */
+  restartTimes: string[];
+  /** 1-168, for `interval`. */
+  restartEveryHours: number;
+  /** Minutes before a restart at which players are told (1-60, six at most). */
+  warnMinutes: number[];
+  backupBeforeRestart: boolean;
+  /** "HH:MM" times of daily copies, besides `ServerInfo.backupHours`. */
+  backupTimes: string[];
+  /** Automatic copies kept per world (1-50). */
+  keepAuto: number;
+  /** 0 = no age limit (up to 365). */
+  maxAgeDays: number;
+}
+
+export interface ServerScheduleView {
+  schedule: ServerSchedule;
+  /** Null while the server is stopped or no restart is planned. */
+  nextRestartMs: number | null;
+  nextBackupMs: number | null;
+}
+
+export type FixAction =
+  | { kind: "set_memory"; ramMb: number; currentMb: number }
+  | { kind: "use_automatic_java" }
+  | { kind: "use_java"; major: number }
+  | { kind: "reset_jvm_args"; previous: string }
+  | { kind: "install_dependency"; modId: string; projectId: string; title: string; versionId: string; version: string }
+  | { kind: "enable_mod"; file: string }
+  | { kind: "disable_mods"; files: string[] }
+  | { kind: "reset_config"; file: string }
+  | { kind: "change_port"; from: number; to: number }
+  | { kind: "restore_eula" };
+
+export interface CrashFix {
+  /** Pass it to `applyFix`. */
+  id: string;
+  cause: CrashCause;
+  action: FixAction;
+}
+
+export interface FixResult {
+  fix: CrashFix;
+  /** Files added or renamed. */
+  changed: string[];
 }

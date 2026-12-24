@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::events::now_ms;
 use crate::server_copies;
 use crate::server_progress::{self, Plan};
+use crate::server_timers;
 use crate::state::{lock, AppState};
 
 const MAX_LOG_LINES: usize = 1500;
@@ -58,6 +59,10 @@ pub struct ServerInfo {
     pub status: String,
     /// `vanilla` | `fabric` | `forge` | `neoforge`
     pub loader: String,
+    /// `vanilla` | `paper` | `purpur`
+    pub software: &'static str,
+    /// Build of the Paper or Purpur jar.
+    pub software_build: Option<u32>,
     /// Client-only mods of the source instance that the server does not have.
     pub skipped_mods: Vec<String>,
     /// Instance whose mods this server follows.
@@ -107,6 +112,8 @@ pub(crate) struct Entry {
     pub(crate) copy_error: Option<String>,
     /// Found running when the launcher opened.
     resumed: bool,
+    /// The stop under way is a planned restart.
+    pub(crate) planned_restart: bool,
 }
 
 /// Everything about running servers, keyed by server id.
@@ -163,9 +170,10 @@ pub(crate) fn push_log(app: &AppHandle, id: &str, line: String, level: &str) {
 
 fn level_of(l: &LogLine) -> &'static str {
     let up = l.line.to_ascii_uppercase();
-    if up.contains("/ERROR]") || up.contains("[ERROR]") || up.contains("EXCEPTION") || up.contains("FATAL") {
+    // Paper prints `[12:00:00 ERROR]:`.
+    if up.contains("/ERROR]") || up.contains("[ERROR]") || up.contains(" ERROR]:") || up.contains("EXCEPTION") || up.contains("FATAL") {
         "error"
-    } else if up.contains("/WARN]") || up.contains("[WARN]") || l.stream == LogStream::Stderr {
+    } else if up.contains("/WARN]") || up.contains("[WARN]") || up.contains(" WARN]:") || l.stream == LogStream::Stderr {
         "warn"
     } else {
         "info"
@@ -201,6 +209,8 @@ async fn info(app: &AppHandle, s: HostedServer) -> ServerInfo {
         max_players: s.max_players,
         status,
         loader: s.loader.to_string(),
+        software: s.software.name(),
+        software_build: s.software_build,
         skipped_mods: s.skipped_mods,
         source_instance_id: s.source_instance_id,
         pending_mods,
@@ -366,6 +376,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
         e.saved = None;
         e.started_ms = None;
         e.ready = false;
+        e.planned_restart = false;
     });
     set_status(app, id, "preparing", None);
     push_log(app, id, say(app, "[launcher] Preparing the server (Java and files)", "[launcher] Preparando el servidor (Java y archivos)"), "info");
@@ -428,6 +439,7 @@ fn follow(app: &AppHandle, id: &str, handle: RunningServer, mut rx: mpsc::Unboun
                 crate::shared::mark_ran(&a1, &id1);
                 set_status(&a1, &id1, "running", None);
                 server_copies::schedule(&a1, &id1);
+                server_timers::watch(&a1, &id1);
                 // Whitelist and operators are typed into the console once the server accepts commands.
                 apply_access(&a1, &id1).await;
                 if reshare {
@@ -516,6 +528,7 @@ fn adopt(app: &AppHandle, server: HostedServer, found: Attached, rx: mpsc::Unbou
         }
         if ready {
             server_copies::schedule(app, id);
+            server_timers::watch(app, id);
             // A copy cut short by closing the launcher would have left saving paused.
             let _ = found.server.command("save-on");
         }
@@ -532,6 +545,11 @@ fn relaunch(app: AppHandle, id: String) -> Pin<Box<dyn Future<Output = Result<()
 async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
     let (requested, fatal, name, generation) = with_entry(app, id, |e| (e.requested, e.fatal.take(), e.name.clone(), e.generation));
     let quitting = servers(app).quitting.load(Ordering::SeqCst);
+    let planned = with_entry(app, id, |e| std::mem::take(&mut e.planned_restart) && !e.deleting);
+    if planned && !requested && !quitting {
+        restart_planned(app, id, code, generation).await;
+        return;
+    }
     if quitting || !server_watch::is_crash(requested, code, fatal.is_some()) {
         // Only a clean exit leaves a world worth keeping.
         let ready = with_entry(app, id, |e| e.ready && !e.deleting);
@@ -600,6 +618,29 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
     }
     crate::shared::end(app, id, crate::shared::Outcome::Broken).await;
     finished(app, id, code);
+}
+
+/// The second half of a planned restart: the process is gone, so the world is at rest to be copied.
+async fn restart_planned(app: &AppHandle, id: &str, code: Option<i32>, generation: u64) {
+    if code == Some(0) && with_entry(app, id, |e| e.ready) {
+        server_copies::before_restart(app, id).await;
+    }
+    let called_off = || servers(app).quitting.load(Ordering::SeqCst) || with_entry(app, id, |e| e.generation != generation);
+    if called_off() {
+        crate::shared::end(app, id, crate::shared::Outcome::Clean).await;
+        finished(app, id, code);
+        return;
+    }
+    set_status(app, id, "restarting", code);
+    tokio::time::sleep(RESTART_DELAY).await;
+    // A stop in the meantime already left it stopped.
+    if called_off() {
+        return;
+    }
+    if relaunch(app.clone(), id.to_string()).await.is_err() {
+        crate::shared::end(app, id, crate::shared::Outcome::Broken).await;
+        finished(app, id, code);
+    }
 }
 
 fn finished(app: &AppHandle, id: &str, code: Option<i32>) {
@@ -702,9 +743,10 @@ pub(crate) fn handle_of(app: &AppHandle, id: &str) -> Result<RunningServer, Stri
 }
 
 pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
-    let restarting = with_entry(app, id, |e| e.status == "restarting");
+    let (restarting, saving) = with_entry(app, id, |e| (e.status == "restarting", e.status == "saving"));
     mark_requested(app, id);
-    if restarting {
+    // While saving there is no process left: this only calls off a planned restart.
+    if restarting || saving {
         return Ok(());
     }
     let h = handle_of(app, id)?;

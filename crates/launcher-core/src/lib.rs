@@ -45,6 +45,9 @@ pub mod serverfiles;
 pub mod serversync;
 pub mod server_panel;
 pub mod server_watch;
+pub mod server_schedule;
+pub mod software;
+pub mod fixes;
 mod util;
 
 use std::path::PathBuf;
@@ -103,6 +106,8 @@ pub struct LauncherCore {
     staging: bool,
     /// Program that keeps hosted servers up; `None` runs this executable.
     keeper_exe: Option<PathBuf>,
+    /// Where Paper and Purpur are downloaded from.
+    software_apis: software::SoftwareApis,
 }
 
 impl LauncherCore {
@@ -132,6 +137,7 @@ impl LauncherCore {
             control: Control::default(),
             staging: false,
             keeper_exe: None,
+            software_apis: software::SoftwareApis::default(),
         })
     }
 
@@ -415,6 +421,9 @@ impl LauncherCore {
             Some(id) => Some(instance::get(&self.paths, id).await?),
             None => None,
         };
+        if !req.software.is_vanilla() {
+            return self.plugin_server_create(req, progress).await;
+        }
         if let Some(inst) = &source {
             req.mc_version = inst.mc_version.clone();
         }
@@ -464,7 +473,13 @@ impl LauncherCore {
         }
         let server = hosting::get(&self.paths, id).await?;
         let version = manifest::load_version(&self.downloader, &self.paths, &server.mc_version).await?;
-        let java = java::ensure_java(&self.downloader, &self.paths, version.required_java_major(), version.java_component(), progress.clone()).await?;
+        let needed = version.required_java_major();
+        // Mojang's runtime name only matches the version's own Java.
+        let (major, component) = match server.java_major.filter(|m| *m > needed) {
+            Some(m) => (m, None),
+            None => (needed, version.java_component()),
+        };
+        let java = java::ensure_java(&self.downloader, &self.paths, major, component, progress.clone()).await?;
         let injector = if server.litoral_only && api_root.is_some() {
             Some(yggdrasil::ensure_injector(&self.paths, self.downloader.client(), yggdrasil::INJECTOR_SOURCES).await?)
         } else {
@@ -472,7 +487,9 @@ impl LauncherCore {
         };
         // A vanilla server whose jar was deleted gets it downloaded again.
         let jar = hosting::jar_path(&hosting::server_dir(&self.paths, id)?);
-        if server.loader == Loader::Vanilla && !jar.exists() {
+        if !server.software.is_vanilla() {
+            self.restore_server_jar(&server, progress.clone()).await?;
+        } else if server.loader == Loader::Vanilla && !jar.exists() {
             if let Some(file) = version.downloads.server.as_ref() {
                 let sha1 = (!file.sha1.is_empty()).then(|| file.sha1.clone());
                 let task = download::DownloadTask { url: file.url.clone(), path: jar, sha1, size: (file.size > 0).then_some(file.size) };

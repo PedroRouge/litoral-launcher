@@ -78,7 +78,7 @@ static SIGNS: LazyLock<Vec<(Cause, bool, Regex)>> = LazyLock::new(|| {
     .collect()
 });
 
-static CHAT: LazyLock<Regex> = LazyLock::new(|| re(r"\]: (?:\[Not Secure\] )?<"));
+static CHAT: LazyLock<Regex> = LazyLock::new(|| re(r"\]: (?:\[Not Secure\] )?(?:<|\* |\[Server\] )|\[CHAT\]"));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| re("§."));
 static CLASS_VERSION: LazyLock<Regex> = LazyLock::new(|| re(r"class file (?:major )?version (\d+)"));
 static JAVA_ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)requires (?:version )?(?:java )?(\d+)(?: or \w+)?(?: of '?Java'?.*)?"));

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::paths::Paths;
 
-const KEEP_AUTO: usize = 5;
+pub(crate) const KEEP_AUTO: usize = 5;
+/// Copies made before the server software was updated.
+const KEEP_BEFORE_UPDATE: usize = 3;
 /// Copies made before a shared server was replaced with a friend's version.
 const KEEP_BEFORE_SYNC: usize = 3;
 /// Room that must stay free after a copy, counted against the uncompressed world.
@@ -36,17 +38,22 @@ pub struct Store {
     saves: PathBuf,
     /// A file that cannot be read fails the copy instead of being left out.
     strict: bool,
+    keep_auto: usize,
+    /// Automatic copies older than this are removed, the newest one excepted; 0 = no limit.
+    max_age_ms: u64,
 }
 
 impl Store {
     pub fn instance(paths: &Paths, id: &str) -> Result<Self> {
-        Ok(Self { dir: paths.instance_dir(id)?.join("world_backups"), saves: paths.game_dir(id)?.join("saves"), strict: false })
+        Ok(Self { dir: paths.instance_dir(id)?.join("world_backups"), saves: paths.game_dir(id)?.join("saves"), strict: false, keep_auto: KEEP_AUTO, max_age_ms: 0 })
     }
 
     /// A server keeps its world folders (`world`, plus the nether and end of some loaders) at its root.
     pub fn server(paths: &Paths, id: &str) -> Result<Self> {
         let root = crate::hosting::server_dir(paths, id)?;
-        Ok(Self { dir: root.join("world_backups"), saves: root, strict: true })
+        let schedule = crate::server_schedule::read(&root);
+        let max_age_ms = u64::from(schedule.max_age_days) * 24 * 60 * 60 * 1000;
+        Ok(Self { dir: root.join("world_backups"), saves: root, strict: true, keep_auto: schedule.keep_auto as usize, max_age_ms })
     }
 
     /// A world is a folder in `saves/` that has a `level.dat`.
@@ -92,8 +99,23 @@ impl Store {
         }
         let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len() };
         fs::write(d.join(format!("{id}.json")), serde_json::to_vec(&b).unwrap_or_default())?;
-        prune(d, world);
+        self.prune(world);
         Ok(b)
+    }
+
+    /// Removes the automatic copies beyond what is kept. Manual ones are never touched.
+    fn prune(&self, world: &str) {
+        let Ok(all) = self.list_backups() else { return };
+        let mine: Vec<&WorldBackup> = all.iter().filter(|b| b.world == world).collect();
+        let too_old = now_ms().saturating_sub(self.max_age_ms) / 1000;
+        for (kind, keep) in [("auto", self.keep_auto), ("before-restore", KEEP_AUTO), ("before-sync", KEEP_BEFORE_SYNC), ("before-update", KEEP_BEFORE_UPDATE)] {
+            for (i, b) in mine.iter().filter(|b| b.reason == kind).enumerate() {
+                let expired = kind == "auto" && self.max_age_ms > 0 && i > 0 && b.created < too_old;
+                if i >= keep || expired {
+                    let _ = self.delete_backup(&b.id);
+                }
+            }
+        }
     }
 
     pub fn list_backups(&self) -> Result<Vec<WorldBackup>> {
@@ -261,24 +283,6 @@ fn zip_world(src: &Path, world: &str, dest: &Path, strict: bool) -> Result<()> {
     Ok(())
 }
 
-fn prune(d: &Path, world: &str) {
-    let mut mine: Vec<WorldBackup> = fs::read_dir(d)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| fs::read(e.path()).ok().and_then(|v| serde_json::from_slice::<WorldBackup>(&v).ok()))
-        .filter(|b| b.world == world)
-        .collect();
-    mine.sort_by(|a, b| b.id.len().cmp(&a.id.len()).then(b.id.cmp(&a.id)));
-    for (kind, keep) in [("auto", KEEP_AUTO), ("before-restore", KEEP_AUTO), ("before-sync", KEEP_BEFORE_SYNC)] {
-        for b in mine.iter().filter(|b| b.reason == kind).skip(keep) {
-            let _ = fs::remove_file(d.join(format!("{}.zip", b.id)));
-            let _ = fs::remove_file(d.join(format!("{}.json", b.id)));
-        }
-    }
-}
-
 fn valid_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::Invalid("bad backup id".into()));
@@ -377,6 +381,31 @@ mod tests {
         let list = list_backups(&paths, "inst1").unwrap();
         assert_eq!(list.iter().filter(|b| b.reason == "manual").count(), 25);
         assert_eq!(list.iter().filter(|b| b.reason == "auto").count(), KEEP_AUTO);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_server_keeps_as_many_automatic_copies_as_its_schedule_says() {
+        let (root, paths) = setup();
+        let home = crate::hosting::server_dir(&paths, "srv1").unwrap();
+        fs::create_dir_all(home.join("world")).unwrap();
+        fs::write(home.join("world/level.dat"), b"w").unwrap();
+        fs::write(home.join("litoral-schedule.json"), br#"{"keepAuto":2,"maxAgeDays":1}"#).unwrap();
+        // An automatic copy from long ago.
+        let old = home.join("world_backups");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("1000.zip"), b"z").unwrap();
+        fs::write(old.join("1000.json"), br#"{"id":"1000","world":"world","reason":"auto","created":1,"size":1}"#).unwrap();
+        let store = Store::server(&paths, "srv1").unwrap();
+        store.backup_world("world", "auto").unwrap();
+        assert!(!old.join("1000.zip").exists(), "expired");
+        for _ in 0..3 {
+            store.backup_world("world", "auto").unwrap();
+        }
+        store.backup_world("world", "manual").unwrap();
+        let list = store.list_backups().unwrap();
+        assert_eq!(list.iter().filter(|b| b.reason == "auto").count(), 2);
+        assert_eq!(list.len(), 3);
         let _ = fs::remove_dir_all(root);
     }
 

@@ -27,6 +27,8 @@ regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 # Screenshot thumbnails (MIT / Apache-2.0).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Local time of day for planned restarts and copies.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 async-trait.workspace = true
 litoral-relay = { path = "../litoral-relay", default-features = false }
 

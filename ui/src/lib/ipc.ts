@@ -21,6 +21,8 @@ import { mockSkin } from "./mockSkin";
 import { mockPanel } from "./mockServerPanel";
 import { MODDED_STEPS, START_STEPS, VANILLA_STEPS, serverInstall } from "./mockServerInstall";
 import { createMockUpdates } from "./mockUpdates";
+import { createMockServerExtras } from "./mockServerExtras";
+import type { CrashFix, FixResult, ServerPlugin, ServerSchedule, ServerScheduleView, ServerSoftware, SoftwareBuild, SoftwareUpdate } from "./types";
 import type {
   UiSnapshot,
   CallPoll,
@@ -601,7 +603,7 @@ const mockBackend = {
   serverCreate: async (p: NewServerParams): Promise<ServerInfo> => {
     if (!p.acceptEula) throw new Error("eula_not_accepted: accept the Minecraft EULA to host a server");
     await mockServerInstall(p.instanceId ? MODDED_STEPS : VANILLA_STEPS, null);
-    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
+    const s: ServerInfo = { id: `srv-${mockServers.length + 1}`, name: p.name, mcVersion: p.mcVersion, ramMb: p.ramMb, port: 25565 + mockServers.length, litoralOnly: p.litoralOnly, maxPlayers: 20, status: "stopped", address: null, backupHours: 3, loader: mockInstances.find((i) => i.id === p.instanceId)?.loader ?? "vanilla", software: p.software ?? "vanilla", softwareBuild: p.software && p.software !== "vanilla" ? 133 : null, skippedMods: [], sourceInstanceId: p.instanceId, pendingMods: p.instanceId ? ["Corail Tombstone"] : [], autoRestart: true };
     mockServers.push(s);
     return structuredClone(s);
   },
@@ -918,6 +920,7 @@ const mockBackend = {
   serverBackupCreate: mockUpdates.serverBackupCreate,
   serverBackupRestore: mockUpdates.serverBackupRestore,
   serverBackupDelete: mockUpdates.serverBackupDelete,
+  ...createMockServerExtras(() => mockServers, (command) => devFail(command)),
   ...mockChat,
   ...mockCommunities,
   chatInbox: async () => {
@@ -1189,6 +1192,19 @@ const real = {
   serverBackupCreate: (id: string, world: string) => tauriInvoke<WorldBackup>("server_backup_create", { id, world }),
   serverBackupRestore: (id: string, backup: string) => tauriInvoke<WorldBackup>("server_backup_restore", { id, backup }),
   serverBackupDelete: (id: string, backup: string) => tauriInvoke<void>("server_backup_delete", { id, backup }),
+  serverSoftwareVersions: (software: ServerSoftware) => tauriInvoke<string[]>("server_software_versions", { software }),
+  serverSoftwareBuild: (software: ServerSoftware, mcVersion: string) => tauriInvoke<SoftwareBuild>("server_software_build", { software, mcVersion }),
+  serverSoftwareUpdate: (id: string, mcVersion: string | null, allowExperimental: boolean) =>
+    tauriInvoke<SoftwareUpdate>("server_software_update", { id, mcVersion, allowExperimental }),
+  serverPluginsList: (id: string) => tauriInvoke<ServerPlugin[]>("server_plugins_list", { id }),
+  serverPluginAdd: (id: string, path: string) => tauriInvoke<ServerPlugin>("server_plugin_add", { id, path }),
+  serverPluginSetEnabled: (id: string, file: string, enabled: boolean) => tauriInvoke<ServerPlugin>("server_plugin_set_enabled", { id, file, enabled }),
+  serverPluginRemove: (id: string, file: string) => tauriInvoke<void>("server_plugin_remove", { id, file }),
+  serverPluginsOpen: (id: string) => tauriInvoke<void>("server_plugins_open", { id }),
+  serverScheduleGet: (id: string) => tauriInvoke<ServerScheduleView>("server_schedule_get", { id }),
+  serverScheduleSet: (id: string, schedule: ServerSchedule) => tauriInvoke<ServerScheduleView>("server_schedule_set", { id, schedule }),
+  diagnoseFixes: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashFix[]>("diagnose_fixes", { kind, id, lines }),
+  applyFix: (kind: TargetKind, id: string, fixId: string, lines: string[]) => tauriInvoke<FixResult>("apply_fix", { kind, id, fixId, lines }),
   cfInstallModpack: (projectId: number, fileId?: number, name?: string) =>
     tauriInvoke<ModpackInstallResult>("cf_install_modpack", { projectId, fileId, name }),
   cfImportManualFiles: (instanceId: string, dir: string) =>
@@ -1240,6 +1256,18 @@ const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
   };
 
 export const ipc = {
+  serverSoftwareVersions: wrap((software: ServerSoftware) => backend().serverSoftwareVersions(software)),
+  serverSoftwareBuild: wrap((software: ServerSoftware, mcVersion: string) => backend().serverSoftwareBuild(software, mcVersion)),
+  serverSoftwareUpdate: wrap((id: string, mcVersion: string | null, allowExperimental: boolean) => backend().serverSoftwareUpdate(id, mcVersion, allowExperimental)),
+  serverPluginsList: wrap((id: string) => backend().serverPluginsList(id)),
+  serverPluginAdd: wrap((id: string, path: string) => backend().serverPluginAdd(id, path)),
+  serverPluginSetEnabled: wrap((id: string, file: string, enabled: boolean) => backend().serverPluginSetEnabled(id, file, enabled)),
+  serverPluginRemove: wrap((id: string, file: string) => backend().serverPluginRemove(id, file)),
+  serverPluginsOpen: wrap((id: string) => backend().serverPluginsOpen(id)),
+  serverScheduleGet: wrap((id: string) => backend().serverScheduleGet(id)),
+  serverScheduleSet: wrap((id: string, schedule: ServerSchedule) => backend().serverScheduleSet(id, schedule)),
+  diagnoseFixes: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnoseFixes(kind, id, lines)),
+  applyFix: wrap((kind: TargetKind, id: string, fixId: string, lines: string[]) => backend().applyFix(kind, id, fixId, lines)),
   /** Frees the window; the browser preview has none to free. */
   uiSleep: (snapshot: UiSnapshot): Promise<boolean> => (isTauri() ? tauriInvoke<boolean>("ui_sleep", { snapshot }) : Promise.resolve(false)),
   uiRestore: (): Promise<UiSnapshot | null> => (isTauri() ? tauriInvoke<UiSnapshot | null>("ui_restore") : Promise.resolve(null)),
