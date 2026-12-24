@@ -1,0 +1,73 @@
+From 964954106a6ff4f50c0ea2524f7e56c53031f12e Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 17:39:56 -0300
+Subject: [PATCH 8/9] Exit with code 0: skip Vulkan teardown at process exit on
+ Windows
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/app/phases/mod.rs | 7 +++++++
+ pomme-client/src/lib.rs            | 5 +++++
+ pomme-client/src/renderer/mod.rs   | 5 +++++
+ 3 files changed, 17 insertions(+)
+
+diff --git a/pomme-client/src/app/phases/mod.rs b/pomme-client/src/app/phases/mod.rs
+index 2b816bd..40d6b93 100644
+--- a/pomme-client/src/app/phases/mod.rs
++++ b/pomme-client/src/app/phases/mod.rs
+@@ -44,6 +44,13 @@ impl Drop for Gfx {
+         // SAFETY: called inside `drop`, so no code can access `renderer` after
+         // this.
+         unsafe {
++            // At process exit the OS reclaims the GPU objects. Destroying
++            // them by hand crashes in the Intel Windows Vulkan driver
++            // (0xC0000005), which a launcher reads as a crashed game.
++            if cfg!(windows) && crate::EXITING.load(std::sync::atomic::Ordering::Acquire) {
++                self.renderer.wait_idle_for_exit();
++                return;
++            }
+             ManuallyDrop::drop(&mut self.renderer);
+         }
+     }
+diff --git a/pomme-client/src/lib.rs b/pomme-client/src/lib.rs
+index 3fef87e..57a90a7 100644
+--- a/pomme-client/src/lib.rs
++++ b/pomme-client/src/lib.rs
+@@ -4,6 +4,10 @@
+ #[global_allocator]
+ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+ 
++/// Set once the event loop has ended and the process is about to exit; lets
++/// teardown skip work whose only effect is to crash inside the GPU driver.
++pub(crate) static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ mod account;
+ mod app;
+ mod args;
+@@ -344,6 +348,7 @@ pub fn run(mut args: LaunchArgs, platform: Platform) {
+         tracing::error!("Fatal: {e}");
+         std::process::exit(1);
+     }
++    EXITING.store(true, std::sync::atomic::Ordering::Release);
+     let code = app.chunk_bench_exit_code();
+     #[cfg(feature = "test-harness")]
+     let code = app.harness_exit_code().or(code);
+diff --git a/pomme-client/src/renderer/mod.rs b/pomme-client/src/renderer/mod.rs
+index ba411e2..6c4868b 100644
+--- a/pomme-client/src/renderer/mod.rs
++++ b/pomme-client/src/renderer/mod.rs
+@@ -1751,6 +1751,11 @@ impl Renderer {
+         Distant { buffers, pipeline }
+     }
+ 
++    /// Waits for the GPU before the process exits without destroying anything.
++    pub fn wait_idle_for_exit(&self) {
++        self.ctx.device.wait_idle();
++    }
++
+     fn destroy_distant(&mut self) {
+         if let Some(mut distant) = self.distant.take() {
+             distant.buffers.destroy(&self.ctx.device);
+-- 
+2.56.0.windows.4
+

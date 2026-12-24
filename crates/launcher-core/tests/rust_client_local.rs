@@ -99,7 +99,7 @@ fn from_fork(raw: &serde_json::Value) -> serde_json::Value {
         "schema": 1, "updated": raw["generated"],
         "clients": [{
             "id": b["id"], "name": "Litoral Rust Client", "license": "GPL-3.0-or-later",
-            "homepage": "https://github.com/Mates-Labs/litoral-rust-client", "tag": b["tag"].as_str().unwrap(),
+            "homepage": "https://github.com/PedroRouge/litoral-launcher", "tag": b["tag"].as_str().unwrap(),
             "stability": "experimental",
             "builds": [{ "os": os, "arch": arch, "url": b["url"], "sha256": b["sha256"], "size": b["size"],
                          // The fork's zip keeps everything inside one folder; the catalog's `exe` says where.

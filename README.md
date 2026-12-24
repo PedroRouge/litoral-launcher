@@ -16,6 +16,20 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 - **Sensible JVM flags.** Presets for G1GC (Aikar) and generational ZGC, scaled to the RAM you assign, fully editable.
 - **Offline profiles.** Local username profiles, no account needed.
 
+### Rust client (beta, experimental)
+
+A second way to play, next to Java: a **Rust instance** runs the **Litoral Rust Client**, a fork of [Pomme](https://github.com/PommeMC/Client) (a Minecraft Java client written in Rust that renders with Vulkan). It is a beta and much narrower than the Java game:
+
+- **Needs a GPU and driver with Vulkan 1.2.** Windows x64 only for now.
+- **Litoral account only.** The client signs in with the launcher's own account server, never with Microsoft.
+- **No mods, no loaders, no Java.** Mods, memory and Java settings, and sharing or exporting are turned off for these instances.
+- **Litoral servers and LAN worlds only.** Other servers are not offered.
+- **Java worlds may not open.** The client reads the Java world format, but it is not complete: keep your Java worlds on Java instances.
+- Minecraft 26.3 is the native version. Older ones go through a protocol translation and have rough edges; most are untested.
+- The client is a separate download (about 33 MB, checked by SHA-256 before it is placed), installed the first time you play a Rust instance. It is published as a pre-release of this repository (`rust-client-v*` tags) and never reaches the launcher updater.
+
+The source of the client (the patches on top of Pomme and the exact way to rebuild it) is in [`rust-client/`](rust-client/README.md); it is GPL-3.0-or-later with AGPL-3.0 (SteelMC) and LGPL (OpenAL Soft) parts. How the launcher handles it: [`crates/launcher-core/src/rust_client/README.md`](crates/launcher-core/src/rust_client/README.md). How it is published: [docs/RUST_CLIENT_RELEASE.md](docs/RUST_CLIENT_RELEASE.md).
+
 ### Mods and instances
 
 - **CurseForge and Modrinth catalogs.** Install mods with their required dependencies and import modpacks with one click. Already set up: no API key or account needed.
@@ -105,8 +119,9 @@ server                  Cloudflare Worker + D1: accounts, friends, chat, voice, 
 installer               Setup window that downloads, verifies and runs the installer
 mod                     In-game invites mod (Fabric), currently switched off and not bundled
 deploy                  systemd unit for the relay
-scripts                 Release and signing scripts
-docs                    Relay, signing and end-to-end testing notes
+rust-client             Source offer of the beta Rust client: patches on Pomme, licenses and rebuild scripts (no binaries)
+scripts                 Release, signing and Rust client publishing scripts
+docs                    Relay, signing, Rust client release and end-to-end testing notes
 ```
 
 The account server has its own [README](server/README.md).
@@ -115,7 +130,7 @@ The account server has its own [README](server/README.md).
 
 Updates are signed with a Tauri minisign key. The public key is in `src-tauri/tauri.conf.json`. The private key lives outside the repository and must never be committed.
 
-The [Release workflow](.github/workflows/release.yml) builds, signs and publishes when the version in `src-tauri/tauri.conf.json` changes on `main`, or when a `v*` tag is pushed. To release from your own machine instead (key in `~/.tauri/litoral-launcher.key`):
+The [Release workflow](.github/workflows/release.yml) builds, signs and publishes when the version in `src-tauri/tauri.conf.json` changes on `main`, or when a `vX.Y.Z` tag is pushed. Tags such as `rust-client-v0.2.16-litoral.1` (the beta Rust client, always a pre-release) do not trigger it. To release from your own machine instead (key in `~/.tauri/litoral-launcher.key`):
 
 ```powershell
 .\scripts\release.ps1 -Version X.Y.Z -Notes "What changed"
@@ -129,7 +144,7 @@ See the [code signing policy](https://litoral-launcher-api.pedrorouge2022.worker
 
 ## License
 
-Litoral Launcher is open source under the [MIT License](LICENSE).
+Litoral Launcher is open source under the [MIT License](LICENSE). The Rust client in [`rust-client/`](rust-client/) is a separate program under the GPL-3.0-or-later (see its [license notices](rust-client/THIRD_PARTY_LICENSES.md)).
 
 ## Roadmap
 

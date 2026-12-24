@@ -20,11 +20,29 @@ pub const SCHEMA: u32 = 1;
 /// Variable that points the launcher at another catalog: a file path, `file:///...` or an https address.
 /// Setting it is the way to try a build that is not published yet; it also lets `file:///` artifacts in.
 pub const ENV_CATALOG: &str = "LITORAL_RUST_CATALOG";
+/// The repository that hosts the client zip (as an asset of a pre-release of its own) and the catalog. Edit
+/// here, in `rust-client/package.ps1` and in `scripts/rust-client-release.mjs` to move it.
+pub const RELEASES_REPO: &str = "PedroRouge/litoral-launcher";
+/// Tag of a client release: `rust-client-` + the catalog tag (`rust-client-v0.2.16-litoral.1`). It has nothing
+/// to do with the launcher's own `vX.Y.Z` tags, and it is always a pre-release so it never becomes `latest`.
+pub const RELEASE_TAG_PREFIX: &str = "rust-client-v";
 /// Where the published catalog is read from (best effort: offline or missing, the built-in one is used).
-pub const DEFAULT_REMOTE: &str = "https://github.com/Mates-Labs/litoral-rust-client/releases/latest/download/catalog.json";
+pub const DEFAULT_REMOTE: &str =
+    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/main/crates/launcher-core/src/rust_client/catalog.json";
 
-/// Files may only come from a release of our own fork. One entry per allowed place; edit here to move it.
-const ARTIFACT_PREFIXES: &[&str] = &["https://github.com/Mates-Labs/litoral-rust-client/releases/download/"];
+/// Files may only come from a client release of the launcher's own repository: fixed host, fixed repository,
+/// a tag that starts with `rust-client-v`, and exactly `<tag>/<file>` after that. One entry per allowed place.
+const ARTIFACT_PREFIXES: &[&str] = &["https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v"];
+
+/// Where GitHub may send a download of an asset (the redirect of `releases/download/...`). Anything else, or
+/// plain http, stops the transfer. The hash in the catalog still has the last word on what was received.
+const REDIRECT_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+const MAX_REDIRECTS: usize = 5;
 
 const EMBEDDED: &str = include_str!("catalog.json");
 const CACHE_FILE: &str = "rust-catalog.json";
@@ -73,7 +91,7 @@ pub struct Build {
     pub os: String,
     /// `x86_64`.
     pub arch: String,
-    /// `https://github.com/Mates-Labs/litoral-rust-client/releases/download/...`; `file:///...` only in development.
+    /// `https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v<tag>/<file>.zip`; `file:///...` only in development.
     pub url: String,
     /// 64 hex characters.
     pub sha256: String,
@@ -184,11 +202,51 @@ impl Policy {
                     && parsed.port().is_none()
                     && parsed.query().is_none()
                     && parsed.fragment().is_none();
-                clean && self.artifact_prefixes.iter().any(|p| parsed.as_str().starts_with(p.as_str()))
+                clean
+                    && self.artifact_prefixes.iter().any(|p| {
+                        // After the prefix only `<rest of the tag>/<file>`: no deeper path, no escapes.
+                        parsed.as_str().strip_prefix(p.as_str()).is_some_and(|rest| {
+                            let mut parts = rest.split('/');
+                            let (tag, file, more) = (parts.next(), parts.next(), parts.next());
+                            tag.is_some_and(|x| !x.is_empty()) && file.is_some_and(|f| !f.is_empty()) && more.is_none() && !rest.contains(['%', '\\'])
+                        })
+                    })
             }
             _ => false,
         }
     }
+}
+
+/// A redirect during an artifact download may only go to GitHub's own hosts, over https.
+pub fn redirect_allowed(url: &reqwest::Url, hosts: &[&str], https_only: bool) -> bool {
+    (url.scheme() == "https" || (!https_only && url.scheme() == "http"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|h| hosts.iter().any(|a| h.eq_ignore_ascii_case(a)))
+}
+
+/// The HTTP client for downloading the client zip: same timeouts as the launcher's, but redirects are followed
+/// only to [`REDIRECT_HOSTS`] (at most [`MAX_REDIRECTS`] hops), never to another host or to plain http.
+pub fn artifact_client() -> Result<reqwest::Client> {
+    artifact_client_for(REDIRECT_HOSTS, true)
+}
+
+pub(crate) fn artifact_client_for(hosts: &'static [&'static str], https_only: bool) -> Result<reqwest::Client> {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if redirect_allowed(attempt.url(), hosts, https_only) {
+            attempt.follow()
+        } else {
+            attempt.error("redirect to a host that is not allowed")
+        }
+    });
+    Ok(reqwest::Client::builder()
+        .user_agent(format!("{}/{}", crate::launch::LAUNCHER_NAME, crate::launch::LAUNCHER_VERSION))
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .redirect(policy)
+        .build()?)
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -430,14 +488,14 @@ mod tests {
     use crate::mock::{self, Req, Resp};
 
     const HASH: &str = "7a33e8127cec15b41c4f1a3e881bf1e1e83b4c2fcff1a8f14325c7ba0efb1776";
-    const GOOD_URL: &str = "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/litoral-rust-client-windows-x64.zip";
+    const GOOD_URL: &str = "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/litoral-rust-client-windows-x64.zip";
 
     fn catalog_json(url: &str, hash: &str, tag: &str) -> serde_json::Value {
         serde_json::json!({
             "schema": 1, "updated": "2026-12-24",
             "clients": [{
                 "id": "litoral-rust-client", "name": "Litoral Rust Client", "license": "GPL-3.0-or-later",
-                "homepage": "https://github.com/Mates-Labs/litoral-rust-client", "tag": tag, "stability": "experimental",
+                "homepage": "https://github.com/PedroRouge/litoral-launcher", "tag": tag, "stability": "experimental",
                 "builds": [{ "os": "windows", "arch": "x86_64", "url": url, "sha256": hash, "size": 1000, "exe": "litoral-rust-client.exe" }],
                 "versions": [{ "mc": "26.3", "support": "native" }, { "mc": "1.21.1", "support": "untested" }]
             }]
@@ -477,21 +535,141 @@ mod tests {
 
     #[test]
     fn addresses_outside_the_allowlist_are_dropped() {
+        let ok = "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1";
         for url in [
-            "https://evil.example/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
-            "https://github.com/PommeMC/Client/releases/download/v1/a.zip",
-            "https://github.com.evil.example/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
-            "http://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
-            "https://github.com@evil.example/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
-            "https://github.com/Mates-Labs/litoral-rust-client/releases/download/../../../../evil/a.zip",
-            "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip?x=1",
-            "ftp://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
+            // the old repository and other owners / repositories
+            "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/a.zip",
+            "https://github.com/Mates-Labs/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://github.com/PedroRouge/other-repo/releases/download/rust-client-v1/a.zip",
+            "https://github.com/PommeMC/Client/releases/download/rust-client-v1/a.zip",
+            // other hosts that look like GitHub
+            "https://evil.example/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://github.com.evil.example/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://github.com@evil.example/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://objects.githubusercontent.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            // a tag of another family: the launcher's own releases, or any other tag
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/v0.1.38/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/v1/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/Rust-Client-v1/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/latest/download/a.zip",
+            // shape of the rest of the path
+            &format!("{ok}/sub/a.zip"),
+            &format!("{ok}/"),
+            &format!("{ok}"),
+            &format!("{ok}/a%2Fb.zip"),
+            &format!("{ok}%2F..%2Fv1/a.zip"),
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/../../../../evil/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v/../v0.1.38/a.zip",
+            // scheme, port, query, fragment
+            "http://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "ftp://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://github.com:444/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip?x=1",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/a.zip#x",
             "not a url",
         ] {
             let (n, issues) = builds_of(catalog_json(url, HASH, "v1"), &release());
             assert_eq!(n, 0, "{url}");
             assert!(issues[0].contains("not allowed"), "{issues:?}");
         }
+    }
+
+    #[test]
+    fn the_client_release_address_is_accepted() {
+        for url in [
+            GOOD_URL,
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.1/litoral-rust-client-0.2.16-litoral.1-windows-x64.zip",
+            "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.12/c.zip",
+        ] {
+            let (n, issues) = builds_of(catalog_json(url, HASH, "v1"), &release());
+            assert_eq!((n, issues.len()), (1, 0), "{url}: {issues:?}");
+        }
+    }
+
+    #[test]
+    fn the_embedded_catalog_is_valid_and_its_address_matches_its_tag() {
+        let e = embedded(&release()).expect("embedded");
+        assert!(e.issues.is_empty(), "{:?}", e.issues);
+        let client = &e.catalog.clients[0];
+        // `builds: []` is allowed while nothing is published; once there is one, it must be the real one.
+        for b in &client.builds {
+            assert!(release().url_allowed(&b.url), "{}", b.url);
+            assert!(b.url.starts_with(&format!(
+                "https://github.com/{RELEASES_REPO}/releases/download/rust-client-{}/",
+                client.tag
+            )), "tag {} vs {}", client.tag, b.url);
+            assert!(b.url.starts_with(&format!("https://github.com/{RELEASES_REPO}/releases/download/{RELEASE_TAG_PREFIX}")));
+            assert_eq!(b.sha256.len(), 64);
+            assert!(b.size > 1_000_000 && b.size < MAX_ARTIFACT_BYTES, "size {}", b.size);
+            assert_eq!(b.exe, "litoral-rust-client/litoral-rust-client.exe");
+        }
+        assert!(!client.builds.is_empty(), "the beta ships with its Windows build");
+    }
+
+    #[test]
+    fn redirects_only_go_to_github_hosts_over_https() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        for ok in [
+            "https://github.com/x",
+            "https://objects.githubusercontent.com/github-production-release-asset/1?X-Amz=1",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1?sp=r",
+            "https://GitHub.com/x",
+        ] {
+            assert!(redirect_allowed(&u(ok), REDIRECT_HOSTS, true), "{ok}");
+        }
+        for bad in [
+            "http://github.com/x",
+            "https://evil.example/x",
+            "https://github.com.evil.example/x",
+            "https://evilgithubusercontent.com/x",
+            "https://x.objects.githubusercontent.com/x",
+            "https://user@github.com/x",
+            "https://raw.githubusercontent.com/x",
+            "file:///C:/x.zip",
+            "ftp://github.com/x",
+        ] {
+            assert!(!redirect_allowed(&u(bad), REDIRECT_HOSTS, true), "{bad}");
+        }
+    }
+
+    static TEST_HOSTS: &[&str] = &["127.0.0.1"];
+
+    #[tokio::test]
+    async fn the_download_follows_an_allowed_redirect_and_refuses_another_host() {
+        use crate::download::{Downloader, Tracker};
+        let bytes = b"zip bytes".to_vec();
+        let body = bytes.clone();
+        let server = mock::start(move |r: &Req| match r.path.as_str() {
+            "/asset" => Resp::status(302).with_header("Location", "/stored/file.zip"),
+            "/stored/file.zip" => Resp::bytes(body.clone()),
+            "/evil" => {
+                let host = r.header("host").unwrap_or("127.0.0.1:1").replace("127.0.0.1", "localhost");
+                Resp::status(302).with_header("Location", &format!("http://{host}/stored/file.zip"))
+            }
+            "/loop" => Resp::status(302).with_header("Location", "/loop"),
+            _ => Resp::status(404),
+        })
+        .await;
+        let dir = std::env::temp_dir().join(format!("ll-redirect-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sha = {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(&bytes))
+        };
+        let strict = Downloader::new(reqwest::Client::new()).with_client(artifact_client_for(TEST_HOSTS, false).unwrap());
+        let t = Tracker::new("download", None);
+        let dest = dir.join("ok.zip");
+        strict.download_sha256(&format!("{}/asset", server.base), &dest, &sha, bytes.len() as u64, 1 << 20, &t).await.expect("allowed redirect");
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+        for bad in ["/evil", "/loop"] {
+            let dest = dir.join(format!("bad{}.zip", bad.len()));
+            let t = Tracker::new("download", None);
+            let r = strict.download_sha256(&format!("{}{bad}", server.base), &dest, &sha, bytes.len() as u64, 1 << 20, &t).await;
+            assert!(r.is_err(), "{bad} must not be followed");
+            assert!(!dest.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

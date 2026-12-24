@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn the_build_of_this_computer_brings_its_hash_and_origin() {
         let (os, arch) = launcher_core::rust_client::install::host();
-        let url = "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/c.zip";
+        let url = "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/c.zip";
         let sha = "ab".repeat(32);
         let b = format!(r#"{{"os":"{os}","arch":"{arch}","url":"{url}","sha256":"{sha}","size":10,"exe":"c.exe"}}"#);
         let i = info(&client(&b));

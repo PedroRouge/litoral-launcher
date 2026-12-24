@@ -1,0 +1,52 @@
+From 0bc16d3b5693c39a3a797d4802a854ad157f3849 Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 17:55:30 -0300
+Subject: [PATCH 9/9] Exit code 4 when no Vulkan renderer can be created
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/app/mod.rs | 1 +
+ pomme-client/src/lib.rs     | 8 ++++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/pomme-client/src/app/mod.rs b/pomme-client/src/app/mod.rs
+index c23c75d..799babf 100644
+--- a/pomme-client/src/app/mod.rs
++++ b/pomme-client/src/app/mod.rs
+@@ -686,6 +686,7 @@ fn create_window(
+ /// renderer there's no window to say it in.
+ pub(crate) fn report_renderer_failure(error: &dyn std::fmt::Display) {
+     tracing::error!("Failed to create renderer: {error}");
++    crate::RENDERER_FAILED.store(true, std::sync::atomic::Ordering::Release);
+     show_error_dialog(&format!(
+         "Pomme couldn't start its renderer:\n{error}\n\n\
+          Pomme needs a graphics card and driver with Vulkan 1.2 support. On \
+diff --git a/pomme-client/src/lib.rs b/pomme-client/src/lib.rs
+index 57a90a7..8bd4096 100644
+--- a/pomme-client/src/lib.rs
++++ b/pomme-client/src/lib.rs
+@@ -6,6 +6,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+ 
+ /// Set once the event loop has ended and the process is about to exit; lets
+ /// teardown skip work whose only effect is to crash inside the GPU driver.
++/// Exit code when no usable Vulkan GPU or driver was found.
++pub const EXIT_NO_RENDERER: i32 = 4;
++pub(crate) static RENDERER_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ pub(crate) static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ mod account;
+@@ -356,6 +359,11 @@ pub fn run(mut args: LaunchArgs, platform: Platform) {
+     // kept; then waited for, the window already gone.
+     drop(app);
+     crate::renderer::distant::worker::wait_for_stopped(std::time::Duration::from_secs(30));
++    let code = if RENDERER_FAILED.load(std::sync::atomic::Ordering::Acquire) {
++        Some(EXIT_NO_RENDERER)
++    } else {
++        code
++    };
+     drop(_guard);
+     #[cfg(windows)]
+     exit_now(code.unwrap_or(0));
+-- 
+2.56.0.windows.4
+

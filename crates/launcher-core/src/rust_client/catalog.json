@@ -6,13 +6,22 @@
       "id": "litoral-rust-client",
       "name": "Litoral Rust Client",
       "license": "GPL-3.0-or-later",
-      "homepage": "https://github.com/Mates-Labs/litoral-rust-client",
-      "sourceUrl": "https://github.com/Mates-Labs/litoral-rust-client",
+      "homepage": "https://github.com/PedroRouge/litoral-launcher",
+      "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.1/rust-client",
       "basedOn": "Pomme (PommeMC/Client)",
-      "tag": "unpublished",
+      "tag": "v0.2.16-litoral.1",
       "stability": "experimental",
       "needsLitoralAccount": true,
-      "builds": [],
+      "builds": [
+        {
+          "os": "windows",
+          "arch": "x86_64",
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.1/litoral-rust-client-0.2.16-litoral.1-windows-x64.zip",
+          "sha256": "c826dfe88cb59da6d3e65daa7d50406453150b00063f5d4ca130366576b80603",
+          "size": 34511074,
+          "exe": "litoral-rust-client/litoral-rust-client.exe"
+        }
+      ],
       "versions": [
         { "mc": "26.3", "support": "native" },
         { "mc": "26.2", "support": "translated" },

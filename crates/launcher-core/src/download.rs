@@ -139,6 +139,12 @@ impl Downloader {
         self
     }
 
+    /// Same downloader (control, resume folder) over another HTTP client, e.g. one with a stricter redirect policy.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     pub fn with_control(mut self, control: Control) -> Self {
         self.control = control;
         self

@@ -234,7 +234,9 @@ async fn fetch(downloader: &Downloader, build: &Build, dest: &Path, tx: &Option<
         copy_local(&src, dest, &build.sha256, max, tx).await
     } else {
         let tracker = Tracker::new(Phase::Download.as_str(), tx.clone());
-        downloader.download_sha256(&build.url, dest, &build.sha256, build.size, max, &tracker).await
+        // The zip may only be redirected inside GitHub (release asset storage), over https.
+        let strict = downloader.clone().with_client(super::catalog::artifact_client()?);
+        strict.download_sha256(&build.url, dest, &build.sha256, build.size, max, &tracker).await
     };
     hashed.map_err(|e| match e {
         Error::HashMismatch { expected, actual, .. } => Error::rust(
@@ -396,7 +398,7 @@ mod tests {
     fn client_with(url: &str, bytes: &[u8], tag: &str) -> Client {
         serde_json::from_value(serde_json::json!({
             "id": "litoral-rust-client", "name": "Litoral Rust Client", "license": "GPL-3.0-or-later",
-            "homepage": "https://github.com/Mates-Labs/litoral-rust-client", "tag": tag, "stability": "experimental",
+            "homepage": "https://github.com/PedroRouge/litoral-launcher", "tag": tag, "stability": "experimental",
             "builds": [{ "os": "windows", "arch": "x86_64", "url": url, "sha256": sha(bytes), "size": bytes.len(), "exe": "client.exe" }],
             "versions": [{ "mc": "26.3", "support": "native" }]
         }))

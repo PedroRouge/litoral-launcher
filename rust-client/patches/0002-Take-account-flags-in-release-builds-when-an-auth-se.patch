@@ -1,0 +1,95 @@
+From 7390b30179faf5f7a1647fb0a678fef7c29ec5ea Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 12:45:50 -0300
+Subject: [PATCH 2/9] Take account flags in release builds when an auth server
+ is set
+
+---
+ pomme-client/src/lib.rs  |  8 +++++++-
+ pomme-client/src/user.rs | 22 +++++++++++++++++++++-
+ 2 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/pomme-client/src/lib.rs b/pomme-client/src/lib.rs
+index 60743c9..6954126 100644
+--- a/pomme-client/src/lib.rs
++++ b/pomme-client/src/lib.rs
+@@ -118,8 +118,13 @@ pub fn run(args: LaunchArgs, platform: Platform) {
+         });
+     }
+ 
++    if let Err(e) = net::auth_server::init(args.auth_server.as_deref()) {
++        eprintln!("{e}");
++        std::process::exit(2);
++    }
+     update::clean_up();
+-    let check_for_update = update::enabled(&args);
++    // A Litoral build is updated by its launcher, never by Pomme's own channel.
++    let check_for_update = update::enabled(&args) && !net::auth_server::is_active();
+     std::thread::spawn(pomme_item::defaults::prewarm);
+ 
+     // Bare launches take the newest joinable version, skipping any staged one.
+@@ -207,6 +212,7 @@ pub fn run(args: LaunchArgs, platform: Platform) {
+         args.access_token,
+         cfg!(not(debug_assertions)),
+         cfg!(mobile),
++        net::auth_server::is_active(),
+     );
+ 
+     // A harness script stays off the user's Discord profile, and phones have
+diff --git a/pomme-client/src/user.rs b/pomme-client/src/user.rs
+index 8e3f757..81c098f 100644
+--- a/pomme-client/src/user.rs
++++ b/pomme-client/src/user.rs
+@@ -35,13 +35,21 @@ impl UserData {
+     /// restores the stored account or signs in. A dev build takes them, to
+     /// play offline; without any, a phone signs in and a desktop plays
+     /// offline, never reading the keychain unasked.
++    ///
++    /// Litoral patch: with an `auth_server` the flags belong to that account
++    /// server, so even a release build takes them and never asks for a
++    /// Microsoft account.
+     pub fn for_launch(
+         username: Option<String>,
+         uuid: Option<String>,
+         access_token: Option<String>,
+         release: bool,
+         mobile: bool,
++        auth_server: bool,
+     ) -> (Self, bool) {
++        if auth_server {
++            return (Self::from_args(username, uuid, access_token), false);
++        }
+         if release {
+             return (Self::from_args(None, None, None), true);
+         }
+@@ -92,6 +100,7 @@ mod tests {
+                 Some("token".to_owned()),
+                 release,
+                 mobile,
++                false,
+             )
+         };
+         for mobile in [false, true] {
+@@ -103,7 +112,18 @@ mod tests {
+             assert!(!required);
+             assert_eq!(user.access_token.as_deref(), Some("token"));
+         }
+-        let bare = |mobile| UserData::for_launch(None, None, None, false, mobile).1;
++        let (user, required) = UserData::for_launch(
++            Some("Steve".to_owned()),
++            Some("5627dd98-e6be-3c21-b8a8-e92344183641".to_owned()),
++            Some("token".to_owned()),
++            true,
++            false,
++            true,
++        );
++        assert!(!required, "an auth server replaces the Microsoft sign-in");
++        assert_eq!(user.access_token.as_deref(), Some("token"));
++        assert!(user.has_profile);
++        let bare = |mobile| UserData::for_launch(None, None, None, false, mobile, false).1;
+         assert!(!bare(false), "a desktop dev build plays offline");
+         assert!(bare(true), "a phone dev build signs in");
+     }
+-- 
+2.56.0.windows.4
+

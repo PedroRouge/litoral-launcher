@@ -33,15 +33,15 @@ failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`c
     "id": "litoral-rust-client",
     "name": "Litoral Rust Client",
     "license": "GPL-3.0-or-later",
-    "homepage": "https://github.com/Mates-Labs/litoral-rust-client",
-    "sourceUrl": "https://github.com/Mates-Labs/litoral-rust-client",
+    "homepage": "https://github.com/PedroRouge/litoral-launcher",
+    "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.1/rust-client",
     "basedOn": "Pomme (PommeMC/Client)",
     "tag": "v0.2.16-litoral.1",
     "stability": "experimental | beta",
     "needsLitoralAccount": true,
     "builds": [{
       "os": "windows | linux", "arch": "x86_64",
-      "url": "https://github.com/Mates-Labs/litoral-rust-client/releases/download/<tag>/<file>.zip",
+      "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-<tag>/<file>.zip",
       "sha256": "<64 hex>", "size": 36000000, "exe": "litoral-rust-client/litoral-rust-client.exe"
     }],
     "versions": [
@@ -55,17 +55,28 @@ failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`c
 `exe` is the path of the program inside the zip, from the zip root: the fork's zip keeps everything in a
 `litoral-rust-client/` folder, so it is `litoral-rust-client/litoral-rust-client.exe`.
 
-`builds: []` = nothing published yet (status `unavailable`). An example for development is in
-`tests/fixtures/catalog-dev.json`.
+`builds: []` = nothing published yet (status `unavailable`). The embedded catalog carries the real build of the beta
+(tag, URL, hash and size of the published zip); `scripts/rust-client-release.mjs` rewrites it when a new client is
+published (see `docs/RUST_CLIENT_RELEASE.md`). An example for development is in `tests/fixtures/catalog-dev.json`.
+The remote copy is `catalog.json` of `main` (`DEFAULT_REMOTE`); it goes through the same checks.
 
 Validation (a bad client is dropped and logged, a bad catalog is refused with `rust_catalog_invalid`):
 id `[a-z0-9-]`, 64-hex sha256, size > 0 and under 600 MiB, exe a relative path without `..`, versions
 unique and well formed, and every build URL must be
 
-* https and start with `https://github.com/Mates-Labs/litoral-rust-client/releases/download/` (no
-  user, port, query or fragment), or
+* https and start with `https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v`
+  followed by exactly `<rest of the tag>/<file>` (no deeper path, no `%`, no user, port, query or fragment):
+  an asset of a **pre-release** of the launcher's own repository whose tag is `rust-client-v...` (independent of
+  the launcher's `vX.Y.Z` tags, never `latest`, so the updater never sees it), or
 * `file:///...` only when `cfg!(debug_assertions)` **or** `LITORAL_RUST_CATALOG` is set. A release build
   without that variable never reads a local file.
+
+## Download redirects
+
+GitHub answers `releases/download/...` with a redirect to its asset storage. The zip is fetched with a client of
+its own (`catalog::artifact_client`) that follows at most 5 redirects, only over https and only to `github.com`,
+`objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `github-releases.githubusercontent.com`
+(`REDIRECT_HOSTS`); any other host stops the transfer. The SHA-256 of the catalog still decides what is placed.
 
 ## Install
 
