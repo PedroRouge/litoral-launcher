@@ -48,6 +48,8 @@ export function CommunityScreen() {
   const [wanted, setWanted] = useState<Last>(loadLast);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const { voice } = useCall();
+  /** A channel just deleted: its buttons are still on screen until the community is read again. */
+  const [deleted, setDeleted] = useState<{ id: number; voice: boolean } | null>(null);
   const [members, setMembers] = useState(() => window.innerWidth >= ROOMY);
   const [sentTick, setSentTick] = useState(0);
   const uploads = useUploads(() => setSentTick((n) => n + 1));
@@ -67,6 +69,13 @@ export function CommunityScreen() {
   useEffect(() => clearAttachments, []);
   // Entering or leaving a voice channel changes who is listed under it.
   useEffect(() => { refresh(); }, [voice.id, refresh]);
+  // Once it is gone, the focus goes to a neighbour that stays (or to "add voice channel").
+  useEffect(() => {
+    if (!deleted || !detail) return;
+    if ((deleted.voice ? (detail.voice ?? []) : detail.channels).some((c) => c.id === deleted.id)) return;
+    setDeleted(null);
+    document.querySelector<HTMLElement>(deleted.voice ? ".comm-voice .comm-channel, .comm-add-voice" : '.comm-channel[data-on="true"]')?.focus();
+  }, [deleted, detail]);
   // Expelled or deleted by its owner: the inbox says what is left.
   useEffect(() => { if (error?.code === "not_found") refreshUnread(); }, [error, refreshUnread]);
 
@@ -142,8 +151,8 @@ export function CommunityScreen() {
       {dialog === "community" && detail && <CommunityDialog detail={detail} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "newChannel" && detail && <ChannelDialog community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
       {dialog === "newVoice" && detail && <ChannelDialog voice community={detail.id} onClose={() => setDialog(null)} onChanged={changed} />}
-      {editedVoice && detail && <ChannelDialog voice community={detail.id} channel={editedVoice} onClose={() => setDialog(null)} onChanged={changed} />}
-      {dialog === "editChannel" && detail && channel && <ChannelDialog community={detail.id} channel={channel} last={detail.channels.length === 1} onClose={() => setDialog(null)} onChanged={changed} />}
+      {editedVoice && detail && <ChannelDialog voice community={detail.id} channel={editedVoice} onClose={() => setDialog(null)} onChanged={changed} onDeleted={(id) => setDeleted({ id, voice: true })} />}
+      {dialog === "editChannel" && detail && channel && <ChannelDialog community={detail.id} channel={channel} last={detail.channels.length === 1} onClose={() => setDialog(null)} onChanged={changed} onDeleted={(id) => setDeleted({ id, voice: false })} />}
     </main>
   );
 }

@@ -94,7 +94,7 @@ export function VoiceList({ detail, onDialog }: { detail: CommunityDetail; onDia
         })}
         {detail.owner && (
           <li>
-            <button type="button" className="comm-channel comm-add" onClick={() => onDialog("newVoice")}>
+            <button type="button" className="comm-channel comm-add comm-add-voice" onClick={() => onDialog("newVoice")}>
               <PlusIcon width={13} height={13} />
               <span>{t("Add voice channel", "Agregar canal de voz")}</span>
             </button>

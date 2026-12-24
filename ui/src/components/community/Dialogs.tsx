@@ -91,7 +91,7 @@ export function NewCommunityDialog({ onClose, onChanged }: { onClose: () => void
 }
 
 /** A new channel, or the name and deletion of an existing one. */
-export function ChannelDialog({ community, channel, last, voice = false, onClose, onChanged }: { community: number; channel?: { id: number; name: string }; last?: boolean; voice?: boolean; onClose: () => void; onChanged: Changed }) {
+export function ChannelDialog({ community, channel, last, voice = false, onClose, onChanged, onDeleted }: { community: number; channel?: { id: number; name: string }; last?: boolean; voice?: boolean; onClose: () => void; onChanged: Changed; onDeleted?: (id: number) => void }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { busy, error, run, clear } = useAction();
@@ -124,10 +124,8 @@ export function ChannelDialog({ community, channel, last, voice = false, onClose
         onClose={() => setRemoving(false)}
         onDone={() => {
           onClose();
+          onDeleted?.(channel.id);
           onChanged(voice ? undefined : { community });
-          // The button that opened this goes away with the channel.
-          const next = voice ? '.comm-channel[data-on="true"]' : ".comm-group[data-open] .comm-name";
-          window.setTimeout(() => document.querySelector<HTMLElement>(next)?.focus(), 0);
         }}
       />
     );
