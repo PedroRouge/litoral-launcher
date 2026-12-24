@@ -74,12 +74,15 @@ function Shell() {
           </Suspense>
         </main>
       </div>}
-      <UpdateNotice />
-      {toast && (
-        <div className="toast glass" data-tone={toast.tone} data-lift={noticeVisible || undefined} role={toast.tone === "err" ? "alert" : "status"}>
-          {toast.text}
-        </div>
-      )}
+      {/* One column, so a toast and the update card never cover each other. */}
+      <div className="corner">
+        {toast && (
+          <div className="toast glass" data-tone={toast.tone} role={toast.tone === "err" ? "alert" : "status"}>
+            {toast.text}
+          </div>
+        )}
+        <UpdateNotice />
+      </div>
     </div>
   );
 }

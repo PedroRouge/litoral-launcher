@@ -523,7 +523,11 @@ function ConsolePanel({ s, onAddress, onError }: { s: ServerInfo; onAddress: (a:
         }}
       >
         {lines.length === 0 ? (
-          <p className="log-empty">{t("No output yet. Start the server to see its console.", "Todavía no hay salida. Iniciá el servidor para ver su consola.")}</p>
+          <p className="log-empty">{s.consoleLost
+              ? t("The server is on, but its console was lost.", "El servidor está encendido, pero se perdió su consola.")
+              : s.status === "stopped"
+              ? t("No output yet. Start the server to see its console.", "Todavía no hay salida. Iniciá el servidor para ver su consola.")
+              : t("The server is on. Nothing in the console yet.", "El servidor está encendido. Todavía no hay mensajes en la consola.")}</p>
         ) : (
           lines.map((l, i) => (
             <p key={i} className="log-line" data-level={l.level}>

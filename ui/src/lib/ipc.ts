@@ -382,9 +382,9 @@ let mockFriends: FriendsState = {
   outgoing: [{ id: 42, username: "Mateo", createdAt: Math.floor(Date.now() / 1000) - 3600 }],
 };
 
-/** Browser review: `sessionStorage.mockServer = "resumed" | "lost"` starts with a server that kept running. */
+/** Browser review: `sessionStorage.mockKeeper = "resumed" | "lost"` starts with a server that kept running. */
 function seedMockServers(): ServerInfo[] {
-  const seed = import.meta.env.DEV && typeof window !== "undefined" ? window.sessionStorage.getItem("mockServer") : null;
+  const seed = import.meta.env.DEV && typeof window !== "undefined" ? window.sessionStorage.getItem("mockKeeper") : null;
   if (seed !== "resumed" && seed !== "lost") return [];
   return [{ id: "srv-kept", name: "Amigos", mcVersion: "1.21.1", ramMb: 4096, port: 25565, litoralOnly: true, maxPlayers: 20, status: "running", address: null, backupHours: 3, loader: "vanilla", skippedMods: [], sourceInstanceId: null, pendingMods: [], autoRestart: true, resumed: true, consoleLost: seed === "lost" }];
 }
@@ -675,7 +675,10 @@ const mockBackend = {
       if (s.autoRestart) setTimeout(() => s.status === "restarting" && set("running"), 4000);
     }
   },
-  serverLogs: async (_id: string): Promise<ServerLog[]> => [],
+  serverLogs: async (id: string): Promise<ServerLog[]> =>
+    mockServers.some((x) => x.id === id && x.resumed && !x.consoleLost && x.status === "running")
+      ? [{ serverId: id, line: "[Server thread/INFO]: Done (8.2s)! For help, type \"help\"", level: "info", ts: Date.now() }]
+      : [],
   serverShare: async (id: string): Promise<string> => {
     mockRejectedKey();
     const s = mockServers.find((x) => x.id === id);
