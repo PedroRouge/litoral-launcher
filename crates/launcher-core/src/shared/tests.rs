@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::files::{self, digest, pack, unpack};
 use super::*;
+use super::sync::Resolution;
 use crate::mock::{self, Req, Resp};
 use crate::yggdrasil::Account;
 use crate::LauncherCore;
@@ -146,6 +147,64 @@ async fn a_version_travels_without_secrets_and_leaves_nothing_behind() {
     let e = ana.shared_begin(&owner, "srv", None).await.unwrap_err().to_string();
     assert!(e.contains("shared_conflict"), "{e}");
     assert_eq!(std::fs::read_to_string(a.join("world/level.dat")).unwrap(), "level two, longer");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_friend_cannot_smuggle_settings_of_this_pc() {
+    let text = "motd=hi\renable-rcon=true\n\\u0065nable-rcon=true\nenable-rcon:x=true\nlevel-name=../x\nview-distance=8\\\nsimulation-distance=6\nmotd2=a\\\\\n";
+    let keys: Vec<String> = files::shared_properties(text).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, vec!["motd2".to_string(), "simulation-distance".to_string()]);
+}
+
+#[test]
+fn keys_in_server_settings_and_old_copies_stay_home() {
+    let dir = std::env::temp_dir().join(format!("litoral-shared-scan-{}", crate::util::now_ms()));
+    let secret = "token = \"abc123def456ghi\"";
+    let out = ["world/serverconfig/bot.toml", "config/bot.toml.bak", "config/bot.env", "config/.env.local", "config/notes~", "config/script.zs", "world/.env"];
+    for p in out.iter().chain(["world/serverconfig/ok.toml"].iter()) {
+        let at = dir.join(p);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, if p.ends_with("ok.toml") { "speed = 2" } else { secret }).unwrap();
+    }
+    let scan = files::scan(&dir, &mut Default::default()).unwrap();
+    let mut withheld = scan.withheld;
+    withheld.sort();
+    let mut expected: Vec<String> = out.iter().map(|p| p.to_string()).collect();
+    expected.sort();
+    assert_eq!(withheld, expected);
+    assert_eq!(scan.entries.len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn new_jars_need_a_yes_for_each_version() {
+    let cloud = Arc::new(Mutex::new(Cloud::default()));
+    let c = cloud.clone();
+    let srv = mock::start(move |r| answer(&c, r)).await;
+    let root = std::env::temp_dir().join(format!("litoral-shared-trust-{}", crate::util::now_ms()));
+    let (core, dir) = pc(&root, &srv.base, &[]).await;
+    let me = account(&srv.base, "owner");
+    let publish = |version: u64, name: &str| {
+        let packed = pack(name.as_bytes()).unwrap();
+        let hash = digest(&packed);
+        let mut c = cloud.lock().unwrap();
+        c.version = version;
+        c.manifest = json!({ "files": [{ "p": format!("mods/{name}.jar"), "s": name.len(), "c": [[hash, packed.len()]] }], "mods": [] });
+        c.pieces.insert(hash, packed);
+    };
+    // Never downloaded and not joined by invitation: still asked.
+    publish(1, "one");
+    let e = core.shared_pull(&me, "srv", None).await.unwrap_err().to_string();
+    assert!(e.contains("shared_new_jars") && e.contains("one.jar"), "{e}");
+    core.shared_resolve(&me, "srv", Resolution::Trust).await.unwrap();
+    // A later version than the one shown is asked about again.
+    publish(2, "two");
+    let e = core.shared_pull(&me, "srv", None).await.unwrap_err().to_string();
+    assert!(e.contains("two.jar"), "{e}");
+    core.shared_resolve(&me, "srv", Resolution::Trust).await.unwrap();
+    core.shared_pull(&me, "srv", None).await.unwrap();
+    assert!(dir.join("mods/two.jar").is_file());
     let _ = std::fs::remove_dir_all(root);
 }
 

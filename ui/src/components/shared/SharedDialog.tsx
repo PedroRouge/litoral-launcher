@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import { sharedError } from "../../lib/sharedText";
@@ -24,6 +24,9 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
   const [friend, setFriend] = useState("");
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [removing, setRemoving] = useState("");
+  /** Holds the focus while the pressed button is disabled or gone, so it never leaves the dialog. */
+  const statusRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const shared = list?.items.find((i) => i.id === s.sharedId) ?? null;
@@ -34,7 +37,6 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
       const [l, f] = await Promise.all([ipc.sharedList(), ipc.friendsList()]);
       setList(l);
       setFriends(f?.friends ?? null);
-      setError("");
     } catch (e) {
       setError(sharedError(language, e).message);
     }
@@ -52,6 +54,7 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
   }, [s.id, s.sharedId, stopped, language]);
 
   const run = async (work: () => Promise<SharedTransfer | void>, after: (r: SharedTransfer | void) => string) => {
+    statusRef.current?.focus();
     setBusy(true);
     setError("");
     setNote("");
@@ -68,8 +71,9 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
   };
   const sent = (r: SharedTransfer | void) => {
     if (!r) return t("Done.", "Listo.");
+    const size = mb(r.bytes);
     const manual = r.manualMods.length ? ` ${t("Download by hand:", "Descargá a mano:")} ${r.manualMods.join(", ")}.` : "";
-    return (r.files === 0 ? t("Everything is already up to date.", "Ya está todo al día.") : t(`Done: ${mb(r.bytes)} transferred.`, `Listo: se transfirieron ${mb(r.bytes)}.`)) + manual;
+    return (r.files === 0 ? t("Everything is already up to date.", "Ya está todo al día.") : (r.downloaded ? t(`Received ${size} from your friend.`, `Recibiste ${size} de tu amigo.`) : t(`Sent ${size} to your friends.`, `Enviaste ${size} a tus amigos.`))) + manual;
   };
 
   const invitable = (friends ?? []).filter((f) => !shared?.members.some((m) => m.username === f.username));
@@ -118,11 +122,15 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
                   <strong>{m.username}</strong>{m.me && ` (${t("you", "vos")})`}
                   <small className="field-hint">{t(...STATE[m.state])}</small>
                 </span>
-                {shared.mine && !m.me && (
-                  <Button disabled={busy} onClick={() => void run(() => ipc.sharedRemoveMember(shared.id, m.username), () => t(`${m.username} no longer has access.`, `${m.username} ya no tiene acceso.`))}>
-                    {t("Remove access", "Quitar acceso")}
-                  </Button>
-                )}
+                {shared.mine && !m.me && (removing !== m.username ? (
+                  <Button disabled={busy} onClick={() => setRemoving(m.username)}>{t("Remove access", "Quitar acceso")}</Button>
+                ) : (
+                  <span className="shared-row" role="group" aria-label={t(`Remove ${m.username}?`, `¿Quitar a ${m.username}?`)}>
+                    <span>{t(`Remove ${m.username}?`, `¿Quitar a ${m.username}?`)}</span>
+                    <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setRemoving(""); }}>{t("Cancel", "Cancelar")}</Button>
+                    <Button variant="danger" disabled={busy} onClick={() => { setRemoving(""); void run(() => ipc.sharedRemoveMember(shared.id, m.username), () => t(`${m.username} no longer has access.`, `${m.username} ya no tiene acceso.`)); }}>{t("Remove", "Quitar")}</Button>
+                  </span>
+                ))}
               </li>
             ))}
           </ul>
@@ -142,9 +150,11 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
         !s.sharedId && <p>{t("Add a friend first, in the Friends section.", "Primero agregá un amigo, en la sección Amigos.")}</p>
       ))}
 
-      {busy && <TransferStatus id={s.id} fallback={t("Working", "Trabajando")} />}
-      {note && <p role="status">{note}</p>}
-      {error && <p className="form-err" role="alert">{error}</p>}
+      <div className="shared-status" ref={statusRef} tabIndex={-1}>
+        {busy && <TransferStatus id={s.id} fallback={t("Working", "Trabajando")} />}
+        {note && <p role="status">{note}</p>}
+        {error && <p className="form-err" role="alert">{error}</p>}
+      </div>
 
       {s.sharedId && stopped && (
         <div className="shared-row">
@@ -155,7 +165,7 @@ export default function SharedDialog({ s, onClose, onChanged }: { s: ServerInfo;
             <>
               <span>{t("Everyone keeps their local copy, but they stop syncing.", "Cada uno conserva su copia local, pero dejan de sincronizarse.")}</span>
               <Button variant="danger" disabled={busy} onClick={() => void run(() => ipc.sharedStop(s.id), () => t("No longer shared.", "Ya no está compartido.")).then(onClose)}>{t("Confirm", "Confirmar")}</Button>
-              <Button disabled={busy} onClick={() => setStopping(false)}>{t("Cancel", "Cancelar")}</Button>
+              <Button autoFocus disabled={busy} onClick={() => { statusRef.current?.focus(); setStopping(false); }}>{t("Cancel", "Cancelar")}</Button>
             </>
           )}
         </div>

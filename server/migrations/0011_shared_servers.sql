@@ -37,13 +37,17 @@ CREATE TABLE shared_chunks (
   hash       TEXT NOT NULL,
   size       INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
+  -- 0 while the space is reserved and the bytes are still going up.
+  ready      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (shared_id, hash)
 );
 CREATE INDEX shared_chunks_age ON shared_chunks(created_at);
 
 CREATE TABLE shared_egress (
-  month TEXT PRIMARY KEY,
-  bytes INTEGER NOT NULL
+  month   TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  bytes   INTEGER NOT NULL,
+  PRIMARY KEY (month, user_id)
 );
 
 ALTER TABLE messages ADD COLUMN shared_id TEXT;

@@ -754,6 +754,9 @@ button.pcard:active { transform: scale(0.985); }
 .srv[data-active] { border-color: rgba(255, 255, 255, 0.3); }
 .srv-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .srv-confirm { font-size: 13px; opacity: 0.9; }
+.srv-group { display: inline-flex; align-items: center; gap: 8px; }
+.srv-confirm-row { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.srv-confirm-row .srv-confirm { flex: 1 1 200px; }
 .srv-every { display: flex; align-items: center; justify-content: space-between; gap: 10px; max-height: none; overflow: visible; }
 .srv-every .input { width: 230px; flex: none; height: 32px; font-size: 13px; }
 .srv-panel { margin: 0 12px 12px 14px; border-top: 1px solid var(--line-soft); font-size: 13px; font-variant-numeric: tabular-nums; }

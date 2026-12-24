@@ -165,9 +165,36 @@ describe("shared servers", () => {
     const a = await chunk("a");
     const evil = { files: [{ p: "../evil", s: 1, c: [[a.hash, 1]] }], mods: [] };
     expect((await api("POST", `/v1/shared/${id}/plan`, { token: ana, body: { token, manifest: evil } })).status).toBe(400);
-    await env.DB.prepare("INSERT INTO shared_chunks VALUES ('other', 'x', ?, unixepoch())").bind(500 * 1024 * 1024).run();
+    await env.DB.prepare("INSERT INTO shared_chunks VALUES ('other', 'x', ?, unixepoch(), 1)").bind(500 * 1024 * 1024).run();
     const full = await api("POST", `/v1/shared/${id}/plan`, { token: ana, body: { token, manifest: manifestOf(a) } });
     expect(full.status).toBe(507);
     expect(full.body.error.code).toBe("storage_full");
+  });
+
+  it("does not let parallel uploads pass the space limit", async () => {
+    const { ana, id, lock } = await world();
+    const token = (await lock(ana)).body.token;
+    const [a, b] = [await chunk("12345"), await chunk("67890")];
+    // Room for only one of them.
+    await env.DB.prepare("INSERT INTO shared_chunks VALUES ('other', 'x', ?, unixepoch(), 1)").bind(500 * 1024 * 1024 - 7).run();
+    const results = await Promise.all([put(ana, id, token, a), put(ana, id, token, b)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 507]);
+    expect(await count()).toBe(2);
+  });
+
+  it("limits each account and everybody together per month", async () => {
+    const { ana, beto, id, lock } = await world();
+    const token = (await lock(ana)).body.token;
+    const a = await chunk("12345");
+    await put(ana, id, token, a);
+    const get = (who: string) => api("GET", `/v1/shared/${id}/chunks/${a.hash}`, { token: who });
+    const month = new Date().toISOString().slice(0, 7);
+    const me = (await env.DB.prepare("SELECT id FROM users WHERE username = 'beto'").first<{ id: number }>())!.id;
+    await env.DB.prepare("INSERT INTO shared_egress VALUES (?, ?, ?)").bind(month, me, 1024 * 1024 * 1024 - 7).run();
+    const results = await Promise.all([get(beto), get(beto)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
+    expect((await get(ana)).status).toBe(200);
+    await env.DB.prepare("INSERT INTO shared_egress VALUES (?, -1, ?)").bind(month, 3 * 1024 * 1024 * 1024).run();
+    expect((await get(ana)).status).toBe(429);
   });
 });

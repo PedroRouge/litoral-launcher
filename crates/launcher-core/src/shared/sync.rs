@@ -46,6 +46,8 @@ pub struct Preview {
 #[serde(rename_all = "camelCase")]
 pub struct Transfer {
     pub version: u64,
+    /// `true` when the files came from a friend, `false` when they went up.
+    pub downloaded: bool,
     /// Bytes that went up or came down.
     pub bytes: u64,
     pub files: u32,
@@ -209,7 +211,7 @@ impl LauncherCore {
         link.acked = true;
         link.managed = jars_of(&manifest);
         save_link(&dir, &link).await?;
-        Ok(Transfer { version: link.base, bytes: sent, files: missing.len() as u32, manual_mods: Vec::new(), withheld })
+        Ok(Transfer { version: link.base, downloaded: false, bytes: sent, files: missing.len() as u32, manual_mods: Vec::new(), withheld })
     }
 
     /// Brings the newest version to this PC.
@@ -250,7 +252,7 @@ impl LauncherCore {
         }
 
         // Jars run code on this PC: a friend's new ones need a yes. Joining was already a yes.
-        if link.base > 0 && !head.mine && !link.trusted {
+        if !link.invited && !head.mine && link.trusted != version {
             let mut jars: Vec<&str> = differing.iter().filter(|f| f.p.starts_with("mods/")).map(|f| f.p.trim_start_matches("mods/")).collect();
             for m in &manifest.mods {
                 let at = files::target(&dir, &m.p)?;
@@ -260,6 +262,8 @@ impl LauncherCore {
                 }
             }
             if !jars.is_empty() {
+                link.offered = version;
+                save_link(&dir, &link).await?;
                 let by = head.updated_by.as_deref().unwrap_or("a friend");
                 return Err(Error::auth("shared_new_jars", format!("{by} added: {}", jars.join(", "))));
             }
@@ -389,7 +393,7 @@ impl LauncherCore {
         link.missing_mods = missing_mods;
         link.base = version;
         link.dirty = false;
-        link.trusted = false;
+        link.invited = false;
         link.acked = false;
         save_link(&dir, &link).await?;
         let _ = tokio::fs::remove_dir_all(&staging).await;
@@ -398,7 +402,7 @@ impl LauncherCore {
             link.acked = true;
             save_link(&dir, &link).await?;
         }
-        Ok(Transfer { version, bytes: got, files: count, manual_mods: link.missing_mods.iter().map(|m| m.name.clone()).collect(), withheld: Vec::new() })
+        Ok(Transfer { version, downloaded: true, bytes: got, files: count, manual_mods: link.missing_mods.iter().map(|m| m.name.clone()).collect(), withheld: Vec::new() })
     }
 
     /// Takes the lock and brings the files up to date, before a shared server starts.
@@ -471,7 +475,7 @@ impl LauncherCore {
         match choice {
             Resolution::Theirs => link.dirty = false,
             Resolution::Mine => link.base = head(&http, account, &link.shared_id).await?.version,
-            Resolution::Trust => link.trusted = true,
+            Resolution::Trust => link.trusted = link.offered,
         }
         save_link(&dir, &link).await
     }
@@ -521,7 +525,7 @@ impl LauncherCore {
                 s.loader_version = shared.loader_version.clone();
                 let dir = hosting::server_dir(self.paths(), &s.id)?;
                 hosting::save(&dir, &s).await?;
-                save_link(&dir, &Link { shared_id: shared_id.to_string(), ..Link::default() }).await?;
+                save_link(&dir, &Link { shared_id: shared_id.to_string(), invited: true, ..Link::default() }).await?;
                 s
             }
         };

@@ -70,6 +70,8 @@ async function seed(peer: string) {
   push(peer, { mine: false, kind: "file", attachment: store(tone(4), "nota-de-voz.wav", 4000) }, 200);
   push(peer, { mine: true, kind: "file", caption: "Los waypoints", text: "Los waypoints", attachment: store(new Blob(["base 120 64 -300\n"], { type: "text/plain" }), "waypoints.txt") }, 100);
   reactions.push({ with: peer, messageId: img, emoji: "🔥", mine: true });
+  const invite = { id: "shared-alex", name: "Create de Alex", mcVersion: "1.21.1", loader: "neoforge" as const, size: 149 * 1_048_576 };
+  push(peer, { mine: false, kind: "text", text: 'Te compartí el servidor "Create de Alex".', server: invite }, 50);
 }
 
 export const mockChat = {

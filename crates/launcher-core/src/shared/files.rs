@@ -21,9 +21,10 @@ pub(super) const WORLD_DIRS: [&str; 3] = ["world", "world_nether", "world_the_en
 const CONFIG_DIRS: [&str; 5] = ["config", "defaultconfigs", "serverconfig", "kubejs", "scripts"];
 const ROOT_FILES: [&str; 5] = ["server.properties", "whitelist.json", "ops.json", "banned-players.json", "server-icon.png"];
 pub(super) const PROPERTIES: &str = "server.properties";
-const TEXT: [&str; 12] = ["toml", "json", "json5", "yml", "yaml", "properties", "cfg", "conf", "txt", "ini", "snbt", "js"];
+/// Leftovers of editors and mods: old copies of a config can still hold its key.
+const BACKUPS: [&str; 6] = ["bak", "old", "orig", "tmp", "swp", "save"];
 /// Settings of this PC or secrets of it.
-const LOCAL_KEYS: [&str; 8] = ["server-ip", "server-port", "query.port", "enable-query", "enable-rcon", "rcon.", "management-server", "resource-pack-id"];
+const LOCAL_KEYS: [&str; 9] = ["server-ip", "server-port", "query.port", "enable-query", "enable-rcon", "rcon.", "management-server", "resource-pack-id", "level-name"];
 
 /// One chunk: hash and size of its compressed bytes.
 pub(super) type Chunk = (String, u64);
@@ -85,6 +86,10 @@ pub(super) fn shared_properties(text: &str) -> Vec<(String, String)> {
         .filter(|l| !l.trim_start().starts_with('#'))
         .filter_map(|l| l.split_once('='))
         .map(|(k, v)| (k.trim().to_string(), v.to_string()))
+        // Java also reads `\r` as a line end, `\uXXXX` in a key and a trailing backslash as "goes on":
+        // any of them would let a friend write settings that are filtered out here.
+        .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-'))
+        .filter(|(_, v)| !v.chars().any(char::is_control) && v.chars().rev().take_while(|&c| c == '\\').count() % 2 == 0)
         .filter(|(k, v)| !LOCAL_KEYS.iter().any(|x| k.starts_with(x)) && !holds_secret(&format!("{k}={v}")))
         .collect();
     out.sort();
@@ -211,15 +216,23 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// Key files anywhere; in settings folders (also `world/serverconfig`) also old copies and any
+/// text that looks like it carries a key.
 fn secret_file(path: &Path, rel: &str) -> bool {
-    let ext = Path::new(rel).extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let name = rel.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-    if name.starts_with(".env") || matches!(ext.as_str(), "key" | "pem" | "p12" | "pfx" | "jks") {
+    let ext = name.rsplit_once('.').map_or("", |x| x.1);
+    if name.split('.').skip(1).any(|part| part == "env") || matches!(ext, "key" | "pem" | "p12" | "pfx" | "jks") {
         return true;
     }
-    TEXT.contains(&ext.as_str())
-        && fs::metadata(path).is_ok_and(|m| m.len() <= 2 * CHUNK as u64)
-        && fs::read(path).is_ok_and(|b| holds_secret(&String::from_utf8_lossy(&b)))
+    let mut folders = rel.split('/');
+    let top = folders.next().unwrap_or("");
+    if !(CONFIG_DIRS.contains(&top) || folders.any(|f| f.eq_ignore_ascii_case("serverconfig"))) {
+        return false;
+    }
+    BACKUPS.contains(&ext)
+        || name.ends_with('~')
+        || fs::metadata(path).is_ok_and(|m| m.len() <= 2 * CHUNK as u64)
+            && fs::read(path).is_ok_and(|b| !b.contains(&0) && holds_secret(&String::from_utf8_lossy(&b)))
 }
 
 /// Every listed file of a stopped server, hashed. Jars of `mods/` are returned apart.
@@ -231,8 +244,9 @@ pub(super) fn scan(dir: &Path, cache: &mut BTreeMap<String, Cached>) -> Result<S
     paths.extend(ROOT_FILES.iter().filter(|f| dir.join(f).is_file()).map(|f| f.to_string()));
     let mut out = Scan::default();
     for rel in paths {
-        let config = CONFIG_DIRS.iter().any(|d| rel.starts_with(&format!("{d}/")));
-        if config && secret_file(&dir.join(&rel), &rel) {
+        if secret_file(&dir.join(&rel), &rel) {
+            // Forgotten, so a sync never treats it as a file it may delete.
+            cache.remove(&rel);
             out.withheld.push(rel);
             continue;
         }

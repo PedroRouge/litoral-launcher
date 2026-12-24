@@ -13,6 +13,8 @@ const WORLDS_TOTAL_BYTES = 500 * 1024 * 1024;
 const STORAGE_TOTAL_BYTES = 850 * 1024 * 1024;
 /** Downloads of shared servers per month, out of 5 GB shared with everything else. */
 export const EGRESS_MONTH_BYTES = 3 * 1024 * 1024 * 1024;
+/** One account alone cannot use up everybody's month. */
+export const EGRESS_USER_BYTES = 1024 * 1024 * 1024;
 
 export const month = () => new Date().toISOString().slice(0, 7);
 const current = (s: Shared): Map<string, number> => (s.manifest ? chunksOf(JSON.parse(s.manifest) as Manifest) : new Map());
@@ -31,6 +33,28 @@ async function checkRoom(env: Env, extra: number): Promise<void> {
   if (used.worlds + extra > WORLDS_TOTAL_BYTES || used.worlds + used.chat + extra > STORAGE_TOTAL_BYTES) {
     throw new ApiError(507, "storage_full", "There is no room in the shared space right now. Ask your friends to download what is waiting, or try again in a few days.");
   }
+}
+
+/**
+ * Counts the space before the bytes are sent, in one statement, so parallel uploads cannot all see
+ * the same free room. Returns whether this call created the row.
+ */
+async function reserve(env: Env, id: string, hash: string, size: number): Promise<boolean> {
+  const again = await env.DB.prepare("UPDATE shared_chunks SET created_at = ? WHERE shared_id = ? AND hash = ?").bind(now(), id, hash).run();
+  if (again.meta.changes) return false;
+  const r = await env.DB.prepare(
+    `INSERT INTO shared_chunks (shared_id, hash, size, created_at, ready)
+     SELECT ?1, ?2, ?3, ?4, 0
+      WHERE (SELECT COALESCE(SUM(size), 0) FROM shared_chunks) + ?3 <= ?5
+        AND (SELECT COALESCE(SUM(size), 0) FROM shared_chunks) + (SELECT COALESCE(SUM(size), 0) FROM attachments) + ?3 <= ?6
+        AND (SELECT COALESCE(SUM(size), 0) FROM shared_chunks WHERE shared_id = ?1) + ?3 <= ?7
+     ON CONFLICT (shared_id, hash) DO UPDATE SET created_at = excluded.created_at`,
+  )
+    // Per server: room for the pending version plus the one replacing it.
+    .bind(id, hash, size, now(), WORLDS_TOTAL_BYTES, STORAGE_TOTAL_BYTES, WORLD_MAX_BYTES * 1.5)
+    .run();
+  if (!r.meta.changes) throw new ApiError(507, "storage_full", "There is no room in the shared space right now.");
+  return true;
 }
 
 export async function manifest(env: Env, user: AuthUser, id: string): Promise<Response> {
@@ -81,14 +105,14 @@ export async function putChunk(req: Request, env: Env, user: AuthUser, id: strin
   const bytes = new Uint8Array(await req.arrayBuffer());
   if (!bytes.length || bytes.length > CHUNK_MAX_BYTES) throw tooBig();
   if ((await sha256Hex(bytes)) !== hash) throw new ApiError(400, "bad_hash", "A piece arrived damaged.");
-  await checkRoom(env, bytes.length);
-  const mine = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM shared_chunks WHERE shared_id = ?").bind(id).first<{ n: number }>();
-  // Room for the pending version plus the one replacing it.
-  if ((mine?.n ?? 0) + bytes.length > WORLD_MAX_BYTES * 1.5) throw new ApiError(507, "storage_full", "There is no room in the shared space right now.");
-  await putObject(env, objectPath(id, hash), bytes, "application/octet-stream", WORLDS_BUCKET);
-  await env.DB.prepare("INSERT INTO shared_chunks (shared_id, hash, size, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (shared_id, hash) DO UPDATE SET created_at = excluded.created_at")
-    .bind(id, hash, bytes.length, now())
-    .run();
+  const created = await reserve(env, id, hash, bytes.length);
+  try {
+    await putObject(env, objectPath(id, hash), bytes, "application/octet-stream", WORLDS_BUCKET);
+  } catch (e) {
+    if (created) await env.DB.prepare("DELETE FROM shared_chunks WHERE shared_id = ? AND hash = ? AND ready = 0").bind(id, hash).run();
+    throw e;
+  }
+  await env.DB.prepare("UPDATE shared_chunks SET ready = 1 WHERE shared_id = ? AND hash = ?").bind(id, hash).run();
   return json({ ok: true }, 201);
 }
 
@@ -96,12 +120,25 @@ export async function getChunk(env: Env, user: AuthUser, id: string, hash: strin
   enabled(env);
   await rateLimit(env, `shget:${user.id}`, 1500, 3600);
   await memberOf(env, user, id);
-  const row = await env.DB.prepare("SELECT size FROM shared_chunks WHERE shared_id = ? AND hash = ?").bind(id, hash).first<{ size: number }>();
+  const row = await env.DB.prepare("SELECT size FROM shared_chunks WHERE shared_id = ? AND hash = ? AND ready = 1").bind(id, hash).first<{ size: number }>();
   if (!row) throw new ApiError(410, "not_waiting", "Those files are no longer waiting. Ask your friend to send them again.");
-  const used = await env.DB.prepare("SELECT bytes FROM shared_egress WHERE month = ?").bind(month()).first<{ bytes: number }>();
-  if ((used?.bytes ?? 0) + row.size > EGRESS_MONTH_BYTES) throw new ApiError(429, "monthly_limit", "This month's download allowance for shared servers is used up.");
-  await env.DB.prepare("INSERT INTO shared_egress (month, bytes) VALUES (?1, ?2) ON CONFLICT (month) DO UPDATE SET bytes = bytes + ?2").bind(month(), row.size).run();
-  const res = await getObject(env, objectPath(id, hash), WORLDS_BUCKET);
+  const taken = await env.DB.prepare(
+    `INSERT INTO shared_egress (month, user_id, bytes)
+     SELECT ?1, ?2, ?3
+      WHERE (SELECT COALESCE(SUM(bytes), 0) FROM shared_egress WHERE month = ?1) + ?3 <= ?4
+        AND COALESCE((SELECT bytes FROM shared_egress WHERE month = ?1 AND user_id = ?2), 0) + ?3 <= ?5
+     ON CONFLICT (month, user_id) DO UPDATE SET bytes = bytes + ?3`,
+  )
+    .bind(month(), user.id, row.size, EGRESS_MONTH_BYTES, EGRESS_USER_BYTES)
+    .run();
+  if (!taken.meta.changes) throw new ApiError(429, "monthly_limit", "This month's download allowance for shared servers is used up.");
+  let res: Response;
+  try {
+    res = await getObject(env, objectPath(id, hash), WORLDS_BUCKET);
+  } catch (e) {
+    await env.DB.prepare("UPDATE shared_egress SET bytes = bytes - ? WHERE month = ? AND user_id = ?").bind(row.size, month(), user.id).run();
+    throw e;
+  }
   return new Response(res.body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 }
 

@@ -38,8 +38,11 @@ pub struct Link {
     managed: BTreeSet<String>,
     /// Referenced mods this PC could not download; kept in the list until the jar shows up.
     missing_mods: Vec<mods::ModRef>,
-    /// The player accepted the new jars the friends added.
-    trusted: bool,
+    /// Version whose new jars the player was asked about, and the one they accepted.
+    offered: u64,
+    trusted: u64,
+    /// Just joined by invitation: accepting it covered the jars of the first download.
+    invited: bool,
 }
 
 /// The link of a server folder; `None` for a server that is not shared.

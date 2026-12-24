@@ -797,6 +797,8 @@ export interface SharedPreview {
 
 export interface SharedTransfer {
   version: number;
+  /** The files came from a friend instead of going up. */
+  downloaded: boolean;
   bytes: number;
   files: number;
   manualMods: string[];

@@ -376,18 +376,21 @@ function ServerCard({ s, active, onSelect, onAccess, onCopies, onRemoved, onChan
         <Button onClick={onAccess}>{t("Players", "Jugadores")}</Button>
         <Button onClick={() => setHelping(true)}>{t("Diagnosis", "Diagnóstico")}</Button>
         <Button onClick={onCopies}>{t("World copies", "Copias")}</Button>
-        <Button onClick={() => setSharing(true)}>{s.sharedId ? t("Sharing", "Compartido con") : t("Share with a friend", "Compartir con un amigo")}</Button>
+        {/* Kept together so the bin never wraps to a line of its own. */}
+        <span className="srv-group">
+        <Button onClick={() => setSharing(true)}>{s.sharedId ? t("View access", "Ver acceso") : t("Share with a friend", "Compartir con un amigo")}</Button>
         {!live && !confirm && (
           <button type="button" className="icon-btn" aria-label={`${t("Delete", "Eliminar")} ${s.name}`} onClick={() => setConfirm(true)}>
             <TrashIcon width={16} height={16} />
           </button>
         )}
+        </span>
         {confirm && (
-          <>
+          <div className="srv-confirm-row">
             <span className="srv-confirm">{s.sharedId ? t("Delete it and end the sharing?", "¿Eliminarlo y terminar de compartirlo?") : t("Delete the server and its world?", "¿Eliminar el servidor y su mundo?")}</span>
             <Button onClick={() => setConfirm(false)}>{t("Cancel", "Cancelar")}</Button>
             <Button variant="danger" disabled={busy} onClick={() => void run(async () => { await ipc.serverDelete(s.id); onRemoved(); })}>{t("Delete", "Eliminar")}</Button>
-          </>
+          </div>
         )}
       </div>
       {(sharing || choice) && createPortal(

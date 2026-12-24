@@ -21,7 +21,7 @@ export async function drop(env: Env, sharedId: string, hashes: string[]): Promis
 }
 
 export async function stored(env: Env, sharedId: string): Promise<Set<string>> {
-  const { results } = await env.DB.prepare("SELECT hash FROM shared_chunks WHERE shared_id = ?").bind(sharedId).all<{ hash: string }>();
+  const { results } = await env.DB.prepare("SELECT hash FROM shared_chunks WHERE shared_id = ? AND ready = 1").bind(sharedId).all<{ hash: string }>();
   return new Set(results.map((r) => r.hash));
 }
 
@@ -44,7 +44,7 @@ export async function cleanup(env: Env): Promise<void> {
   const t = now();
   const { results } = await env.DB.prepare(
     `SELECT c.shared_id AS id, c.hash AS hash FROM shared_chunks c LEFT JOIN shared_servers s ON s.id = c.shared_id
-      WHERE s.id IS NULL OR c.created_at < ?1
+      WHERE s.id IS NULL OR c.created_at < ?1 OR (c.ready = 0 AND c.created_at < ?2)
          OR (c.created_at < ?2 AND (s.manifest IS NULL OR instr(s.manifest, c.hash) = 0))
       LIMIT ${BATCH}`,
   )

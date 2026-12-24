@@ -608,6 +608,7 @@ const mockBackend = {
     mockServers = mockServers.filter((s) => s.id !== id);
   },
   serverStart: async (id: string): Promise<void> => {
+    mockShared.beforeStart(id);
     const set = (status: ServerInfo["status"]) => {
       const s = mockServers.find((x) => x.id === id);
       if (s) s.status = status;
