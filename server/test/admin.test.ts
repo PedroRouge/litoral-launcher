@@ -264,6 +264,24 @@ describe("settings", () => {
     expect([status.minVersion, status.notice.text]).toEqual(["0.2.0", "Mantenimiento el sábado"]);
     expect((await api("PUT", "/v1/presence", { token: game, ua: "LitoralLauncher/0.2.0", body: {} })).body.server.notice.level).toBe("warning");
   });
+
+  it("never takes a running shared server away from an older launcher", async () => {
+    await user("root");
+    const game = await gameToken("root");
+    const me = (await env.DB.prepare("SELECT id FROM users").first<{ id: number }>())!.id;
+    const id = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+    await env.DB.prepare("INSERT INTO shared_servers (id, owner_id, name, mc_version, loader, lock_user, lock_token, lock_until, created_at, updated_at) VALUES (?, ?, 's', '1.21', 'vanilla', ?, 't', 4000000000, 0, 0)").bind(id, me, me).run();
+    await env.DB.prepare("INSERT INTO shared_members (shared_id, user_id, created_at) VALUES (?, ?, 0)").bind(id, me).run();
+    await set({ minVersion: "9.0.0" });
+    const old = (method: string, path: string, body: unknown = {}) => api(method, path, { token: game, ua: "LitoralLauncher/0.1.35", body });
+    expect((await old("PUT", `/v1/shared/${id}/lock`, { token: "t" })).status).toBe(200);
+    expect((await old("POST", `/v1/shared/${id}/plan`)).status).not.toBe(426);
+    expect((await old("POST", "/v1/relay/ticket")).status).not.toBe(426);
+    expect((await old("DELETE", `/v1/shared/${id}/lock`, { token: "t" })).status).toBe(200);
+    // Once the turn is gone, an old launcher cannot take or keep another.
+    expect((await old("PUT", `/v1/shared/${id}/lock`, { token: "t" })).status).toBe(426);
+    expect((await old("POST", `/v1/shared/${id}/lock`)).status).toBe(426);
+  });
 });
 
 describe("news, moderation and the record", () => {

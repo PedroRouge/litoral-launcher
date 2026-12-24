@@ -881,6 +881,7 @@ html[data-idle] .nav-dot, html[data-idle] .play-status i { animation: none; }
 
 /* ---------- home: news and quick play ---------- */
 .news-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+.news-kept { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .news-offline { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--warn); }
 .news-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; padding-right: 6px; }
 .news-view time { display: block; font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }

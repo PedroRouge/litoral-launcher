@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { Dialog } from "../components/glass/Glass";
 import { PlayButton } from "../components/glass/PlayButton";
+import { useHostedServers } from "../hooks/useHostedServers";
 import { useLauncher } from "../hooks/useLauncher";
 import { useNews } from "../hooks/useServer";
 import { LOADER_LABEL } from "../lib/format";
@@ -16,6 +17,8 @@ export function NewsView() {
   const t = (en: string, es: string) => tx(language, en, es);
   const date = (s: number) => new Date(s * 1000).toLocaleDateString(language, { day: "numeric", month: "long" });
   const [first, ...rest] = news ?? [];
+  // News is the first screen, so a server that outlived the launcher is told here too.
+  const kept = useHostedServers().filter((s) => s.resumed);
 
   const [leaving, setLeaving] = useState<string | null>(null);
   const host = (url: string) => {
@@ -43,6 +46,15 @@ export function NewsView() {
           </p>
         )}
       </header>
+
+      {kept.length > 0 && (
+        <p className="news-kept" role="status">
+          {kept.length === 1
+            ? t(`Your server "${kept[0]!.name}" is still on.`, `Tu servidor "${kept[0]!.name}" sigue encendido.`)
+            : t(`${kept.length} of your servers are still on.`, `${kept.length} servidores tuyos siguen encendidos.`)}
+          <button type="button" className="link" onClick={() => setView("servers")}>{t("See in Servers", "Ver en Servidores")}</button>
+        </p>
+      )}
 
       <div className="news-scroll">
         {first ? (

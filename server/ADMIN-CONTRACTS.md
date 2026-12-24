@@ -52,6 +52,8 @@ Aviso: mostrar `notice` como banda; recordar el `id` descartado. Los launchers v
 Versión mínima del launcher para mostrar aviso, novedades, sanciones y actualización obligatoria: **la primera que se publique después de la 0.1.35** (sugerida 0.1.36). Hasta la 0.1.35: reciben los mismos bloqueos y ven el `message` en inglés o "sesión vencida"/"contraseña incorrecta" en el inicio de sesión del juego; no ven aviso ni novedades.
 `minVersion` se compara con el `User-Agent` `LitoralLauncher/x.y.z`. No bloquea el inicio de sesión ni entrar a servidores desde el juego, ni la web. No subirla por encima de la última versión publicada (se deshace desde la web).
 
+Excepciones, para que una actualización obligatoria nunca frene un servidor encendido (su keeper puede ser de una build anterior): quien tiene el turno de un servidor compartido puede renovarlo, soltarlo y publicar su mundo (`PUT|DELETE /v1/shared/:id/lock`, `plan`, `chunks`, `commit`), y `POST /v1/relay/ticket` no exige versión.
+
 ## Contraseña temporal (web)
 
 - `POST /v1/login` y `GET /v1/me` devuelven `user.mustChangePassword: true` mientras la contraseña sea temporal (`email: null`, `isAdmin: false`). La web muestra solo el formulario de cambio: `POST /v1/me/password {password: temporal, newPassword}` (debe ser distinta; devuelve token nuevo). `/v1/logout` sigue.

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../hooks/useCall";
+import { useHostedServers } from "../../hooks/useHostedServers";
 import { useLauncher } from "../../hooks/useLauncher";
 import { usePublicStatus, useServerState } from "../../hooks/useServer";
 import { useUpdater } from "../../hooks/useUpdater";
-import { ipc } from "../../lib/ipc";
 import { useLanguage, tx } from "../../lib/language";
 import { dismissNotice, dismissedNotice, sanctionUntil, serverStore, versionBelow } from "../../lib/server";
 
@@ -118,17 +118,11 @@ function Sanctioned({ useLitoral, onClose }: { useLitoral: boolean; onClose: () 
 }
 
 function Outdated({ version, onClose }: { version: string; onClose: () => void }) {
-  const { state, gameRunning, check, download, restart } = useUpdater();
+  const { state, gameRunning, check, download, restart, retry } = useUpdater();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const [hosting, setHosting] = useState(false);
-  useEffect(() => {
-    check();
-    const look = () => void ipc.serverList().then((l) => setHosting(l.some((s) => s.status !== "stopped")), () => undefined);
-    look();
-    const timer = window.setInterval(look, 4_000);
-    return () => window.clearInterval(timer);
-  }, [check]);
+  const hosting = useHostedServers().length > 0;
+  useEffect(() => check(), [check]);
 
   return (
     <>
@@ -137,13 +131,18 @@ function Outdated({ version, onClose }: { version: string; onClose: () => void }
         {t("Online features need version", "Las funciones en línea piden la versión")} {version || t("newer than yours", "más nueva que la tuya")}
         {t(" or newer. Playing and your own servers keep working.", " o una más nueva. Jugar y tus servidores siguen funcionando.")}
       </p>
-      {hosting && <p className="srv-gate-hold" role="status">{t("A server is on. It is not stopped for this: update when you turn it off.", "Hay un servidor encendido. No se frena por esto: actualizá cuando lo apagues.")}</p>}
+      {hosting && <p role="status">{t("Your server stays on while the launcher updates.", "Tu servidor sigue encendido mientras se actualiza el launcher.")}</p>}
+      {gameRunning && state.kind === "ready" && <p className="srv-gate-hold" role="status">{t("Close the game to restart.", "Cerrá el juego para reiniciar.")}</p>}
+      {state.kind === "restarting" && <p role="status">{t("Installing. The launcher is about to restart.", "Instalando. El launcher está por reiniciarse.")}</p>}
+      {state.kind === "error" && <p className="srv-gate-hold" role="alert">{state.message}</p>}
       {state.kind === "downloading" && <p role="status">{t("Downloading", "Descargando")} {state.progress === null ? "" : `${Math.round(state.progress * 100)}%`}</p>}
       {(state.kind === "uptodate" || state.kind === "unreachable") && <p role="status">{t("The new version is not available yet. Try again in a while.", "La versión nueva todavía no está disponible. Probá en un rato.")}</p>}
       <div className="srv-gate-actions">
         <button type="button" className="btn" onClick={onClose}>{t("Later", "Más tarde")}</button>
         {state.kind === "ready" ? (
-          <button type="button" className="btn btn-primary" disabled={gameRunning || hosting} onClick={restart}>{t("Restart and update", "Reiniciar y actualizar")}</button>
+          <button type="button" className="btn btn-primary" disabled={gameRunning} onClick={restart}>{t("Restart and update", "Reiniciar y actualizar")}</button>
+        ) : state.kind === "error" ? (
+          <button type="button" className="btn btn-primary" onClick={retry}>{t("Retry", "Reintentar")}</button>
         ) : state.kind === "available" ? (
           <button type="button" className="btn btn-primary" onClick={download}>{t("Download", "Descargar")}</button>
         ) : state.kind === "uptodate" || state.kind === "unreachable" ? (

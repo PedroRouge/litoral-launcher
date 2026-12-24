@@ -40,10 +40,23 @@ async function switchedOff(env: Env, user: AuthUser, method: string, path: strin
     (/^\/v1\/shared\/[^/]+\/lock$/.test(path) && method === "POST");
   if (!(voice && !on.voice) && !(community && !on.communities) && !(upload && !on.uploads) && !(sharing && !on.sharing)) return null;
   const publishing = method !== "GET" ? /^\/v1\/shared\/([^/]+)\/(?:chunks\/[^/]+|plan|commit)$/.exec(path) : null;
-  if (publishing && (await env.DB.prepare("SELECT 1 AS ok FROM shared_servers WHERE id = ? AND lock_user = ?").bind(publishing[1], user.id).first())) return null;
+  if (publishing && (await holdsTurn(env, user.id, publishing[1]!))) return null;
   if (method === "GET" && (path === "/v1/calls" || /^\/v1\/voice\/\d+$/.test(path))) return json({ call: null, signals: [] });
   throw disabled();
 }
+
+/**
+ * What keeps a running shared server alive: renewing and freeing its turn, and publishing its world.
+ * Returns the server id, so whoever holds the turn is not cut off by a newer required version.
+ */
+function turnUpkeep(method: string, path: string): string | null {
+  const r = /^\/v1\/shared\/([^/]+)\/(lock|plan|commit|chunks\/[^/]+)$/.exec(path);
+  if (!r || method === "GET" || (r[2] === "lock" && method === "POST")) return null;
+  return r[1]!;
+}
+
+const holdsTurn = async (env: Env, userId: number, serverId: string) =>
+  !!(await env.DB.prepare("SELECT 1 AS ok FROM shared_servers WHERE id = ? AND lock_user = ?").bind(serverId, userId).first());
 
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
@@ -69,9 +82,13 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
   const forLauncher = pathname === "/v1/presence" || pathname === "/v1/relay/ticket" || pathname === "/v1/skin" || pathname === "/v1/messages" || pathname.startsWith("/v1/messages/") || pathname.startsWith("/v1/files/") || pathname === "/v1/calls" || pathname.startsWith("/v1/calls/") || pathname === "/v1/friends" || pathname.startsWith("/v1/friends/") || pathname === "/v1/game-invites" || pathname.startsWith("/v1/game-invites/") || pathname === "/v1/communities" || pathname.startsWith("/v1/communities/") || pathname.startsWith("/v1/channels/") || pathname === "/v1/shared" || pathname.startsWith("/v1/shared/") || pathname.startsWith("/v1/voice/");
-  if (forLauncher) await requireVersion(req, env);
+  // A required update never stops a server that is on: its keeper may be an older build. It may also
+  // renew the tunnel (the relay ticket), or friends would lose a server that is still running.
+  const upkeep = turnUpkeep(m, pathname);
+  if (forLauncher && upkeep === null && pathname !== "/v1/relay/ticket") await requireVersion(req, env);
   const allowTemporary = (pathname === "/v1/me" && m === "GET") || (pathname === "/v1/me/password" && m === "POST");
   const user = await authenticate(req, env, forLauncher, allowTemporary);
+  if (upkeep !== null && !(await holdsTurn(env, user.id, upkeep))) await requireVersion(req, env);
   // `server` rides on what launchers already ask for, so news, notices and switches need no new polling.
   const server = forLauncher ? await publicStatus(env) : null;
   if (server) {
