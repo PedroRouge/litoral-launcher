@@ -9,7 +9,7 @@ Worker + D1 (SQLite), both on the free plan. The launcher still works fully offl
 ```bash
 cd server
 npm install
-npm test            # 152 tests (14 files) against a real local D1 (miniflare)
+npm test            # 155 tests (14 files) against a real local D1 (miniflare)
 npm run typecheck
 npm run migrate:local
 npm run dev         # http://localhost:8787/v1/health

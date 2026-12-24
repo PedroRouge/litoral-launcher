@@ -72,7 +72,7 @@ const join = (token: string, ch: number, capable = true) => api("POST", `/v1/voi
 const state = async (token: string, ch: number) => (await api("GET", `/v1/voice/${ch}?after=0`, { token })).body;
 const claims = (jwt: string) => JSON.parse(atob(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")));
 
-describe("voice channels", { timeout: 30_000 }, () => {
+describe("voice channels", () => {
   it("only the owner creates, renames and deletes; outsiders see nothing", async () => {
     const { ana, beto, eve, id, voice } = await world();
     expect((await api("POST", `/v1/communities/${id}/voice`, { token: beto, body: { name: "mina" } })).body.error.code).toBe("not_owner");

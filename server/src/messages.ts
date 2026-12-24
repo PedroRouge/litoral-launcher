@@ -1,10 +1,10 @@
 import type { AuthUser } from "./auth";
 import { clean, friendOf, hiddenUpTo, KEEP_SECONDS, pairKey, parseClientId, parseReplyTo, TEXT_MAX } from "./chat/common";
 import { filesEnabled } from "./chat/storage";
+import { LOADERS } from "./shared/loaders";
 import { settings } from "./settings";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "./util";
 
-const LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
 
 /**
  * A shared instance is a recipe, not files: Minecraft version, loader and the exact CurseForge / Modrinth files.

@@ -6,10 +6,10 @@ import { COLUMNS, memberOf, ownerOf, type Shared } from "./access";
 import { collectDelivered, drop, stored } from "./mailbox";
 import { current, EGRESS_MONTH_BYTES, month } from "./sync";
 import { settings } from "../settings";
+import { LOADERS } from "./loaders";
 
 const MAX_OWNED = 2;
 const MAX_MEMBERS = 5;
-const LOADERS = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
 const TOKEN = /^[0-9A-Za-z._+-]{1,40}$/;
 
 export async function create(req: Request, env: Env, user: AuthUser): Promise<Response> {

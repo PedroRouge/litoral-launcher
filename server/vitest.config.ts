@@ -9,8 +9,11 @@ export default defineWorkersConfig(async () => {
   return {
     test: {
       setupFiles: ["./test/apply-migrations.ts"],
-      // The send-limit test makes many requests and passes 5 s on a loaded PC.
-      testTimeout: 30_000,
+      // Every register and login pays for real PBKDF2 (util.ts), so tests that sign in many times take
+      // several seconds on an idle PC and past 30 s on a loaded one. A timeout also breaks the isolated
+      // storage of the tests that follow, so the margin is wide: it only matters when something hangs.
+      testTimeout: 120_000,
+      hookTimeout: 120_000,
       poolOptions: {
         workers: {
           singleWorker: true,

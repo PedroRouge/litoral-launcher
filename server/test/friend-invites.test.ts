@@ -138,10 +138,69 @@ describe("invitation links", () => {
     // the windows are used up directly: making every request is slow and proves nothing more
     await env.DB.prepare("UPDATE rate_limits SET count = 20 WHERE key = ?").bind(`finv:${await userId("ana")}`).run();
     expect((await create(ana)).body.error.code).toBe("rate_limited");
-    const from = () => api("POST", "/v1/friend-invites/lookup", { body: { code: "x" }, ip: "10.200.0.1" });
+    const from = () => api("POST", "/v1/friend-invites/lookup", { body: { code: "AAAA-AAAA-AAAA-AAAA" }, ip: "10.200.0.1" });
     expect((await from()).status).toBe(404);
     await env.DB.prepare("UPDATE rate_limits SET count = 60 WHERE key = 'finvl:10.200.0.1'").run();
     expect((await from()).status).toBe(429);
+  });
+
+  const limitRow = (key: string) => env.DB.prepare("SELECT count FROM rate_limits WHERE key = ?").bind(key).first<{ count: number }>();
+
+  it("costs no D1 write to look up or view a valid link, and counts only misses", async () => {
+    const ana = await user("ana", true);
+    const beto = await user("beto");
+    const { code } = (await create(ana)).body;
+    await env.DB.prepare("DELETE FROM rate_limits").run();
+    const ip = "10.201.0.1";
+    for (let i = 0; i < 5; i++) expect((await api("POST", "/v1/friend-invites/lookup", { body: { code }, ip })).status).toBe(200);
+    expect((await api("POST", "/v1/friend-invites/lookup", { token: beto, body: { code }, ip })).status).toBe(200);
+    // malformed codes never reach the database: nothing to count, nothing to write
+    expect((await api("POST", "/v1/friend-invites/lookup", { body: { code: "junk" }, ip })).status).toBe(404);
+    expect(await limitRow(`finvl:${ip}`)).toBeNull();
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_limits").first<{ n: number }>())?.n).toBe(0);
+    // the invitation page is static
+    expect((await SELF.fetch(`https://api.test/i/${code}`)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_limits").first<{ n: number }>())?.n).toBe(0);
+    // well-formed misses are what brute force looks like: those are counted
+    for (let i = 0; i < 3; i++) expect((await api("POST", "/v1/friend-invites/lookup", { body: { code: "BBBB-BBBB-BBBB-BBBB" }, ip })).status).toBe(404);
+    expect((await limitRow(`finvl:${ip}`))?.count).toBe(3);
+    // a valid lookup from a blocked IP is refused too, and still counts nothing more
+    await env.DB.prepare("UPDATE rate_limits SET count = 60 WHERE key = ?").bind(`finvl:${ip}`).run();
+    expect((await api("POST", "/v1/friend-invites/lookup", { body: { code }, ip })).status).toBe(429);
+    expect((await limitRow(`finvl:${ip}`))?.count).toBe(60);
+    // the window reopens
+    await env.DB.prepare("UPDATE rate_limits SET window_start = 1 WHERE key = ?").bind(`finvl:${ip}`).run();
+    expect((await api("POST", "/v1/friend-invites/lookup", { body: { code }, ip })).status).toBe(200);
+    expect((await api("POST", "/v1/friend-invites/lookup", { body: { code: "CCCC-CCCC-CCCC-CCCC" }, ip })).status).toBe(404);
+    expect((await limitRow(`finvl:${ip}`))?.count).toBe(1);
+  });
+
+  it("redeems with one counter write, and repeating a spent link or bad input writes none", async () => {
+    const ana = await user("ana", true);
+    const beto = await user("beto");
+    const key = `finvr:${await userId("beto")}`;
+    const { code } = (await create(ana)).body;
+    await env.DB.prepare("DELETE FROM rate_limits").run();
+    expect((await redeem("junk", beto)).status).toBe(404);
+    expect(await limitRow(key)).toBeNull();
+    expect((await redeem(code, beto)).body.already).toBe(false);
+    expect((await limitRow(key))?.count).toBe(1);
+    expect((await redeem(code, beto)).body.already).toBe(true);
+    expect((await limitRow(key))?.count).toBe(1);
+    expect((await redeem("DDDD-DDDD-DDDD-DDDD", beto)).status).toBe(404);
+    expect((await limitRow(key))?.count).toBe(2);
+    await env.DB.prepare("UPDATE rate_limits SET count = 20 WHERE key = ?").bind(key).run();
+    expect((await redeem(code, beto)).body.error.code).toBe("rate_limited");
+  });
+
+  it("makes bad input and a full quota cost no more than the attempt", async () => {
+    const ana = await user("ana", true);
+    const key = `finv:${await userId("ana")}`;
+    await env.DB.prepare("DELETE FROM rate_limits").run();
+    expect((await create(ana, { days: 99 })).body.error.code).toBe("bad_days");
+    expect(await limitRow(key)).toBeNull();
+    expect((await create(ana)).status).toBe(201);
+    expect((await limitRow(key))?.count).toBe(1);
   });
 
   it("respects the friend limit on both sides", async () => {
