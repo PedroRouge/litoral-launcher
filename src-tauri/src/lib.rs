@@ -73,10 +73,16 @@ pub fn run() {
     let app = builder
         .manage(state::AppState::default())
         .setup(|app| {
-            let core = tauri::async_runtime::block_on(launcher_core::LauncherCore::new(None))?;
+            let mut core = tauri::async_runtime::block_on(launcher_core::LauncherCore::new(None))?;
+            match launcher_core::keeper::install(core.paths().root()) {
+                Ok(exe) => core = core.with_keeper_exe(exe),
+                Err(e) => tracing::warn!("hosted servers will run the launcher itself as their keeper: {e}"),
+            }
             // Friends' heads paint from disk on the next start instead of being downloaded again.
             launcher_core::persist_skins_in(core.paths().cache().join("skins"));
             app.manage(core);
+            // Before the window can ask for anything: a server still running is never started twice.
+            tauri::async_runtime::block_on(servers::adopt_all(app.handle()));
             // Sign the catalog in early so Mods works as soon as the player opens it.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { bridge::sync_catalog(&handle).await });
@@ -151,7 +157,7 @@ pub fn run() {
             commands::set_low_power,
             commands::set_background_prefs,
             commands::server_set_auto_restart,
-            commands::servers_stop_for_update,
+            commands::servers_prepare_update,
             commands::get_logs,
             commands::running_instance,
             commands::list_versions,

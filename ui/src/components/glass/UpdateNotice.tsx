@@ -22,13 +22,13 @@ export function UpdateNotice() {
       ? tx(language, `Version ${v} is ready`, `La versión ${v} está lista`)
       : tx(language, `Version ${v} is available`, `La versión ${v} está disponible`);
   const hint = restarting
-    ? tx(language, "Saving and stopping hosted servers.", "Guardando y deteniendo los servidores.")
+    ? tx(language, "Hosted servers stay on.", "Los servidores siguen encendidos.")
     : downloading
     ? pct === null ? tx(language, "Just a moment.", "Un momento.") : `${pct}%`
     : ready
       ? gameRunning
         ? tx(language, "Restart after you close the game.", "Reiniciá cuando cierres el juego.")
-        : tx(language, "Restart to update. Running servers are saved and stopped first.", "Reiniciá para actualizar. Antes se guardan y detienen los servidores.")
+        : tx(language, "Restart to update. Running servers stay on.", "Reiniciá para actualizar. Los servidores siguen encendidos.")
       : tx(language, "Download it now or later.", "Descargala ahora o más tarde.");
 
   return (

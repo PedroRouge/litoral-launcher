@@ -187,7 +187,7 @@ function UpdatesGroup() {
     case "available": status = tx(language, `Version ${state.info.version} is available.`, `La versión ${state.info.version} está disponible.`); break;
     case "downloading": status = pct === null ? tx(language, `Downloading update ${state.info.version}`, `Descargando la actualización ${state.info.version}`) : tx(language, `Downloading update ${state.info.version} (${pct}%)`, `Descargando la actualización ${state.info.version} (${pct}%)`); break;
     case "ready": status = gameRunning ? tx(language, `Version ${state.info.version} is ready. Restart after you close the game.`, `La versión ${state.info.version} está lista. Reiniciá cuando cierres el juego.`) : tx(language, `Version ${state.info.version} is ready to install.`, `La versión ${state.info.version} está lista para instalar.`); break;
-    case "restarting": status = tx(language, "Saving and stopping hosted servers, then restarting to update", "Guardando y deteniendo los servidores, después reinicia para actualizar"); break;
+    case "restarting": status = tx(language, "Restarting to update; hosted servers stay on", "Reiniciando para actualizar; los servidores siguen encendidos"); break;
     case "error": status = state.stage === "download" ? tx(language, "Couldn't download the update.", "No se pudo descargar la actualización.") : tx(language, "Couldn't install the update.", "No se pudo instalar la actualización."); break;
   }
 

@@ -3,7 +3,7 @@
 
 use launcher_core::shared::{self, Link, Preview, Resolution, SharedList, SharedSession, Transfer, LOCK_BEAT};
 use launcher_core::{yggdrasil, LauncherCore, Progress, ProgressTx};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
@@ -81,19 +81,10 @@ fn note_transfer(app: &AppHandle, id: &str, t: &Transfer) {
     }
 }
 
-/// Lock, newest version, heartbeat.
-pub async fn begin(app: &AppHandle, id: &str) -> Result<(), String> {
-    let account = account(app).await?;
-    let core: LauncherCore = core(app);
-    let _world = world_lock(app, id).lock_owned().await;
-    push_log(app, id, say(app, "[launcher] Checking the shared server", "[launcher] Revisando el servidor compartido"), "info");
-    let session = core.shared_begin(&account, id, Some(&progress(app, id))).await.map_err(err)?;
-    note_transfer(app, id, &session.received);
-    if session.received.files > 0 {
-        push_log(app, id, say(app, format!("[launcher] Received {} changed files", session.received.files), format!("[launcher] Llegaron {} archivos con cambios", session.received.files)), "info");
-    }
+/// Keeps the lock alive while the launcher is open.
+fn beating(app: &AppHandle, id: &str, account: yggdrasil::Account, session: &SharedSession) -> tauri::async_runtime::JoinHandle<()> {
     let (app2, id2, shared_id, token) = (app.clone(), id.to_string(), session.id.clone(), session.token.clone());
-    let heart = tauri::async_runtime::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let Ok(http) = yggdrasil::http_client() else { return };
         let mut offline = false;
         loop {
@@ -111,8 +102,70 @@ pub async fn begin(app: &AppHandle, id: &str) -> Result<(), String> {
                 Err(_) => {}
             }
         }
+    })
+}
+
+/// The held lock as written beside the server, so a launcher opened later takes it over.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    session: SharedSession,
+    ran: bool,
+}
+
+fn lease_file(app: &AppHandle, id: &str) -> Option<std::path::PathBuf> {
+    let dir = launcher_core::hosting::server_dir(core(app).paths(), id).ok()?;
+    Some(launcher_core::keeper::keeper_dir(&dir).join("lease.json"))
+}
+
+fn remember(app: &AppHandle, id: &str) {
+    let saved = with_entry(app, id, |e| e.lease.as_ref().map(|l| Saved { session: l.session.clone(), ran: l.ran }));
+    let (Some(saved), Some(path)) = (saved, lease_file(app, id)) else { return };
+    let written = serde_json::to_vec(&saved).map_err(std::io::Error::from).and_then(|bytes| {
+        std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        std::fs::write(&path, bytes)
     });
+    if let Err(e) = written {
+        tracing::warn!("could not save the shared lock of {id}: {e}");
+    }
+}
+
+fn forget(app: &AppHandle, id: &str) {
+    if let Some(path) = lease_file(app, id) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Takes over the lock a previous launcher held for a server that is still running (or ended since).
+/// The heartbeat starts once the account is at hand.
+pub fn restore(app: &AppHandle, id: &str) {
+    let Some(bytes) = lease_file(app, id).and_then(|p| std::fs::read(p).ok()) else { return };
+    let Ok(Saved { session, ran }) = serde_json::from_slice(&bytes) else { return };
+    let (app2, id2, held) = (app.clone(), id.to_string(), session.clone());
+    let heart = tauri::async_runtime::spawn(async move {
+        match account(&app2).await {
+            Ok(a) => {
+                let _ = beating(&app2, &id2, a, &held).await;
+            }
+            Err(e) => push_log(&app2, &id2, say(&app2, format!("[launcher] The shared lock could not be renewed: {e}"), format!("[launcher] No se pudo renovar el turno compartido: {e}")), "warn"),
+        }
+    });
+    with_entry(app, id, |e| e.lease = Some(Lease { session, heart, ran }));
+}
+
+/// Lock, newest version, heartbeat.
+pub async fn begin(app: &AppHandle, id: &str) -> Result<(), String> {
+    let account = account(app).await?;
+    let core: LauncherCore = core(app);
+    let _world = world_lock(app, id).lock_owned().await;
+    push_log(app, id, say(app, "[launcher] Checking the shared server", "[launcher] Revisando el servidor compartido"), "info");
+    let session = core.shared_begin(&account, id, Some(&progress(app, id))).await.map_err(err)?;
+    note_transfer(app, id, &session.received);
+    if session.received.files > 0 {
+        push_log(app, id, say(app, format!("[launcher] Received {} changed files", session.received.files), format!("[launcher] Llegaron {} archivos con cambios", session.received.files)), "info");
+    }
+    let heart = beating(app, id, account, &session);
     with_entry(app, id, |e| e.lease = Some(Lease { session, heart, ran: false }));
+    remember(app, id);
     Ok(())
 }
 
@@ -122,6 +175,7 @@ pub fn mark_ran(app: &AppHandle, id: &str) {
             lease.ran = true;
         }
     });
+    remember(app, id);
 }
 
 /// After the process is gone: publish if it ended well, free the lock. Does nothing without a lease.
@@ -150,6 +204,7 @@ pub async fn end(app: &AppHandle, id: &str, outcome: Outcome) {
     };
     // Kept alive while the upload ran.
     lease.heart.abort();
+    forget(app, id);
     match result {
         Ok(Some(t)) => {
             note_transfer(app, id, &t);

@@ -57,10 +57,12 @@ pub struct Transfer {
 }
 
 /// A held lock.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSession {
     pub id: String,
     pub token: String,
+    /// What arrived when the lock was taken; only of interest at that moment.
+    #[serde(skip)]
     pub received: Transfer,
     was_dirty: bool,
 }

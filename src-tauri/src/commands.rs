@@ -104,8 +104,8 @@ pub async fn server_set_auto_restart(app: AppHandle, id: String, enabled: bool) 
 }
 
 #[tauri::command]
-pub async fn servers_stop_for_update(app: AppHandle) -> CmdResult<()> {
-    crate::servers::stop_for_update(&app).await
+pub async fn servers_prepare_update(app: AppHandle) -> CmdResult<u32> {
+    crate::servers::prepare_update(&app).await
 }
 
 #[tauri::command]

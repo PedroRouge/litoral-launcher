@@ -1280,15 +1280,16 @@ pub async fn cf_import_manual_files(app: &AppHandle, instance_id: &str, dir: &st
 /// "Share my world" from the launcher, for any version or loader: the player opens the world to LAN in the game
 /// and gives the port the game shows; this opens the tunnel and returns the address friends use.
 pub async fn world_share(app: &AppHandle, port: u16) -> Result<String, String> {
-    let address = open_tunnel_to(app, port).await?;
+    let address = open_tunnel_to(app, port, None).await?;
     crate::hosting_offer::set(app, &address, port, None);
     Ok(address)
 }
 
 /// Opens (or re-points) the tunnel to a local port and returns the public address.
-pub async fn open_tunnel_to(app: &AppHandle, port: u16) -> Result<String, String> {
+/// With `keeper`, the tunnel is carried by that hosted server's keeper and outlives the launcher.
+pub async fn open_tunnel_to(app: &AppHandle, port: u16, keeper: Option<&launcher_core::hosting::RunningServer>) -> Result<String, String> {
     let shared = app.state::<AppState>().ingame.clone();
-    crate::ingame::open_world(app, &shared, port, true).await.map_err(|r| {
+    crate::ingame::open_world(app, &shared, port, true, keeper).await.map_err(|r| {
         let code = r.body["error"].as_str().unwrap_or("failed").to_string();
         let msg = r.body["message"].as_str().unwrap_or("The tunnel could not be opened.").to_string();
         format!("{code}: {msg}")
@@ -1296,7 +1297,7 @@ pub async fn open_tunnel_to(app: &AppHandle, port: u16) -> Result<String, String
 }
 
 pub fn world_unshare(app: &AppHandle) {
-    crate::ingame::stop(&app.state::<AppState>().ingame);
+    crate::ingame::unshare(app);
 }
 
 pub async fn game_invites(app: &AppHandle) -> Result<Vec<launcher_core::friends::GameInvite>, String> {

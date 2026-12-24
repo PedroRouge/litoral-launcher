@@ -4,12 +4,15 @@ import { ipc, toAppError } from "../lib/ipc";
 import { appVersion, checkForUpdate } from "../lib/updater";
 import type { UpdateHandle, UpdateInfo } from "../lib/updater";
 import { useLauncher } from "./useLauncher";
+import { tx, useLanguage } from "../lib/language";
 
 /** First check right after start (the window is already up); then every 6 hours and when you come back to it. */
 const FIRST_CHECK_DELAY_MS = 2_000;
 /** Coming back to the window re-checks when the last answer is older than this. */
 const STALE_AFTER_MS = 30 * 60 * 1000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Time to read that the server stays on before the launcher closes to update. */
+const NOTICE_MS = 2_500;
 
 export type UpdateState =
   | { kind: "idle" }
@@ -48,6 +51,7 @@ export function useUpdater(): UpdaterCtx {
 
 export function UpdaterProvider({ children }: { children: ReactNode }) {
   const { settings, launch, notify } = useLauncher();
+  const { language } = useLanguage();
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
   const [currentVersion, setCurrentVersion] = useState("");
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -127,16 +131,22 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     if (!handle || busyRef.current || gameRef.current) return;
     busyRef.current = true;
     setState({ kind: "restarting", info: handle.info });
-    // Installing closes the app: hosted servers save and stop first, or nothing is installed.
-    ipc.serversStopForUpdate()
-      .then(() => handle.installAndRestart())
+    // Installing closes the app; hosted servers keep running and are picked up again on the way back.
+    ipc.serversPrepareUpdate()
+      .then(async (kept) => {
+        if (kept > 0) {
+          notify(tx(language, "The server is still on while the launcher updates.", "El servidor sigue encendido mientras se actualiza el launcher."), "ok");
+          await new Promise((done) => window.setTimeout(done, NOTICE_MS));
+        }
+        await handle.installAndRestart();
+      })
       .catch((e: unknown) => {
         busyRef.current = false;
         const { message } = toAppError(e);
         setState({ kind: "error", info: handle.info, stage: "install", message });
         notify(message, "err");
       });
-  }, [notify]);
+  }, [notify, language]);
 
   const retry = useCallback(() => {
     const s = stateRef.current;

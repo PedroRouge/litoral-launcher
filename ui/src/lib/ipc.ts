@@ -558,9 +558,7 @@ const mockBackend = {
   setBackgroundPrefs: async (_closeToTray: boolean, _notify: boolean, language: string): Promise<void> => {
     mockSpanish = language === "es";
   },
-  serversStopForUpdate: async (): Promise<void> => {
-    for (const s of mockServers.filter((x) => x.status !== "stopped")) await mockBackendServerStop(s.id);
-  },
+  serversPrepareUpdate: async (): Promise<number> => mockServers.filter((x) => x.status !== "stopped").length,
   serverStats: async (id: string): Promise<ServerStats> => {
     devFail("server_stats");
     return mockPanel.stats(id);
@@ -1008,7 +1006,7 @@ const real = {
   serverList: () => tauriInvoke<ServerInfo[]>("server_list"),
   serverCreate: (p: NewServerParams) => tauriInvoke<ServerInfo>("server_create", { ...p }),
   serverDelete: (id: string) => tauriInvoke<void>("server_delete", { id }),
-  serversStopForUpdate: () => tauriInvoke<void>("servers_stop_for_update"),
+  serversPrepareUpdate: () => tauriInvoke<number>("servers_prepare_update"),
   serverSetAutoRestart: (id: string, enabled: boolean) => tauriInvoke<void>("server_set_auto_restart", { id, enabled }),
   serverStats: (id: string) => tauriInvoke<ServerStats>("server_stats", { id }),
   serverPlayerAction: (id: string, action: PlayerAction, name: string) => tauriInvoke<void>("server_player_action", { id, action, name }),
@@ -1225,7 +1223,7 @@ export const ipc = {
   backupDelete: wrap((id: string, backup: string) => backend().backupDelete(id, backup)),
   serverList: wrap(() => backend().serverList()),
   setBackgroundPrefs: wrap((closeToTray: boolean, notify: boolean, language: string) => backend().setBackgroundPrefs(closeToTray, notify, language)),
-  serversStopForUpdate: wrap(() => backend().serversStopForUpdate()),
+  serversPrepareUpdate: wrap(() => backend().serversPrepareUpdate()),
   serverSetAutoRestart: wrap((id: string, enabled: boolean) => backend().serverSetAutoRestart(id, enabled)),
   serverStats: wrap((id: string) => backend().serverStats(id)),
   serverPlayerAction: wrap((id: string, action: PlayerAction, name: string) => backend().serverPlayerAction(id, action, name)),

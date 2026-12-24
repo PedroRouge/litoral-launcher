@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use launcher_core::hosting::{HostedServer, NewServer, RunningServer};
+use launcher_core::hosting::{Attached, HostedServer, NewServer, RunningServer};
+use launcher_core::keeper;
 use launcher_core::server_panel::{self, Health};
 use launcher_core::server_watch::{self, RestartPolicy, MAX_RESTARTS};
 use launcher_core::{yggdrasil, LauncherCore, LogLine, LogStream};
@@ -345,6 +346,8 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     } else {
         None
     };
+    // A crash restart takes the tunnel down with the old process: it is opened again once ready.
+    let reshare = with_entry(app, id, |e| e.address.take().is_some());
     with_entry(app, id, |e| {
         e.handle = None;
         e.fatal = None;
@@ -356,7 +359,7 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     });
     set_status(app, id, "preparing", None);
     push_log(app, id, say(app, "[launcher] Preparing the server (Java and files)", "[launcher] Preparando el servidor (Java y archivos)"), "info");
-    let (tx, mut rx) = mpsc::unbounded_channel::<LogLine>();
+    let (tx, rx) = mpsc::unbounded_channel::<LogLine>();
     let (ptx, forwarder) = server_progress::channel(app, Some(format!("server:{id}")), Plan::Start);
     // Waits for a copy or a restore that is still touching the world.
     drop(world_lock(app, id).lock_owned().await);
@@ -381,7 +384,12 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
     if unwanted {
         handle.stop();
     }
+    follow(app, id, handle, rx, reshare);
+    Ok(())
+}
 
+/// Reads what the server prints and handles its end, for one just started or one found running.
+fn follow(app: &AppHandle, id: &str, handle: RunningServer, mut rx: mpsc::UnboundedReceiver<LogLine>, reshare: bool) {
     let (a1, id1) = (app.clone(), id.to_string());
     let pump = tauri::async_runtime::spawn(async move {
         while let Some(l) = rx.recv().await {
@@ -412,6 +420,14 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
                 server_copies::schedule(&a1, &id1);
                 // Whitelist and operators are typed into the console once the server accepts commands.
                 apply_access(&a1, &id1).await;
+                if reshare {
+                    let (app, id) = (a1.clone(), id1.clone());
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = share(&app, &id).await {
+                            push_log(&app, &id, say(&app, format!("[launcher] Could not share it again: {e}"), format!("[launcher] No se pudo volver a compartir: {e}")), "warn");
+                        }
+                    });
+                }
             }
         }
     });
@@ -430,7 +446,64 @@ async fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
         let _ = tokio::time::timeout(Duration::from_secs(2), pump).await;
         exited(&a2, &id2, code).await;
     });
-    Ok(())
+}
+
+/// Takes over the servers that kept running while the launcher was closed or being updated, and
+/// finishes the ones that ended meanwhile.
+pub async fn adopt_all(app: &AppHandle) {
+    let c = core(app);
+    let list = match c.server_list().await {
+        Ok(l) => l,
+        Err(e) => return tracing::warn!("could not look for running servers: {e}"),
+    };
+    for server in list {
+        let (tx, rx) = mpsc::unbounded_channel::<LogLine>();
+        if let Some(found) = launcher_core::hosting::attach(c.paths(), &server.id, tx) {
+            adopt(app, server, found, rx);
+        }
+    }
+}
+
+fn adopt(app: &AppHandle, server: HostedServer, found: Attached, rx: mpsc::UnboundedReceiver<LogLine>) {
+    let id = server.id.as_str();
+    let dir = launcher_core::hosting::server_dir(core(app).paths(), id);
+    let address = dir.ok().and_then(|d| keeper::saved_share(&d)).filter(|_| found.alive && found.server.controllable());
+    let ready = with_entry(app, id, |e| {
+        e.name = server.name.clone();
+        e.started_ms = found.started_ms;
+        // One that ended with no launcher open is not restarted now: it may be days old.
+        e.requested = !found.alive;
+        e.handle = Some(found.server.clone());
+        e.address = address.clone();
+        for l in &found.backlog {
+            // Old lag warnings are not news: time zero makes them expire at once.
+            e.health.observe(&l.line, 0);
+            e.ready |= l.line.contains("Done (") && l.line.contains("For help");
+        }
+        e.ready
+    });
+    for l in &found.backlog {
+        push_log(app, id, l.line.clone(), level_of(l));
+    }
+    crate::shared::restore(app, id);
+    if let Some(address) = &address {
+        crate::hosting_offer::set(app, address, server.port, Some(id));
+        crate::ingame::keeping(app);
+    }
+    // Without a console there is no telling whether it finished loading: shown as up.
+    set_status(app, id, if ready || (found.alive && !found.server.controllable()) { "running" } else { "starting" }, None);
+    if found.alive {
+        push_log(app, id, say(app, "[launcher] The server kept running: the launcher has it again", "[launcher] El servidor siguió encendido: el launcher lo retomó"), "info");
+        if !found.server.controllable() {
+            push_log(app, id, say(app, "[launcher] Its console could not be recovered: it can only be force stopped", "[launcher] No se pudo recuperar su consola: solo se puede forzar la detención"), "warn");
+        }
+        if ready {
+            server_copies::schedule(app, id);
+            // A copy cut short by closing the launcher would have left saving paused.
+            let _ = found.server.command("save-on");
+        }
+    }
+    follow(app, id, found.server, rx, false);
 }
 
 /// Boxed to break the cycle `launch` -> watcher -> `exited` -> `launch`.
@@ -450,8 +523,7 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
         }
         let outcome = if ready && code == Some(0) { crate::shared::Outcome::Clean } else { crate::shared::Outcome::Broken };
         crate::shared::end(app, id, outcome).await;
-        with_entry(app, id, |e| e.address = None);
-        set_status(app, id, "stopped", code);
+        finished(app, id, code);
         return;
     }
     // A fatal line of the server is quoted as it was printed.
@@ -510,7 +582,12 @@ async fn exited(app: &AppHandle, id: &str, code: Option<i32>) {
         }
     }
     crate::shared::end(app, id, crate::shared::Outcome::Broken).await;
+    finished(app, id, code);
+}
+
+fn finished(app: &AppHandle, id: &str, code: Option<i32>) {
     with_entry(app, id, |e| e.address = None);
+    launcher_core::hosting::forget(core(app).paths(), id);
     set_status(app, id, "stopped", code);
 }
 
@@ -614,6 +691,9 @@ pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
         return Ok(());
     }
     let h = handle_of(app, id)?;
+    if !h.controllable() {
+        push_log(app, id, say(app, "[launcher] There is no console for this server: forcing it to stop", "[launcher] Este servidor no tiene consola: se fuerza la detención"), "warn");
+    }
     set_status(app, id, "stopping", None);
     let world = world_lock(app, id);
     tauri::async_runtime::spawn(async move {
@@ -652,11 +732,39 @@ pub fn logs(app: &AppHandle, id: &str) -> Vec<ServerLog> {
 /// Opens (or re-points) the tunnel to this server's port and remembers the public address.
 pub async fn share(app: &AppHandle, id: &str) -> Result<String, String> {
     let s = launcher_core::hosting::get(core(app).paths(), id).await.map_err(err)?;
-    let address = crate::bridge::open_tunnel_to(app, s.port).await?;
+    let handle = handle_of(app, id)?;
+    let address = crate::bridge::open_tunnel_to(app, s.port, Some(&handle)).await?;
+    if let Ok(dir) = launcher_core::hosting::server_dir(core(app).paths(), id) {
+        keeper::save_share(&dir, Some(&address));
+    }
     crate::hosting_offer::set(app, &address, s.port, Some(id));
     let sv = servers(app);
     lock(&sv.inner).entry(id.to_string()).or_default().address = Some(address.clone());
     Ok(address)
+}
+
+/// Closes the tunnels the keepers hold, except the one of `keep`.
+pub fn unshare_all(app: &AppHandle, keep: Option<u32>) {
+    let shared: Vec<(String, Option<RunningServer>)> = lock(&servers(app).inner)
+        .iter_mut()
+        .filter(|(_, e)| e.address.is_some() && e.handle.as_ref().map(RunningServer::pid) != keep)
+        .map(|(id, e)| {
+            e.address = None;
+            (id.clone(), e.handle.clone())
+        })
+        .collect();
+    for (id, handle) in shared {
+        if let Ok(dir) = launcher_core::hosting::server_dir(core(app).paths(), &id) {
+            keeper::save_share(&dir, None);
+        }
+        if let Some(h) = handle.filter(RunningServer::is_running) {
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = h.close_tunnel().await {
+                    tracing::warn!("could not close the tunnel of a server: {e}");
+                }
+            });
+        }
+    }
 }
 
 /// Asks every server to save and stop and calls off pending restarts. `false` if any is still up after `max`.
@@ -696,20 +804,37 @@ pub async fn stop_all_and_wait(app: &AppHandle, max: Duration) {
     }
 }
 
-/// Before an update replaces the launcher: every server must have saved and stopped, or nothing is installed.
-pub async fn stop_for_update(app: &AppHandle) -> Result<(), String> {
-    let stopped = stop_all(app, Duration::from_secs(60)).await;
-    // The launcher stays open if the install fails, so servers can be started again.
-    servers(app).quitting.store(false, Ordering::SeqCst);
-    if stopped {
-        Ok(())
-    } else {
-        Err(say(
+/// Before an update replaces the launcher. Servers stay on (their keepers do not need the launcher),
+/// so this only waits for whatever must not be cut in half: a start, a stop, a copy. Returns how many
+/// servers stay on.
+pub async fn prepare_update(app: &AppHandle) -> Result<u32, String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let busy = || {
+        say(
             app,
-            "server_still_running: a hosted server has not finished stopping. Check its console and try the update again.",
-            "server_still_running: un servidor todavía no terminó de detenerse. Revisá su consola y volvé a intentar la actualización.",
-        ))
+            "server_busy: a hosted server is still starting, stopping or saving. Try the update again in a moment.",
+            "server_busy: un servidor todavía está iniciando, deteniéndose o guardando. Volvé a intentar la actualización en un momento.",
+        )
+    };
+    let in_between = || lock(&servers(app).inner).values().any(|e| !matches!(e.status.as_str(), "" | "stopped" | "starting" | "running"));
+    while in_between() {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(busy());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    let worlds: Vec<_> = lock(&servers(app).inner).values().map(|e| e.world.clone()).collect();
+    for world in worlds {
+        if tokio::time::timeout_at(deadline, world.lock_owned()).await.is_err() {
+            return Err(busy());
+        }
+    }
+    let kept = active_servers(app).len();
+    if kept > 0 {
+        let body = if kept == 1 { ("The server is still on while the launcher updates.", "El servidor sigue encendido mientras se actualiza el launcher.") } else { ("The servers are still on while the launcher updates.", "Los servidores siguen encendidos mientras se actualiza el launcher.") };
+        crate::background::show(app, "Litoral Launcher", &say(app, body.0, body.1));
+    }
+    Ok(u32::try_from(kept).unwrap_or(u32::MAX))
 }
 
 /// A server that is up, on its way up or about to be restarted.

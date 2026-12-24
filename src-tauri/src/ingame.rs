@@ -2,10 +2,12 @@
 //! player's world to friends through a tunnel. The mod is the same small piece for every loader and version;
 //! everything that needs the account, the network or the tunnel program lives here.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use launcher_core::forward::{Forwarder, SHARE_PORT};
+use launcher_core::hosting::RunningServer;
 use launcher_core::localapi::{ApiRequest, ApiResponse, Handler, LocalApi};
 use launcher_core::tunnel::{self, ClaimState, RunningDaemon};
 use launcher_core::{friends, yggdrasil, LauncherCore};
@@ -16,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::events;
 use crate::model::LogLevel;
-use crate::state::lock;
+use crate::state::{lock, AppState};
 
 /// Fixed name of the one tunnel used for "the world I am playing right now".
 const WORLD_TUNNEL: &str = "world";
@@ -41,6 +43,8 @@ pub struct Shared {
     pub(crate) offer: Mutex<Option<crate::hosting_offer::Offer>>,
     /// Serializes `share` so two clicks never start two tunnel programs.
     share_gate: tokio::sync::Mutex<()>,
+    /// A hosted server's keeper is carrying the tunnel, not this process.
+    kept: AtomicBool,
 }
 
 pub async fn start(app: AppHandle, shared: Arc<Shared>) -> Result<LocalApi, String> {
@@ -54,11 +58,11 @@ pub async fn start(app: AppHandle, shared: Arc<Shared>) -> Result<LocalApi, Stri
 impl Shared {
     /// Whether something is still carrying the tunnel.
     pub(crate) fn tunnel_up(&self) -> bool {
-        lock(&self.relay).is_some() || lock(&self.daemon).as_ref().is_some_and(|d| d.is_running())
+        self.kept.load(Ordering::Relaxed) || lock(&self.relay).is_some() || lock(&self.daemon).as_ref().is_some_and(|d| d.is_running())
     }
 }
 
-/// Stops the tunnel program when the game closes.
+/// Stops what this process carries, when the game closes. A server shared through its keeper stays.
 pub fn stop(shared: &Shared) {
     if let Some(d) = lock(&shared.daemon).take() {
         d.stop();
@@ -67,7 +71,22 @@ pub fn stop(shared: &Shared) {
         r.stop();
     }
     *lock(&shared.cached) = None;
-    *lock(&shared.offer) = None;
+    if !shared.kept.load(Ordering::Relaxed) {
+        *lock(&shared.offer) = None;
+    }
+}
+
+/// The player stopped sharing: everything closes.
+pub fn unshare(app: &AppHandle) {
+    let shared = app.state::<AppState>().ingame.clone();
+    shared.kept.store(false, Ordering::Relaxed);
+    crate::servers::unshare_all(app, None);
+    stop(&shared);
+}
+
+/// A server found running is still shared through its keeper.
+pub fn keeping(app: &AppHandle) {
+    app.state::<AppState>().ingame.kept.store(true, Ordering::Relaxed);
 }
 
 fn bad(e: impl std::fmt::Display) -> ApiResponse {
@@ -168,7 +187,7 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
         return ApiResponse::error(400, "bad_port", "That is not a valid port.");
     };
     // The game must never hang on the browser step: it gets "needs approval" plus the page and asks again.
-    match open_world(app, shared, port, false).await {
+    match open_world(app, shared, port, false, None).await {
         Ok(address) => {
             crate::hosting_offer::set(app, &address, port, None);
             ApiResponse::ok(json!({ "address": address }))
@@ -179,7 +198,7 @@ async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
 
 /// Shared by the in-game button and the launcher's "Share my world": link the tunnel program the first time,
 /// keep it running, and make sure a tunnel points at `port`.
-pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_link: bool) -> Result<String, ApiResponse> {
+pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_link: bool, keeper: Option<&RunningServer>) -> Result<String, ApiResponse> {
     if !(1024..=65535).contains(&port) {
         return Err(ApiResponse::error(400, "bad_port", "That is not a valid port."));
     }
@@ -190,8 +209,24 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     let core = app.state::<LauncherCore>().inner().clone();
     let api = core.playit();
 
+    // One thing is shared at a time: whatever else was open closes first.
+    crate::servers::unshare_all(app, keeper.map(RunningServer::pid));
+    shared.kept.store(false, Ordering::Relaxed);
+    if keeper.is_some() {
+        if let Some(d) = lock(&shared.daemon).take() {
+            d.stop();
+        }
+        if let Some(r) = lock(&shared.relay).take() {
+            r.stop();
+        }
+    }
+
     // Litoral's own relay first (no browser step); playit.gg stays as the alternative.
-    match open_relay(app, shared, &acct, port).await {
+    let relayed = match keeper {
+        Some(server) => kept_relay(shared, &acct, server, port).await,
+        None => open_relay(app, shared, &acct, port).await,
+    };
+    match relayed {
         Ok(address) => return Ok(address),
         Err(why) => events::emit_log(app, format!("[tunnel] Litoral relay not used ({why}); trying playit.gg"), LogLevel::Info),
     }
@@ -199,25 +234,29 @@ pub async fn open_world(app: &AppHandle, shared: &Shared, port: u16, wait_for_li
     if !tunnel::is_linked(core.paths()).await {
         link(app, &core, &api, shared, wait_for_link).await?;
     }
-    let port = forward_to(shared, port).await?;
-    let running = lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
+    let unavailable = |e: launcher_core::Error| ApiResponse::error(502, "tunnel_unavailable", &e.to_string());
+    let running = keeper.is_none() && lock(&shared.daemon).as_ref().is_some_and(|d| d.is_running());
     let mark = tunnel::log_mark(core.paths()).await;
-    if !running {
-        let exe = core
-            .tunnel_daemon_path()
-            .await
-            .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
-        let (tx, mut rx) = mpsc::unbounded_channel::<launcher_core::LogLine>();
-        tauri::async_runtime::spawn(async move {
-            while let Some(l) = rx.recv().await {
-                tracing::debug!(target: "tunnel", "{}", l.line);
-            }
-        });
-        let d = tunnel::start_daemon(core.paths(), &exe, tx)
-            .await
-            .map_err(|e| ApiResponse::error(502, "tunnel_unavailable", &e.to_string()))?;
-        *lock(&shared.daemon) = Some(d);
-    }
+    let port = if let Some(server) = keeper {
+        let exe = core.tunnel_daemon_path().await.map_err(unavailable)?;
+        let port = server.open_playit(exe, port).await.map_err(unavailable)?;
+        shared.kept.store(true, Ordering::Relaxed);
+        port
+    } else {
+        let port = forward_to(shared, port).await?;
+        if !running {
+            let exe = core.tunnel_daemon_path().await.map_err(unavailable)?;
+            let (tx, mut rx) = mpsc::unbounded_channel::<launcher_core::LogLine>();
+            tauri::async_runtime::spawn(async move {
+                while let Some(l) = rx.recv().await {
+                    tracing::debug!(target: "tunnel", "{}", l.line);
+                }
+            });
+            let d = tunnel::start_daemon(core.paths(), &exe, tx).await.map_err(unavailable)?;
+            *lock(&shared.daemon) = Some(d);
+        }
+        port
+    };
     let t = match tunnel::open_tunnel(&api, core.paths(), WORLD_TUNNEL, port, Duration::from_secs(60)).await {
         Ok(t) => t,
         Err(e) => {
@@ -246,6 +285,15 @@ async fn forget_if_rejected(core: &LauncherCore, shared: &Shared, error: Option<
     }
     *lock(&shared.claim) = None;
     Err(ApiResponse::error(401, "tunnel_invalid_key", "playit.gg no longer accepts the saved link. Share again to link it anew."))
+}
+
+/// The relay tunnel of a hosted server, carried by its keeper.
+async fn kept_relay(shared: &Shared, acct: &yggdrasil::Account, server: &RunningServer, port: u16) -> Result<String, String> {
+    let http = yggdrasil::http_client().map_err(|e| e.to_string())?;
+    let (_, relay_addr) = friends::relay_ticket(&http, acct).await.map_err(|e| e.to_string())?;
+    let address = server.open_relay(relay_addr, port).await.map_err(|e| e.to_string())?;
+    shared.kept.store(true, Ordering::Relaxed);
+    Ok(address)
 }
 
 /// Points the fixed share port at the world on `port` and returns the fixed port.
