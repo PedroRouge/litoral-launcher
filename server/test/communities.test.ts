@@ -188,6 +188,47 @@ describe("communities", () => {
     expect(last).toBe(429);
   });
 
+  it("holds the limits under parallel requests", async () => {
+    const { ana, beto, eve, id, general } = await world();
+    const burst = async (n: number, f: (i: number) => ReturnType<typeof api>) => (await Promise.all(Array.from({ length: n }, (_, i) => f(i)))).map((r) => r.status);
+    const ok = (statuses: number[]) => statuses.filter((s) => s < 300).length;
+    const n = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+
+    // ana already owns one
+    expect(ok(await burst(12, (i) => api("POST", "/v1/communities", { token: ana, body: { name: `c${i}` } })))).toBe(LIMITS.owned - 1);
+    expect([await count("communities"), await count("channels"), await count("community_members")]).toEqual([LIMITS.owned, LIMITS.owned, LIMITS.owned + 1]);
+
+    expect(ok(await burst(30, (i) => api("POST", `/v1/communities/${id}/channels`, { token: ana, body: { name: `c${i}` } })))).toBe(LIMITS.channels - 1);
+    const { results } = await env.DB.prepare("SELECT id FROM channels WHERE community_id = ?").bind(id).all<{ id: number }>();
+    expect(results.map((c) => c.id)).toContain(general);
+    expect(ok(await burst(results.length, (i) => api("DELETE", `/v1/channels/${results[i]!.id}`, { token: ana })))).toBe(LIMITS.channels - 1);
+    expect(await n(`SELECT COUNT(*) AS n FROM channels WHERE community_id = ${id}`)).toBe(1);
+
+    // one seat left: of two friends invited at once, only one gets it
+    await befriend(ana, eve, "eve", "ana");
+    const cara = await user("cara");
+    await befriend(ana, cara, "cara", "ana");
+    for (let i = 2; i < LIMITS.members - 1; i++) {
+      const u = await env.DB.prepare("INSERT INTO users (username, username_lower, password_hash, created_at) VALUES (?1, ?1, 'x', 0)").bind(`p${i}`).run();
+      await env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) VALUES (?, ?, 'member', 0, 0)").bind(id, u.meta.last_row_id).run();
+    }
+    expect(ok(await burst(2, (i) => api("POST", `/v1/communities/${id}/invites`, { token: ana, body: { username: ["eve", "cara"][i] } })))).toBe(1);
+    expect(await n(`SELECT COUNT(*) AS n FROM community_members WHERE community_id = ${id}`)).toBe(LIMITS.members);
+
+    // one membership left: of several invitations accepted at once, only one goes through
+    const me = await n("SELECT id AS n FROM users WHERE username = 'beto'");
+    const owner = await n("SELECT id AS n FROM users WHERE username = 'p2'");
+    const extra: number[] = [];
+    for (let i = 0; i < LIMITS.joined + 2; i++) {
+      const c = (await env.DB.prepare("INSERT INTO communities (owner_id, name, created_at) VALUES (?, 'x', 0)").bind(owner).run()).meta.last_row_id;
+      const state = i < LIMITS.joined - 2 ? "member" : "invited";
+      if (state === "invited") extra.push(c);
+      await env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) VALUES (?, ?, ?, 0, 0)").bind(c, me, state).run();
+    }
+    expect(ok(await burst(extra.length, (i) => api("POST", `/v1/communities/${extra[i]}/accept`, { token: beto })))).toBe(1);
+    expect(await n(`SELECT COUNT(*) AS n FROM community_members WHERE user_id = ${me} AND state = 'member'`)).toBe(LIMITS.joined);
+  });
+
   it("shows reactions, replies and who is typing", async () => {
     const { ana, beto, general } = await world();
     const first = (await say(ana, general, "¿vamos?")).body.id;

@@ -14,21 +14,25 @@ const changing = (env: Env, user: AuthUser) => rateLimit(env, `community:${user.
 
 const count = async (env: Env, sql: string, ...values: number[]) => (await env.DB.prepare(sql).bind(...values).first<{ n: number }>())?.n ?? 0;
 
-const joinedCount = (env: Env, userId: number) => count(env, "SELECT COUNT(*) AS n FROM community_members WHERE user_id = ? AND state = 'member'", userId);
+// Every limit is a condition of the statement that writes: counting first and writing after would let
+// parallel requests all see room. The counts afterwards only choose which error to report.
+const JOINED = "(SELECT COUNT(*) FROM community_members WHERE user_id = ? AND state = 'member')";
 
 export async function create(req: Request, env: Env, user: AuthUser): Promise<Response> {
   await changing(env, user);
   const name = communityName((await readJson(req)).name);
-  if ((await count(env, "SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?", user.id)) >= LIMITS.owned) throw limit("owned_limit", `You can own up to ${LIMITS.owned} communities.`);
-  if ((await joinedCount(env, user.id)) >= LIMITS.joined) throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
   const t = now();
-  const made = await env.DB.prepare("INSERT INTO communities (owner_id, name, created_at) VALUES (?, ?, ?)").bind(user.id, name, t).run();
-  const id = made.meta.last_row_id;
-  const [, channel] = await env.DB.batch([
-    env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) VALUES (?, ?, 'member', ?, ?)").bind(id, user.id, user.id, t),
-    env.DB.prepare("INSERT INTO channels (community_id, name, created_at) VALUES (?, 'general', ?)").bind(id, t),
+  // One transaction; each insert only happens if the one before it did.
+  const [made, , channel] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO communities (owner_id, name, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM communities WHERE owner_id = ?) < ? AND ${JOINED} < ?`).bind(user.id, name, t, user.id, LIMITS.owned, user.id, LIMITS.joined),
+    env.DB.prepare("INSERT INTO community_members (community_id, user_id, state, invited_by, created_at) SELECT last_insert_rowid(), ?, 'member', ?, ? WHERE changes() > 0").bind(user.id, user.id, t),
+    env.DB.prepare("INSERT INTO channels (community_id, name, created_at) SELECT community_id, 'general', ? FROM community_members WHERE rowid = last_insert_rowid() AND changes() > 0").bind(t),
   ]);
-  return json({ id, channelId: channel!.meta.last_row_id }, 201);
+  if (!made!.meta.changes) {
+    if ((await count(env, "SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?", user.id)) >= LIMITS.owned) throw limit("owned_limit", `You can own up to ${LIMITS.owned} communities.`);
+    throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
+  }
+  return json({ id: made!.meta.last_row_id, channelId: channel!.meta.last_row_id }, 201);
 }
 
 interface MemberRow {
@@ -92,11 +96,20 @@ export async function invite(req: Request, env: Env, user: AuthUser, id: number)
   await rateLimit(env, `cinvite:${user.id}`, 30, 3600);
   await memberOf(env, user, id);
   const friend = await friendOf(env, user, parseUsername((await readJson(req)).username));
-  const existing = await env.DB.prepare("SELECT state FROM community_members WHERE community_id = ? AND user_id = ?").bind(id, friend.id).first<{ state: string }>();
-  if (existing) throw limit(existing.state === "member" ? "already_member" : "already_invited", "That player is already in or invited.");
-  if ((await count(env, "SELECT COUNT(*) AS n FROM community_members WHERE community_id = ?", id)) >= LIMITS.members) throw limit("community_full", `A community holds up to ${LIMITS.members} players.`);
-  if ((await count(env, "SELECT COUNT(*) AS n FROM community_members WHERE user_id = ? AND state = 'invited'", friend.id)) >= LIMITS.pendingInvites) throw limit("invite_limit", "That player has too many pending invitations.");
-  await env.DB.prepare("INSERT OR IGNORE INTO community_members (community_id, user_id, state, invited_by, created_at) VALUES (?, ?, 'invited', ?, ?)").bind(id, friend.id, user.id, now()).run();
+  const added = await env.DB.prepare(
+    `INSERT OR IGNORE INTO community_members (community_id, user_id, state, invited_by, created_at)
+     SELECT ?, ?, 'invited', ?, ?
+      WHERE (SELECT COUNT(*) FROM community_members WHERE community_id = ?) < ?
+        AND (SELECT COUNT(*) FROM community_members WHERE user_id = ? AND state = 'invited') < ?`,
+  )
+    .bind(id, friend.id, user.id, now(), id, LIMITS.members, friend.id, LIMITS.pendingInvites)
+    .run();
+  if (!added.meta.changes) {
+    const existing = await env.DB.prepare("SELECT state FROM community_members WHERE community_id = ? AND user_id = ?").bind(id, friend.id).first<{ state: string }>();
+    if (existing) throw limit(existing.state === "member" ? "already_member" : "already_invited", "That player is already in or invited.");
+    if ((await count(env, "SELECT COUNT(*) AS n FROM community_members WHERE community_id = ?", id)) >= LIMITS.members) throw limit("community_full", `A community holds up to ${LIMITS.members} players.`);
+    throw limit("invite_limit", "That player has too many pending invitations.");
+  }
   return json({ ok: true }, 201);
 }
 
@@ -109,12 +122,13 @@ export async function respond(env: Env, user: AuthUser, id: number, accept: bool
     await env.DB.prepare("DELETE FROM community_members WHERE community_id = ? AND user_id = ? AND state = 'invited'").bind(id, user.id).run();
     return json({ ok: true });
   }
-  if ((await joinedCount(env, user.id)) >= LIMITS.joined) throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
-  await env.DB.prepare(
-    "UPDATE community_members SET state = 'member', joined_after = COALESCE((SELECT MAX(id) FROM channel_messages), 0) WHERE community_id = ? AND user_id = ? AND state = 'invited'",
+  const joined = await env.DB.prepare(
+    `UPDATE community_members SET state = 'member', joined_after = COALESCE((SELECT MAX(id) FROM channel_messages), 0)
+      WHERE community_id = ? AND user_id = ? AND state = 'invited' AND ${JOINED} < ?`,
   )
-    .bind(id, user.id)
+    .bind(id, user.id, user.id, LIMITS.joined)
     .run();
+  if (!joined.meta.changes) throw limit("joined_limit", `You can be in up to ${LIMITS.joined} communities.`);
   return json({ ok: true });
 }
 
@@ -162,9 +176,13 @@ export async function createChannel(req: Request, env: Env, user: AuthUser, id: 
   await changing(env, user);
   await ownerOf(env, user, id);
   const name = channelName((await readJson(req)).name);
-  if ((await count(env, "SELECT COUNT(*) AS n FROM channels WHERE community_id = ?", id)) >= LIMITS.channels) throw limit("channel_limit", `A community holds up to ${LIMITS.channels} channels.`);
-  const made = await env.DB.prepare("INSERT OR IGNORE INTO channels (community_id, name, created_at) VALUES (?, ?, ?)").bind(id, name, now()).run();
-  if (!made.meta.changes) throw nameTaken();
+  const made = await env.DB.prepare("INSERT OR IGNORE INTO channels (community_id, name, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM channels WHERE community_id = ?) < ?")
+    .bind(id, name, now(), id, LIMITS.channels)
+    .run();
+  if (!made.meta.changes) {
+    if ((await count(env, "SELECT COUNT(*) AS n FROM channels WHERE community_id = ?", id)) >= LIMITS.channels) throw limit("channel_limit", `A community holds up to ${LIMITS.channels} channels.`);
+    throw nameTaken();
+  }
   return json({ id: made.meta.last_row_id }, 201);
 }
 
@@ -180,8 +198,8 @@ export async function renameChannel(req: Request, env: Env, user: AuthUser, chan
 export async function removeChannel(env: Env, user: AuthUser, channelId: number): Promise<Response> {
   await changing(env, user);
   const channel = await ownedChannel(env, user, channelId);
-  if ((await count(env, "SELECT COUNT(*) AS n FROM channels WHERE community_id = ?", channel.id)) <= 1) throw limit("last_channel", "A community keeps at least one channel.");
-  await env.DB.prepare("DELETE FROM channels WHERE id = ?").bind(channelId).run();
+  const gone = await env.DB.prepare("DELETE FROM channels WHERE id = ? AND (SELECT COUNT(*) FROM channels WHERE community_id = ?) > 1").bind(channelId, channel.id).run();
+  if (!gone.meta.changes) throw limit("last_channel", "A community keeps at least one channel.");
   await purgeChannelFiles(env, [channelId]);
   return json({ ok: true });
 }

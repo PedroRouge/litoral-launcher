@@ -21,19 +21,24 @@ function useAction() {
   const { language } = useLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const run = async (action: CommunityAction, done: (r: CommunityResult) => void) => {
+  /** False when the server refused. */
+  const run = async (action: CommunityAction, done: (r: CommunityResult) => void): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
       done(await ipc.communityAction(action));
+      return true;
     } catch (e) {
       const err = toAppError(e);
       setError(communityError(language, err.code, err.message));
+      return false;
     } finally {
       setBusy(false);
     }
   };
-  return { busy, error, run };
+  /** The reason no longer applies once the player types something else. */
+  const clear = () => setError(null);
+  return { busy, error, run, clear };
 }
 
 export function ConfirmDialog({ title, text, confirm, action, onClose, onDone }: { title: string; text: string; confirm: string; action: CommunityAction; onClose: () => void; onDone: () => void }) {
@@ -59,7 +64,7 @@ export function ConfirmDialog({ title, text, confirm, action, onClose, onDone }:
 export function NewCommunityDialog({ onClose, onChanged }: { onClose: () => void; onChanged: Changed }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const [name, setName] = useState("");
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -77,7 +82,7 @@ export function NewCommunityDialog({ onClose, onChanged }: { onClose: () => void
     >
       <form onSubmit={submit}>
         <Field label={t("Name", "Nombre")} hint={t("It starts with a #general channel. Then invite your friends.", "Arranca con el canal #general. Después invitá a tus amigos.")}>
-          <input className="input" value={name} maxLength={MAX_COMMUNITY_NAME} onChange={(e) => setName(e.target.value)} aria-label={t("Community name", "Nombre de la comunidad")} autoFocus />
+          <input className="input" value={name} maxLength={MAX_COMMUNITY_NAME} onChange={(e) => { setName(e.target.value); clear(); }} aria-label={t("Community name", "Nombre de la comunidad")} autoFocus />
         </Field>
       </form>
       {error && <p className="form-err dialog-err" role="alert">{error}</p>}
@@ -89,7 +94,7 @@ export function NewCommunityDialog({ onClose, onChanged }: { onClose: () => void
 export function ChannelDialog({ community, channel, last, onClose, onChanged }: { community: number; channel?: CommunityChannel; last?: boolean; onClose: () => void; onChanged: Changed }) {
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const [name, setName] = useState(channel?.name ?? "");
   const [removing, setRemoving] = useState(false);
   const valid = isChannelName(name);
@@ -128,7 +133,7 @@ export function ChannelDialog({ community, channel, last, onClose, onChanged }: 
     >
       <form onSubmit={submit}>
         <Field label={t("Name", "Nombre")} hint={valid ? `#${channelSlug(name)}` : t("Letters, numbers and dashes.", "Letras, números y guiones.")}>
-          <input className="input" value={name} maxLength={MAX_CHANNEL_NAME} onChange={(e) => setName(e.target.value)} aria-label={t("Channel name", "Nombre del canal")} autoFocus spellCheck={false} />
+          <input className="input" value={name} maxLength={MAX_CHANNEL_NAME} onChange={(e) => { setName(e.target.value); clear(); }} aria-label={t("Channel name", "Nombre del canal")} autoFocus spellCheck={false} />
         </Field>
       </form>
       {error && <p className="form-err dialog-err" role="alert">{error}</p>}
@@ -141,7 +146,7 @@ export function CommunityDialog({ detail, onClose, onChanged }: { detail: Commun
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const { friends } = useLauncher();
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const [name, setName] = useState(detail.name);
   const [muted, setMuted] = useState(detail.muted);
   const [invited, setInvited] = useState<string[]>([]);
@@ -178,7 +183,7 @@ export function CommunityDialog({ detail, onClose, onChanged }: { detail: Commun
         {detail.owner && (
           <form className="comm-rename" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run({ kind: "rename", id: detail.id, name }, () => onChanged()); }}>
             <Field label={t("Name", "Nombre")}>
-              <input className="input" value={name} maxLength={MAX_COMMUNITY_NAME} onChange={(e) => setName(e.target.value)} aria-label={t("Community name", "Nombre de la comunidad")} />
+              <input className="input" value={name} maxLength={MAX_COMMUNITY_NAME} onChange={(e) => { setName(e.target.value); clear(); }} aria-label={t("Community name", "Nombre de la comunidad")} />
             </Field>
             <Button type="submit" disabled={busy || !name.trim() || name.trim() === detail.name}>{t("Rename", "Renombrar")}</Button>
           </form>
@@ -188,7 +193,7 @@ export function CommunityDialog({ detail, onClose, onChanged }: { detail: Commun
           <Toggle
             label={t("Silence notifications", "Silenciar avisos")}
             checked={muted}
-            onChange={(on) => { setMuted(on); void run({ kind: "mute", id: detail.id, on }, () => onChanged()); }}
+            onChange={(on) => { setMuted(on); void run({ kind: "mute", id: detail.id, on }, () => onChanged()).then((ok) => { if (!ok) setMuted(!on); }); }}
           />
         </div>
         <div>

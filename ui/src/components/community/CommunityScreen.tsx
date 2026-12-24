@@ -122,7 +122,8 @@ export function CommunityScreen() {
                 <p>{communityInvites.length
                   ? t("Accept an invitation on the left, or create your own community.", "Aceptá una invitación de la izquierda o creá tu propia comunidad.")
                   : t("Create a community, add channels and invite your friends.", "Creá una comunidad, armá canales e invitá a tus amigos.")}</p>
-                <Button variant="primary" onClick={() => setDialog("new")}>{t("Create community", "Crear comunidad")}</Button>
+                {/* Takes the focus: deleting the last community leaves nowhere else to put it. */}
+                <Button variant="primary" autoFocus onClick={() => setDialog("new")}>{t("Create community", "Crear comunidad")}</Button>
               </>
             )}
           </div>
