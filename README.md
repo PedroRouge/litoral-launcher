@@ -8,7 +8,8 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 
 ### Play
 
-- **Any release:** Vanilla, **Fabric**, **NeoForge** and **Forge**. Verified launching 1.21.1 (Vanilla, Fabric, NeoForge) and 1.20.1 (Forge).
+- **Any release:** Vanilla, **Fabric**, **Quilt**, **NeoForge** and **Forge**. Verified launching 1.21.1 (Vanilla, Fabric, NeoForge) and 1.20.1 (Forge). Quilt is new and has not been launched in a real game yet.
+- **Screenshot gallery** per instance: browse, open and delete the pictures the game took.
 - **Low footprint.** The launcher frees its webview while it is minimized, in the tray or behind a game in low-power mode.
 - **Fast installs.** Parallel async downloads, SHA-1 verification, and a shared cache of libraries and assets across instances.
 - **Java handled for you.** Detects installed Java and downloads the right runtime (8 / 17 / 21) when needed.
@@ -21,12 +22,15 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 - **Blocked files.** When a CurseForge author disallows third-party downloads, the launcher takes the same file from Modrinth if the author published it there, and otherwise lists it with a link so you can download and import it.
 - **Updates** for installed mods and modpacks, with copies of the replaced files.
 - **Import and export:** `.mrpack` modpacks and Litoral's own `.litoralpack`.
+- **Import instances** from Prism Launcher, CurseForge and Modrinth app folders. Not tested yet against real installs of those apps.
 - **Share an instance** with a friend as a small recipe: their launcher downloads the files from CurseForge and Modrinth.
-- **World backups**, plus local crash diagnosis, memory advice and a diagnostic zip.
+- **World backups**, plus local crash diagnosis, memory advice and a diagnostic zip. Diagnosis offers a **Fix** button for the problems it knows how to repair.
 
 ### Servers
 
-- **Host a server** on your PC, vanilla or modded to match an instance, with console, live stats and world copies.
+- **Host a server** on your PC: vanilla, modded to match an instance, or **Paper** / **Purpur** with plugins. Console, live stats and world copies. Paper and Purpur have not been run against the real downloads yet.
+- **Schedules:** automatic restarts and backups at the times you choose.
+- **LAN port detected:** when you open a game to LAN, the launcher finds the port by itself.
 - **No port forwarding:** friends reach it through a free [playit.gg](https://playit.gg) tunnel. The first time, you approve it once in your browser.
 - **Stays on while the launcher updates.** A small keeper process holds the server and its tunnel. Quitting the launcher stops it.
 - **Shared servers:** friends take turns hosting the same world.
@@ -34,6 +38,7 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 ### With a Litoral account (optional)
 
 - Friends, presence and **Join** (prepares a matching instance and connects).
+- **Invite by link:** create a link (`litoral://invite/<code>` or `/i/<code>` on the website) and send it to anyone. The `litoral://` handler has not been tried in a real Tauri build yet.
 - Chat with files, reactions and voice messages; voice calls.
 - Communities with text and voice channels.
 - Skins in game through [authlib-injector](https://github.com/yushijinhun/authlib-injector).
@@ -49,6 +54,10 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 
 1. Download `Litoral-Launcher_<version>_x64-setup.exe` from the [latest release](https://github.com/PedroRouge/litoral-launcher/releases/latest).
 2. Run it. It installs per user and needs no administrator rights.
+
+### Linux (x86_64)
+
+The release workflow is set up to publish `.deb`, `.rpm` and `.AppImage` with their own updater entries. See [docs/LINUX.md](docs/LINUX.md). The deb and rpm were installed and run in Docker; the Linux CI job and the release job have not run on GitHub yet, so treat Linux as untested until the first release that carries it.
 
 The installer is not signed with a code-signing certificate yet, so Windows SmartScreen may show "Windows protected your PC" the first time. Choose **More info → Run anyway**.
 
@@ -125,22 +134,25 @@ Litoral Launcher is open source under the [MIT License](LICENSE).
 ## Roadmap
 
 - Microsoft and Ely.by sign-in
-- Published Linux packages (deb, rpm and AppImage are configured but not released yet)
+- First published Linux release (deb, rpm and AppImage are configured; the workflow has not run on GitHub yet)
 
 ## Status
 
-Early development. Heavy modpacks (for example All the Mods 10) have not been fully tested yet. Issues and pull requests are welcome.
+Early development. Instances that use Quilt do not open in older launcher versions: they fail with `unknown loader: quilt`, so update before sharing them. Heavy modpacks (for example All the Mods 10) have not been fully tested yet. Issues and pull requests are welcome.
 
 ---
 
 # Litoral Launcher (español)
 
-Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Interfaz de vidrio para escritorio, perfiles offline, loaders (Fabric, NeoForge, Forge), mods, amigos, chat y voz, servidores propios y actualizaciones automáticas.
+Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Interfaz de vidrio para escritorio, perfiles offline, loaders (Fabric, Quilt, NeoForge, Forge), mods, amigos, chat y voz, servidores propios y actualizaciones automáticas.
 
 - **Instalar:** bajá el `setup.exe` de la [última release](https://github.com/PedroRouge/litoral-launcher/releases/latest) y ejecutalo. No pide permisos de administrador. Windows puede mostrar el aviso de SmartScreen la primera vez: "Más información → Ejecutar de todos modos".
 - **Actualizaciones:** el launcher busca versiones nuevas solo, las descarga y te pide reiniciar. No interrumpe una partida en curso.
 - **Mods:** catálogos de CurseForge y Modrinth, ya vienen configurados: no hace falta API key ni cuenta. Importa modpacks `.mrpack` y `.litoralpack`, hace copias de tus mundos y explica por qué se cerró el juego.
-- **Servidores:** alojá uno en tu PC sin abrir puertos. Sigue encendido mientras el launcher se actualiza, y se puede compartir para turnarse el mundo con amigos.
+- **Importar:** instancias de Prism, CurseForge y Modrinth. Galería de capturas por instancia y botón **Arreglar** en el diagnóstico (todavía sin probar con instalaciones reales).
+- **Servidores:** alojá uno en tu PC sin abrir puertos: vanilla, con mods, o Paper/Purpur con plugins. Reinicios y copias programados, y puerto LAN detectado solo. Sigue encendido mientras el launcher se actualiza, y se puede compartir para turnarse el mundo con amigos.
+- **Invitar por link:** `litoral://invite/<código>` o `/i/<código>` en la web.
+- **Linux:** hay deb, rpm y AppImage preparados, todavía sin publicar ni probar en GitHub Actions. Las instancias con Quilt no abren en launchers viejos (`unknown loader: quilt`).
 - **Cuenta Litoral (opcional):** amigos, chat, llamadas, comunidades y skins.
 - **Compilar:** ver la sección "Build from source" de arriba.
 

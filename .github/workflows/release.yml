@@ -4,8 +4,10 @@ name: Release
 # (tag and release are created here) or when a tag such as v0.2.0 is pushed by hand.
 # The version comes from the tag or from tauri.conf.json. An annotated tag's message becomes the release notes.
 # Authenticode signing (scripts/sign-file.ps1) is not configured here.
-# The Windows job publishes the release and latest.json; the Linux job then adds deb, rpm and AppImage to it.
-# Linux is left out of latest.json on purpose (see docs/LINUX.md).
+# Order: the Windows job publishes the release and a latest.json with the Windows entry, exactly as before.
+# The Linux job builds deb, rpm and AppImage on its own and keeps them as a workflow artifact. The last job
+# (finalize) uploads them and writes latest.json once more with the Linux entries added, after checking that the
+# Windows entry is untouched. If Linux fails, finalize is skipped and the published Windows release is unchanged.
 
 on:
   push:
@@ -162,47 +164,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
 
   linux:
-    name: Add Linux packages
+    name: Build Linux packages
     needs: release
     # The oldest runner still offered: packages built here run on newer distributions, not the other way round.
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     env:
-      TAG: ${{ needs.release.outputs.tag }}
       VERSION: ${{ needs.release.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
+      # linuxdeploy is itself an AppImage and runners have no FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
       # The tagged code, so the packages always match the version they are attached to.
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release.outputs.tag }}
 
-      - name: Skip if the release already has them
-        run: |
-          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          if grep -q '\.deb$' <<< "$names" && grep -q '\.rpm$' <<< "$names" && grep -q '\.AppImage$' <<< "$names"; then
-            echo "::notice::Release $TAG already has the Linux packages."
-            echo "LINUX_DONE=true" >> "$GITHUB_ENV"
-          else
-            echo "LINUX_DONE=false" >> "$GITHUB_ENV"
-          fi
-
       - name: Install system libraries
-        if: env.LINUX_DONE == 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential curl wget file patchelf xdg-utils \
-            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb xauth dbus desktop-file-utils rpm
 
       - uses: actions/setup-node@v4
-        if: env.LINUX_DONE == 'false'
         with:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
-        if: env.LINUX_DONE == 'false'
 
       - name: Set version
-        if: env.LINUX_DONE == 'false'
         shell: pwsh
         run: |
           $version = $env:VERSION
@@ -219,36 +210,93 @@ jobs:
           Set-Version 'Cargo.toml' '(?m)(\[workspace\.package\][^\[]*?\nversion\s*=\s*)"[^"]*"'
 
       - name: Install dependencies
-        if: env.LINUX_DONE == 'false'
         run: |
           npm ci --no-audit --no-fund
           npm --prefix ui ci --no-audit --no-fund
 
       # src-tauri/tauri.linux.conf.json is merged automatically and selects deb, rpm and AppImage.
       - name: Build and sign
-        if: env.LINUX_DONE == 'false'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # linuxdeploy is itself an AppImage and runners have no FUSE.
-          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "Secret TAURI_SIGNING_PRIVATE_KEY is not set."; exit 1; fi
           npm run tauri build
 
-      - name: Upload to the release
-        if: env.LINUX_DONE == 'false'
+      - name: Collect the packages under space-free names
         run: |
-          mkdir -p dist-installers
-          # One of each, under space-free names (GitHub would turn the spaces into dots).
+          mkdir -p linux
+          # Exactly one of each, with its signature.
           add() {
             local found=("target/release/bundle/$1"/*"$VERSION"*"$2")
-            if [ "${#found[@]}" -ne 1 ] || [ ! -f "${found[0]}" ]; then echo "Expected one $2 for $VERSION."; exit 1; fi
-            cp "${found[0]}" "dist-installers/$3"
-            if [ -f "${found[0]}.sig" ]; then cp "${found[0]}.sig" "dist-installers/$3.sig"; fi
+            if [ "${#found[@]}" -ne 1 ] || [ ! -f "${found[0]}" ] || [ ! -s "${found[0]}.sig" ]; then
+              echo "Expected one signed $2 for $VERSION."; exit 1
+            fi
+            cp "${found[0]}" "linux/$3"
+            cp "${found[0]}.sig" "linux/$3.sig"
           }
           add deb .deb "Litoral-Launcher_${VERSION}_amd64.deb"
           add rpm .rpm "Litoral-Launcher-${VERSION}-1.x86_64.rpm"
           add appimage .AppImage "Litoral-Launcher_${VERSION}_amd64.AppImage"
-          # latest.json is not touched.
-          gh release upload "$TAG" dist-installers/* --repo "$GITHUB_REPOSITORY" --clobber
+          ls -la linux
+
+      # The AppImage is the one that updates itself, so it must at least start before it is offered.
+      - name: Smoke test the AppImage
+        run: bash scripts/linux-smoke.sh appimage "linux/Litoral-Launcher_${VERSION}_amd64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: linux/*
+          if-no-files-found: error
+          retention-days: 7
+
+  finalize:
+    name: Publish Linux packages and latest.json
+    needs: [release, linux]
+    # Only after Linux built and passed its smoke test; never touches anything if either failed.
+    if: needs.release.result == 'success' && needs.linux.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: linux
+
+      - name: Merge latest.json
+        run: |
+          mkdir -p merge
+          # The file the Windows launchers read today.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir merge --clobber
+          cp merge/latest.json merge/latest.windows.json
+          node scripts/merge-latest.mjs --latest merge/latest.windows.json --dir linux --repo "$GITHUB_REPOSITORY" --tag "$TAG" --out merge/latest.json
+          cat merge/latest.json
+
+      # The packages go up first: latest.json only points at files that already exist.
+      - name: Upload packages, then latest.json
+        run: |
+          gh release upload "$TAG" linux/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" merge/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Check what the launchers will read
+        run: |
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/latest.json" -o served.json
+          node -e '
+            const j = JSON.parse(require("fs").readFileSync("served.json", "utf8"));
+            const keys = Object.keys(j.platforms);
+            for (const k of ["windows-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb", "linux-x86_64-rpm"]) {
+              if (!keys.includes(k)) { console.error("latest.json lacks " + k); process.exit(1); }
+            }
+            console.log(j.version, keys.join(", "));
+          '
