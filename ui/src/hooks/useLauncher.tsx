@@ -576,7 +576,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setLaunchError({ instanceId: id, message: full, code: e instanceof AppError ? e.code : null });
       // Rejections never reach the game log on their own; keep the full text for the Console.
       const entry: GameLog = { line: `[launcher] Launch failed: ${full}`, level: "error", ts: Date.now() };
-      setLogs((prev) => [...prev, entry].slice(-2000));
+      const lines = [entry];
+      // The raw backend text belongs to the Console, marked as such; the player reads the translated one.
+      if (e instanceof AppError && e.code?.startsWith("rust_") && e.detail && e.detail.trim() && e.detail.trim() !== full) {
+        lines.push({ line: `[launcher] ${tx(languageRef.current, "[technical detail]", "[detalle técnico]")} ${e.detail.trim()}`, level: "error", ts: Date.now() });
+      }
+      setLogs((prev) => [...prev, ...lines].slice(-2000));
       flash(toastText(full), "err");
     }
   }, [flash, isInstalling]);

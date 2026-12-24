@@ -7,11 +7,12 @@ import { ipc, toAppError } from "../../lib/ipc";
 import { codeText } from "../../lib/errorText";
 import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { RustReinstall } from "../instances/RustReinstall";
+import { Button } from "./Glass";
 import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
 export function PlayButton({ instanceId }: { instanceId: string }) {
-  const { launch, play, kill, job, queued, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
+  const { launch, play, kill, job, queued, paused, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
   const { language } = useLanguage();
   const staleAccount = needsLitoralAccount(launchError?.code) && useLitoral;
   const failed = launch.phase === "idle" && launchError?.instanceId === instanceId && !staleAccount ? launchError : null;
@@ -25,13 +26,17 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // A Rust instance plays only with the Litoral account in use: the Play screen says so and offers the way out.
   const rustNoAccount = !!inst && isRust(inst) && !useLitoral;
   const advice = rustExitAdvice(failed?.code);
+  // One convention in every Rust error: the main recovery first (button), secondary links after, the Console last.
+  const primaryRetry = advice?.fixes[0] === "retry";
   // The Rust client is being downloaded or reinstalled: playing now would race with it.
   const clientTitle = rustJobTitle(language === "es");
   const clientBusy = !!inst && isRust(inst) && (job?.title === clientTitle || queued.some((q) => q.title === clientTitle));
   const busyNote = clientBusy
-    ? failed?.code?.startsWith("rust_")
-      ? tx(language, "Reinstalling the Rust client\u2026", "Reinstalando el cliente Rust\u2026")
-      : tx(language, "Installing the Rust client\u2026", "Instalando el cliente Rust\u2026")
+    ? paused
+      ? tx(language, "Rust client download paused", "Descarga del cliente Rust en pausa")
+      : failed?.code?.startsWith("rust_")
+        ? tx(language, "Reinstalling the Rust client\u2026", "Reinstalando el cliente Rust\u2026")
+        : tx(language, "Installing the Rust client\u2026", "Instalando el cliente Rust\u2026")
     : null;
 
   let label = tx(language, "PLAY", "JUGAR");
@@ -42,6 +47,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   // Rust errors keep only the reason code: the text is translated at render so a language change updates it.
   const failedText = failed ? ((failed.code && codeText(failed.code, "", language === "es")) || failed.message) : "";
   if (failed) { status = failedText; tone = "ready"; }
+  if (clientBusy && !failed) status = busyNote ?? status;
   if (busyElsewhere) status = tx(language, "Another instance is running", "Hay otra instancia en ejecución");
   else if (mine && phase === "verifying") { label = tx(language, "VERIFYING", "VERIFICANDO"); status = messageText(language, launch.message); tone = "busy"; }
   else if (mine && phase === "downloading") {
@@ -104,8 +110,11 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           {advice.fixes.includes("reinstall") && inst?.rustClient && (
             <RustReinstall client={inst.rustClient} primary className="play-reinstall" />
           )}
+          {primaryRetry && (
+            <div className="play-reinstall"><div className="rt-actions"><Button variant="primary" disabled={clientBusy} onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</Button></div></div>
+          )}
           <div className="play-fail-links">
-            {advice.fixes.filter((f) => f !== "reinstall").map((f) => f === "log" ? (
+            {advice.fixes.filter((f) => f !== "reinstall" && !(primaryRetry && f === "retry")).map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
             ) : f === "vcredist" || f === "vulkan" ? (
               <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : VULKAN_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
@@ -129,7 +138,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </div>
         </div>
       ) : (
-        <p className="play-status" data-tone={tone} role="status" title={detail ? `${status} ${detail}` : undefined}>
+        <p className="play-status" data-tone={clientBusy ? "busy" : tone} role="status" title={detail ? `${status} ${detail}` : undefined}>
           <i />
           <span className="play-status-text">
             {status}

@@ -308,7 +308,7 @@ export function Sidebar() {
 
       {job && (
         <button type="button" className="dl-side" onClick={() => setDownloads(true)}>
-          <DownloadStatus title={job.title} />
+          <DownloadStatus title={job.title.charAt(0).toUpperCase() + job.title.slice(1)} />
         </button>
       )}
       {downloads && <DownloadsDialog onClose={() => setDownloads(false)} />}

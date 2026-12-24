@@ -123,7 +123,7 @@ export type Unlisten = () => void;
 
 /** Backend errors arrive as `<code>: <message>`; the code is stable, the message is for humans. */
 export class AppError extends Error {
-  constructor(message: string, readonly code: string | null) {
+  constructor(message: string, readonly code: string | null, /** What the backend said, untranslated: for the Console only. */ readonly detail?: string) {
     super(message);
     this.name = "AppError";
   }
@@ -152,7 +152,7 @@ export function toAppError(e: unknown): AppError {
     const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
     if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
     const es = window.localStorage.getItem("mcl.language.v1") === "es";
-    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!);
+    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!, m[2]!);
   }
   return new AppError(raw, null);
 }

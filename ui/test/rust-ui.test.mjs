@@ -124,8 +124,10 @@ test("every Rust exit reason has its own actions (none falls to the Java help bl
   for (const r of reasons) assert.ok(rustExitAdvice(r), `${r} has no advice`);
 });
 
-test("a backend detail joins the sentence without doubling it", async () => {
+test("a known Rust code keeps its own text and never glues the raw backend detail to it", async () => {
   const { codeText } = await import("../src/lib/errorText.ts");
-  assert.equal(codeText("rust_spawn_failed", "", false), "The Rust client could not start.");
-  assert.equal(codeText("rust_spawn_failed", "os error 193.", false), "The Rust client could not start (os error 193).");
+  for (const es of [false, true]) {
+    assert.equal(codeText("rust_spawn_failed", "os error 193", es), codeText("rust_spawn_failed", "", es));
+    assert.ok(!codeText("rust_spawn_failed", "os error 193", es).includes("("));
+  }
 });

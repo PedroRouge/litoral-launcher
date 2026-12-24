@@ -144,8 +144,8 @@ const EXITS: Record<string, ExitFix[]> = {
   rust_hash_mismatch: ["reinstall", "retry", "log"],
   rust_zip_unsafe: ["reinstall", "retry", "log"],
   rust_spawn_failed: ["reinstall", "log"],
-  rust_early_exit: ["log", "retry"],
-  rust_crashed: ["log", "retry"],
+  rust_early_exit: ["retry", "log"],
+  rust_crashed: ["retry", "log"],
   rust_assets_download_failed: ["retry", "log"],
 };
 
