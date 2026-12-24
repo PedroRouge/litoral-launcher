@@ -25,7 +25,7 @@
         "shadow": true,
         "resizable": true,
         "center": true,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --renderer-process-limit=1 --js-flags=--optimize-for-size"
       }
     ],
     "security": {

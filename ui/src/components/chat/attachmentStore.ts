@@ -9,7 +9,7 @@ export interface LoadedFile {
   data: ArrayBuffer;
 }
 
-const MAX_CACHED_BYTES = 80 * 1024 * 1024;
+const MAX_CACHED_BYTES = 32 * 1024 * 1024;
 const cache = new Map<number, { file: Promise<LoadedFile>; size: number }>();
 
 function trim() {
@@ -20,6 +20,12 @@ function trim() {
     total -= entry.size;
     void entry.file.then((f) => URL.revokeObjectURL(f.url), () => undefined);
   }
+}
+
+/** Leaving the chat gives back every downloaded file. */
+export function clearAttachments() {
+  for (const entry of cache.values()) void entry.file.then((f) => URL.revokeObjectURL(f.url), () => undefined);
+  cache.clear();
 }
 
 export function loadAttachment(a: ChatAttachment): Promise<LoadedFile> {

@@ -1,3 +1,4 @@
+import { drafts } from "../../lib/drafts";
 import { useEffect, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent } from "react";
 import { ACCEPT, MAX_TEXT, checkFile, formatDuration, formatSize, isAudio, isImage } from "../../lib/chat";
@@ -20,7 +21,6 @@ interface Draft {
 }
 
 /** Unsent text survives switching between friends. */
-const drafts = new Map<string, string>();
 const TYPING_EVERY_MS = 3500;
 
 interface Props {

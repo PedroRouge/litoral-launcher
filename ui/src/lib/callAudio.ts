@@ -2,7 +2,7 @@
  * What the call sounds like in this window: each person's audio, who is talking and the ringtone.
  * The audio engine only exists while there is something to hear.
  */
-import { rms, speaking } from "./call";
+import { rms, SELF_SPEAK_LEVEL, speaking } from "./call";
 
 /** Key of the local microphone in the set of people talking. */
 export const ME = "";
@@ -58,7 +58,9 @@ export function createCallAudio(onSpeaking: (who: Set<string>) => void) {
     const who = new Set<string>();
     for (const [name, m] of meters) {
       m.analyser.getFloatTimeDomainData(m.samples);
-      const s = speaking(rms(m.samples), m.lastLoud, now);
+      const s = speaking(rms(m.samples), m.lastLoud, now, name === ME ? SELF_SPEAK_LEVEL : undefined);
+      // A suspended engine reads silence: nobody would ever light up.
+      if (ctx?.state === "suspended") void ctx.resume().catch(() => undefined);
       m.lastLoud = s.lastLoud;
       if (s.on) who.add(name);
     }

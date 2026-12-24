@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_CALL_PREFS, failReason, keyLabel, parsePrefs, peerChanges, pollDelay, rms, shouldOffer, speaking, usableKey } from "../src/lib/call.ts";
+import { DEFAULT_CALL_PREFS, failReason, keyLabel, parsePrefs, peerChanges, pollDelay, rms, SELF_SPEAK_LEVEL, shouldOffer, speaking, usableKey } from "../src/lib/call.ts";
 import { CallEngine } from "../src/lib/callEngine.ts";
 
 const member = (username, joinedAt = 1, state = "joined") => ({ username, state, joinedAt });
@@ -32,6 +32,9 @@ test("speaking has a short hold, keys and saved choices are checked", () => {
   assert.equal(a.on, true);
   assert.equal(speaking(0, a.lastLoud, 1200).on, true);
   assert.equal(speaking(0, a.lastLoud, 1400).on, false);
+  // A quiet microphone counts as my voice, not as somebody else's.
+  assert.equal(speaking(0.015, -1e9, 1000, SELF_SPEAK_LEVEL).on, true);
+  assert.equal(speaking(0.015, -1e9, 1000).on, false);
   assert.equal(rms(new Float32Array([0.5, -0.5])), 0.5);
   assert.ok(usableKey("KeyV") && usableKey("F8") && !usableKey("Escape") && !usableKey("Enter") && !usableKey("F13"));
   assert.equal(keyLabel("Digit4"), "4");

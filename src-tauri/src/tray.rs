@@ -68,7 +68,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
-                let _ = events::show_window(app);
+                events::show_window(app);
             }
             "stop-game" => {
                 let app = app.clone();
@@ -92,7 +92,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                let _ = events::show_window(tray.app_handle());
+                events::show_window(tray.app_handle());
             }
         });
     if let Some(icon) = app.default_window_icon() {

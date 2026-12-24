@@ -9,7 +9,7 @@
 .ctile[data-tone="3"] { background: #1c2d38; }
 .ctile[data-talking], .cchip[data-talking] .cchip-head { box-shadow: inset 0 0 0 3px var(--green); }
 .ctile .skin { border-radius: 10px; box-shadow: 0 10px 0 -4px rgba(0, 0, 0, 0.28); }
-.ctile-head { display: flex; transition: opacity 0.2s; }
+.ctile-head { position: relative; display: flex; transition: opacity 0.2s; }
 .ctile[data-state="ringing"] .ctile-head, .ctile[data-state="connecting"] .ctile-head { animation: pulse 1.6s ease-in-out infinite; }
 .ctile[data-state="failed"] .ctile-head { opacity: 0.45; }
 .ctile-status { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
@@ -41,7 +41,7 @@
 .cbar { position: relative; z-index: 20; flex: none; background: rgba(12, 12, 13, 0.86); border-bottom: 1px solid var(--line); animation: cbar-in 0.2s var(--ease) both; }
 .cbar[data-incoming] { background: rgba(34, 40, 12, 0.94); }
 .cbar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; }
-.cbar-people { min-width: 0; flex: 1; display: flex; align-items: center; gap: 14px; text-align: left; overflow: hidden; border-radius: 10px; }
+.cbar-people { margin: -6px; padding: 6px; min-width: 0; flex: 1; display: flex; align-items: center; gap: 14px; text-align: left; overflow: hidden; border-radius: 10px; }
 .cchip { min-width: 0; display: flex; align-items: center; gap: 7px; }
 .cchip > svg { color: var(--err); }
 .cchip-head { position: relative; display: flex; flex: none; border-radius: 8px; padding: 3px; }
@@ -69,8 +69,19 @@
 
 .conv-call { margin-left: auto; flex: none; }
 
+/* Sound aura: two rings hugging the head of whoever is talking. They only exist while someone talks, and
+   only transform and opacity move. */
+.ctile[data-talking] .ctile-head::before, .ctile[data-talking] .ctile-head::after, .cchip[data-talking] .cchip-head::before { content: ""; position: absolute; pointer-events: none; border: 3px solid var(--green); }
+.ctile[data-talking] .ctile-head::before { inset: -7px; border-radius: 16px; box-shadow: 0 0 18px rgba(212, 255, 0, 0.45); animation: aura-near 0.9s ease-in-out infinite; }
+.ctile[data-talking] .ctile-head::after { inset: -7px; border-width: 2px; border-radius: 16px; opacity: 0; animation: aura-far 0.9s ease-out infinite; }
+.cchip[data-talking] .cchip-head::before { inset: -2px; border-width: 2px; border-radius: 10px; animation: aura-near 0.9s ease-in-out infinite; }
+@keyframes aura-near { 50% { transform: scale(1.07); opacity: 0.6; } }
+@keyframes aura-far { from { opacity: 0.7; } to { transform: scale(1.3); opacity: 0; } }
+
 @keyframes cbar-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .cstage, .ctile, .cbar, .cpanel { animation: none; }
   .ctile-head, .cchip-head { animation: none !important; }
+  /* A still halo: the near ring stays, the travelling one is not drawn. */
+  .ctile-head::before, .ctile-head::after, .cchip-head::before { animation: none !important; }
 }

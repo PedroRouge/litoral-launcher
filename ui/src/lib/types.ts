@@ -660,3 +660,10 @@ export interface CallPoll {
   call: Call | null;
   signals: CallSignal[];
 }
+
+/** Where the player was when the window was freed (`sleep.rs`). */
+export interface UiSnapshot {
+  view: string;
+  chatPeer: string | null;
+  selectedId: string | null;
+}

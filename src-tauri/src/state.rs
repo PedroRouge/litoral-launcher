@@ -13,6 +13,8 @@ pub const MAX_LOG_LINES: usize = 2000;
 pub struct AppState {
     /// Close the webview while a game runs (set from Settings).
     pub low_power: AtomicBool,
+    /// Freeing and rebuilding the window.
+    pub sleep: crate::sleep::Sleep,
     /// A voice call is ringing or on: the window must stay.
     pub call_active: AtomicBool,
     /// Global shortcuts registered for push-to-talk.

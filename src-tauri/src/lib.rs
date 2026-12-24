@@ -15,6 +15,7 @@ mod server_copies;
 mod server_progress;
 mod server_stats;
 mod servers;
+mod sleep;
 mod state;
 mod tray;
 
@@ -54,7 +55,7 @@ pub fn run() {
     // second launcher that would take over (and kill) the servers of the first one.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        let _ = events::show_window(app);
+        events::show_window(app);
     }));
     let builder = builder
         .on_window_event(background::on_window_event)
@@ -80,9 +81,12 @@ pub fn run() {
             tauri::async_runtime::spawn(bridge::presence_heartbeat(app.handle().clone()));
             tauri::async_runtime::spawn(chat::watch(app.handle().clone()));
             tauri::async_runtime::spawn(calls::watch(app.handle().clone()));
+            tauri::async_runtime::spawn(sleep::watch(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sleep::ui_sleep,
+            sleep::ui_restore,
             calls::call_poll,
             calls::call_start,
             calls::call_accept,
@@ -204,11 +208,12 @@ pub fn run() {
         .expect("error while building the launcher");
 
     app.run(|handle, event| {
-        // Closing the last window quits, except while a game runs: then the
-        // process stays alive (tray) so it can reopen the UI on game exit.
+        // Closing the last window quits, except while a game runs or the window was freed on purpose:
+        // then the process stays alive (tray) so it can reopen the UI.
         if let RunEvent::ExitRequested { api, code: None, .. } = event {
             let state = handle.state::<state::AppState>();
-            if state::lock(&state.running).is_some() {
+            // A freed window (minimized, tray, low power) is not a reason to quit.
+            if state.sleep.is_asleep() || state::lock(&state.running).is_some() {
                 api.prevent_exit();
             } else if servers::any_active(handle) {
                 // Save and stop hosted servers before the launcher quits (they would otherwise be killed mid-save).
