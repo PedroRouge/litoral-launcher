@@ -42,6 +42,7 @@ pub mod paths;
 pub mod system;
 pub mod yggdrasil;
 mod removal;
+pub mod rust_client;
 pub mod serverfiles;
 pub mod serversync;
 pub mod server_panel;
@@ -72,6 +73,7 @@ pub use backups::WorldBackup;
 pub use error::{Error, Result};
 pub use profiles::{java_major_for, recommend, recommend_all, PerfProfile, Recommendation};
 pub use instance::{Instance, Loader};
+pub use rust_client::Runtime;
 pub use import::{ImportCandidate, ImportDone, ImportPreview, ImportScan, ImportSource};
 pub use java::JavaInstall;
 pub use jvm_flags::{build_flags, JvmPreset};
@@ -292,6 +294,7 @@ impl LauncherCore {
     /// profile or Forge/NeoForge installer), libraries, assets and Java. Progress
     /// stages: "loader", "libraries", "assets", "java".
     pub async fn prepare(&self, instance_id: &str, progress_tx: ProgressTx) -> Result<PreparedInfo> {
+        self.require_java_instance(instance_id, "a Java launch").await?;
         let mut inst = instance::get(&self.paths, instance_id).await?;
         self.paths.ensure_base().await?;
         let dl = &self.downloader;
@@ -386,6 +389,7 @@ impl LauncherCore {
 
     /// Like `launch_with`, opening straight into the server at `join`.
     pub async fn launch_joining(&self, instance_id: &str, session: Session, extra_jvm: Vec<String>, join: Option<&str>, log_tx: LogTx) -> Result<RunningGame> {
+        self.require_java_instance(instance_id, "a Java launch").await?;
         let mut inst = instance::get(&self.paths, instance_id).await?;
         let wanted = self.invites_mod.load(Ordering::Relaxed);
         let mut extra_jvm = extra_jvm;

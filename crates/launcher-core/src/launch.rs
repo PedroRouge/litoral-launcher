@@ -345,9 +345,15 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
         .stderr(Stdio::piped())
         .kill_on_drop(false);
     no_window(&mut cmd);
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .map_err(|e| Error::Java(format!("failed to spawn {}: {e}", java.display())))?;
+    Ok(supervise(child, paths, &instance.id, log_tx))
+}
+
+/// Takes over a spawned game process: streams its output to `log_tx`, lets it be killed, and when it
+/// ends records the playtime and reports the exit. Shared by the Java and the Rust launch.
+pub(crate) fn supervise(mut child: tokio::process::Child, paths: &Paths, id: &str, log_tx: LogTx) -> RunningGame {
     let pid = child.id().unwrap_or(0);
 
     if let Some(out) = child.stdout.take() {
@@ -360,7 +366,7 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
     let (kill_tx, mut kill_rx) = mpsc::unbounded_channel::<()>();
     let (exit_tx, exit_rx) = watch::channel::<Option<ExitInfo>>(None);
     let paths = paths.clone();
-    let id = instance.id.clone();
+    let id = id.to_string();
     let started = Instant::now();
 
     tokio::spawn(async move {
@@ -386,7 +392,7 @@ pub async fn launch_game(input: LaunchInput<'_>, log_tx: LogTx) -> Result<Runnin
         let _ = exit_tx.send(Some(ExitInfo { code, playtime_secs }));
     });
 
-    Ok(RunningGame { pid, kill_tx, exit_rx })
+    RunningGame { pid, kill_tx, exit_rx }
 }
 
 #[cfg(test)]

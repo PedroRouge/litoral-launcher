@@ -172,6 +172,7 @@ impl LauncherCore {
     /// Puts the files of a backup set back and makes them the tracked versions again.
     /// Returns how many files came back.
     pub async fn cf_restore_mod_backup(&self, instance_id: &str, backup_id: &str) -> Result<u32> {
+        self.require_java_instance(instance_id, "mods").await?;
         instance::get(&self.paths, instance_id).await?;
         let bdir = backup_dir(&self.paths, instance_id, backup_id)?;
         let manifest: Manifest = read_state(&bdir.join("backup.json")).await;

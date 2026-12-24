@@ -63,6 +63,7 @@ fn parse_loader(s: &str) -> Result<Loader> {
 
 impl LauncherCore {
     pub async fn share_build(&self, instance_id: &str) -> Result<RecipeBuild> {
+        self.require_java_instance(instance_id, "sharing").await?;
         let inst = self.get_instance(instance_id).await?;
         let cf = self.cf_list_installed_mods(instance_id).await?;
         let mr = self.mr_list_installed(instance_id).await?;

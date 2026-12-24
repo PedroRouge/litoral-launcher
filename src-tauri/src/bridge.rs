@@ -106,6 +106,7 @@ pub async fn perf_recommend(app: &AppHandle, id: &str) -> Result<Vec<crate::mode
 pub async fn perf_apply(app: &AppHandle, id: &str, profile: Option<String>) -> Result<Instance, String> {
     let core = core(app);
     let mut inst = core.get_instance(id).await.map_err(err)?;
+    launcher_core::rust_client::require_java(&inst, "memory profiles").map_err(err)?;
     match profile.as_deref() {
         None | Some("") => inst.perf_profile = None,
         Some(p) => {
@@ -133,6 +134,15 @@ fn to_model(i: &CoreInstance) -> Instance {
         ram_mb: i.ram_mb,
         perf_profile: i.perf_profile.map(profile_name),
         scene: scene_for(loader),
+        runtime: runtime_from_core(i.runtime),
+        rust_client: i.rust_client.clone(),
+    }
+}
+
+fn runtime_from_core(r: launcher_core::Runtime) -> crate::model::Runtime {
+    match r {
+        launcher_core::Runtime::Java => crate::model::Runtime::Java,
+        launcher_core::Runtime::Rust => crate::model::Runtime::Rust,
     }
 }
 
@@ -142,6 +152,12 @@ pub async fn list_instances(app: &AppHandle) -> Result<Vec<Instance>, String> {
 }
 
 pub async fn create_instance(app: &AppHandle, data: NewInstance) -> Result<Instance, String> {
+    if data.runtime == Some(crate::model::Runtime::Rust) {
+        let client = data.rust_client.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        let client = client.ok_or_else(|| "rust_unknown_client: pick the Rust client to use".to_string())?;
+        let inst = core(app).create_rust_instance(data.name.trim(), &data.mc_version, client).await.map_err(err)?;
+        return Ok(to_model(&inst));
+    }
     let pin = data.loader_version.filter(|v| !v.trim().is_empty() && data.loader != Loader::Vanilla);
     let inst = core(app)
         .create_instance_with(data.name.trim(), &data.mc_version, loader_to_core(data.loader), pin, Some(data.ram_mb))
@@ -157,6 +173,24 @@ pub async fn delete_instance(app: &AppHandle, id: &str) -> Result<(), String> {
 pub async fn update_instance(app: &AppHandle, id: &str, patch: InstancePatch) -> Result<Instance, String> {
     let core = core(app);
     let mut inst = core.get_instance(id).await.map_err(err)?;
+    if inst.runtime == launcher_core::Runtime::Rust {
+        // Name and version only: no loader, no memory.
+        if patch.loader.is_some_and(|l| l != Loader::Vanilla) || patch.loader_version.is_some_and(|v| !v.trim().is_empty()) {
+            launcher_core::rust_client::require_java(&inst, "a mod loader").map_err(err)?;
+        }
+        if patch.ram_mb.is_some_and(|r| r != inst.ram_mb) {
+            launcher_core::rust_client::require_java(&inst, "memory settings").map_err(err)?;
+        }
+        if let Some(name) = patch.name {
+            inst.name = name.trim().to_string();
+        }
+        if let Some(v) = patch.mc_version.filter(|v| *v != inst.mc_version) {
+            let client = inst.rust_client.clone().unwrap_or_default();
+            core.rust_check_version(&client, &v).await.map_err(err)?;
+            inst.mc_version = v;
+        }
+        return Ok(to_model(&core.update_instance(inst).await.map_err(err)?));
+    }
     if let Some(name) = patch.name {
         inst.name = name.trim().to_string();
     }
@@ -254,7 +288,12 @@ pub enum Who {
 pub async fn play(app: AppHandle, instance_id: String, who: Who, server: Option<String>) -> Result<(), String> {
     let core = core(&app);
     let inst = core.get_instance(&instance_id).await.map_err(err)?;
-    if let Who::Offline(name) = &who {
+    if inst.runtime == launcher_core::Runtime::Rust {
+        // The Rust client signs in only with a Litoral account.
+        if !matches!(who, Who::Litoral) {
+            return Err(rust_needs_account());
+        }
+    } else if let Who::Offline(name) = &who {
         // Fail fast on a bad name, before the launch task exists.
         OfflineAuth::new(name.clone()).map_err(err)?;
     }
@@ -270,16 +309,22 @@ pub async fn play(app: AppHandle, instance_id: String, who: Who, server: Option<
 async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who, server: Option<String>) {
     let id = inst.id.clone();
     tracing::info!(instance = %id, "launch requested");
+    *lock(&app.state::<AppState>().exit_reason) = None;
     let code = match run_inner(&app, &core, inst, who, server).await {
         Ok(code) => code,
         Err(e) => {
             tracing::error!(instance = %id, "launch failed: {e}");
             events::emit_log(&app, format!("[launcher] Launch failed: {e}"), LogLevel::Error);
+            // A coded failure of the Rust client reaches the interface as the reason of the exit.
+            if let Some(code) = e.split(':').next().filter(|c| c.starts_with("rust_")) {
+                *lock(&app.state::<AppState>().exit_reason) = Some(code.to_string());
+            }
             Some(-1)
         }
     };
     let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
-    events::emit_exit(&app, id.clone(), if killed { None } else { code });
+    let reason = lock(&app.state::<AppState>().exit_reason).take().filter(|_| !killed);
+    events::emit_exit(&app, id.clone(), if killed { None } else { code }, reason);
     if lock(&app.state::<AppState>().settings).auto_backup {
         let paths = core.paths().clone();
         let made = tokio::task::spawn_blocking(move || launcher_core::backups::backup_changed_worlds(&paths, &id)).await;
@@ -402,6 +447,9 @@ async fn run_inner(
     server: Option<String>,
 ) -> Result<Option<i32>, String> {
     let id = inst.id.clone();
+    if inst.runtime == launcher_core::Runtime::Rust {
+        return run_rust(app, core, inst, who, server).await;
+    }
     let session = resolve_session(app, core, &id, who).await?;
     // With a Litoral account the game gets the invites mod (Fabric, or vanilla through Fabric Loader).
     let litoral = session.authlib.is_some();
@@ -461,6 +509,126 @@ async fn run_inner(
     Ok(exit.code)
 }
 
+/// The signed-in Litoral account with tokens that work (refreshed and saved when they had expired).
+async fn fresh_account(core: &LauncherCore) -> Result<(yggdrasil::Account, reqwest::Client), String> {
+    let store = yggdrasil::AccountStore::new(core.paths());
+    let mut account = store
+        .load()
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Sign in to your Litoral account first (account menu, bottom left).".to_string())?;
+    let http = yggdrasil::http_client().map_err(err)?;
+    if yggdrasil::ensure_valid(&http, &mut account).await.map_err(err)? {
+        store.save(&account).await.map_err(err)?;
+    }
+    Ok((account, http))
+}
+
+fn rust_needs_account() -> String {
+    err(launcher_core::Error::rust("rust_needs_litoral_account", "Rust instances require a Litoral account"))
+}
+
+/// The branch of a launch for an instance that runs on the Rust client: no Java, no loader, no
+/// invites mod; the client signs in with the Litoral account and talks to its account server.
+async fn run_rust(
+    app: &AppHandle,
+    core: &LauncherCore,
+    inst: CoreInstance,
+    who: Who,
+    server: Option<String>,
+) -> Result<Option<i32>, String> {
+    let id = inst.id.clone();
+    if !matches!(who, Who::Litoral) {
+        return Err(rust_needs_account());
+    }
+    let client = inst.rust_client.clone().ok_or_else(|| "rust_unknown_client: the instance names no client".to_string())?;
+    events::emit_log(app, format!("[launcher] Preparing {} ({}) with the Rust client", inst.name, inst.mc_version), LogLevel::Info);
+    progress(app, &id, LaunchPhase::Verifying, 0.0, "Signing in");
+    let (account, _) = fresh_account(core).await?;
+    let creds = launcher_core::rust_client::launch::Credentials {
+        username: account.name.clone(),
+        uuid: account.uuid.clone(),
+        access_token: account.access_token.clone(),
+        auth_server: account.api_root.clone(),
+    };
+    events::emit_log(app, format!("[launcher] Signed in as {} (Litoral account)", account.name), LogLevel::Info);
+
+    // Download the client first if it is not on disk (it checks its own hash; nothing runs unverified).
+    progress(app, &id, LaunchPhase::Verifying, 0.0, "Verifying the Rust client");
+    let (ptx, prx) = mpsc::unbounded_channel::<Progress>();
+    let forward = tauri::async_runtime::spawn(forward_rust_progress(app.clone(), Some(id.clone()), client.clone(), prx));
+    let installed = controlled_core(app).rust_install(&client, Some(ptx)).await;
+    if tokio::time::timeout(Duration::from_secs(2), forward).await.is_err() {
+        tracing::warn!("progress forwarder did not finish in time");
+    }
+    installed.map_err(err)?;
+
+    if launcher_core::rust_client::first_start(core.paths(), &client) {
+        let note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
+        events::emit_log(app, format!("[launcher] {note}"), LogLevel::Info);
+        progress(app, &id, LaunchPhase::Launching, 1.0, note);
+    } else {
+        progress(app, &id, LaunchPhase::Launching, 1.0, "Starting the Rust client");
+    }
+    let (ltx, lrx) = mpsc::unbounded_channel::<LogLine>();
+    let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
+    let rust = core.rust_launch(&id, creds, server.as_deref(), ltx).await.map_err(err)?;
+    let game = rust.game();
+    tracing::info!(pid = game.pid(), "rust client spawned");
+    *lock(&app.state::<AppState>().game) = Some(game.clone());
+    if app.state::<AppState>().killed.load(Ordering::SeqCst) {
+        let _ = game.kill();
+    }
+    progress(app, &id, LaunchPhase::Running, 1.0, "Running");
+
+    let finished = rust.finish().await.map_err(err);
+    let _ = tokio::time::timeout(Duration::from_secs(3), pump).await;
+    let (exit, issue) = finished?;
+    tracing::info!(code = ?exit.code, secs = exit.playtime_secs, "rust client exited");
+    let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
+    if let Some(issue) = issue.filter(|_| !killed) {
+        events::emit_log(app, format!("[launcher] {}: {}", issue.code, issue.message), LogLevel::Error);
+        *lock(&app.state::<AppState>().exit_reason) = Some(issue.code.to_string());
+    }
+    Ok(exit.code)
+}
+
+/// Streams the progress of a Rust client install as `rust-install-progress` (and as `launch-progress`
+/// while it is part of a launch).
+pub(crate) async fn forward_rust_progress(
+    app: AppHandle,
+    launching: Option<String>,
+    client: String,
+    mut rx: mpsc::UnboundedReceiver<Progress>,
+) {
+    let mut best = 0.0f32;
+    while let Some(p) = rx.recv().await {
+        let frac = if p.bytes_total > 0 { (p.bytes_done as f32 / p.bytes_total as f32).clamp(0.0, 1.0) } else { 1.0 };
+        let (lo, hi, label) = match p.stage.as_str() {
+            "download" => (0.0, 0.85, "Downloading the Rust client"),
+            "verify" => (0.85, 0.9, "Verifying the Rust client"),
+            "extract" => (0.9, 0.99, "Unpacking the Rust client"),
+            _ => (1.0, 1.0, "Rust client ready"),
+        };
+        best = best.max(lo + (hi - lo) * frac);
+        let message = label.to_string();
+        if let Some(id) = &launching {
+            progress_in(&app, id, LaunchPhase::Downloading, best, message.clone(), "rust");
+        }
+        let _ = app.emit(
+            "rust-install-progress",
+            &crate::model::RustInstallProgress {
+                client: client.clone(),
+                phase: p.stage.clone(),
+                received: p.bytes_done,
+                total: p.bytes_total,
+                progress: best,
+                message,
+            },
+        );
+    }
+}
+
 /// Turns the chosen account into a launch session. For a Litoral account this refreshes the tokens
 /// if needed and makes sure authlib-injector is on disk; any failure stops the launch with a clear message.
 async fn resolve_session(app: &AppHandle, core: &LauncherCore, id: &str, who: Who) -> Result<Session, String> {
@@ -468,16 +636,7 @@ async fn resolve_session(app: &AppHandle, core: &LauncherCore, id: &str, who: Wh
         Who::Offline(name) => OfflineAuth::new(name).map_err(err)?.authenticate().await.map_err(err),
         Who::Litoral => {
             progress(app, id, LaunchPhase::Verifying, 0.0, "Signing in");
-            let store = yggdrasil::AccountStore::new(core.paths());
-            let mut account = store
-                .load()
-                .await
-                .map_err(err)?
-                .ok_or_else(|| "Sign in to your Litoral account first (account menu, bottom left).".to_string())?;
-            let http = yggdrasil::http_client().map_err(err)?;
-            if yggdrasil::ensure_valid(&http, &mut account).await.map_err(err)? {
-                store.save(&account).await.map_err(err)?;
-            }
+            let (account, http) = fresh_account(core).await?;
             let (metadata, _) = yggdrasil::fetch_metadata(&http, &account.api_root).await.map_err(err)?;
             let jar = yggdrasil::ensure_injector(core.paths(), &http, yggdrasil::INJECTOR_SOURCES).await.map_err(err)?;
             events::emit_log(app, format!("[launcher] Signed in as {} (Litoral account)", account.name), LogLevel::Info);
@@ -853,7 +1012,7 @@ pub async fn kill(app: &AppHandle) -> Result<(), String> {
     }
     if let Some(id) = id {
         events::emit_log(app, "[launcher] Launch cancelled", LogLevel::Warn);
-        events::emit_exit(app, id, None);
+        events::emit_exit(app, id, None, None);
     }
     Ok(())
 }

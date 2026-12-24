@@ -1,0 +1,95 @@
+# Rust client (`rust_client`)
+
+Instances that run on the **Litoral Rust Client** (fork of Pomme, GPL-3.0) instead of Java. The client
+signs in only with a **Litoral account** (`--auth-server` = the launcher's Yggdrasil server) and joins
+only Litoral servers and LAN worlds. No mods, no loaders, no Java.
+
+## Runtime of an instance: sidecar
+
+`instances/<id>/rust.json` is the only source of truth:
+
+```json
+{ "schema": 1, "client": "litoral-rust-client", "clientTag": "v0.2.16-litoral.1" }
+```
+
+* No sidecar (or a corrupt one) = Java. Old instances are never touched.
+* `Instance.runtime` / `Instance.rust_client` are computed on every `list`/`get` and are never written
+  to `instance.json` (`skip_serializing`), so an old launcher that rewrites `instance.json` cannot lose
+  the runtime.
+* Rust instances are always `Vanilla`. `require_java(inst, what)` refuses mods, loaders, memory, Java and
+  sharing/exporting with `rust_instance_has_no_mods`.
+
+## Catalog (schema 1)
+
+Order: fresh cache (< 6 h, `cache/rust-catalog.json`) -> remote (5 s timeout, 10 min back-off after a
+failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`catalog.json`).
+`LITORAL_RUST_CATALOG` = path, `file:///` or https URL to use another catalog (development).
+
+```json
+{
+  "schema": 1,
+  "updated": "2026-12-24",
+  "clients": [{
+    "id": "litoral-rust-client",
+    "name": "Litoral Rust Client",
+    "license": "GPL-3.0-or-later",
+    "homepage": "https://github.com/Mates-Labs/litoral-rust-client",
+    "sourceUrl": "https://github.com/Mates-Labs/litoral-rust-client",
+    "basedOn": "Pomme (PommeMC/Client)",
+    "tag": "v0.2.16-litoral.1",
+    "stability": "experimental | beta",
+    "needsLitoralAccount": true,
+    "builds": [{
+      "os": "windows | linux", "arch": "x86_64",
+      "url": "https://github.com/Mates-Labs/litoral-rust-client/releases/download/<tag>/<file>.zip",
+      "sha256": "<64 hex>", "size": 36000000, "exe": "litoral-rust-client.exe"
+    }],
+    "versions": [
+      { "mc": "26.3", "support": "native | translated | untested", "caveat": { "es": "...", "en": "..." } }
+    ],
+    "notes": { "es": "...", "en": "..." }
+  }]
+}
+```
+
+`builds: []` = nothing published yet (status `unavailable`). An example for development is in
+`tests/fixtures/catalog-dev.json`.
+
+Validation (a bad client is dropped and logged, a bad catalog is refused with `rust_catalog_invalid`):
+id `[a-z0-9-]`, 64-hex sha256, size > 0 and under 600 MiB, exe a relative path without `..`, versions
+unique and well formed, and every build URL must be
+
+* https and start with `https://github.com/Mates-Labs/litoral-rust-client/releases/download/` (no
+  user, port, query or fragment), or
+* `file:///...` only when `cfg!(debug_assertions)` **or** `LITORAL_RUST_CATALOG` is set. A release build
+  without that variable never reads a local file.
+
+## Install
+
+`runtimes/rust/<client>/<tag>/`. Streaming SHA-256 while downloading (nothing is placed unless it equals
+the catalog hash), size cap (`min(600 MiB, size * 3)`), pause/cancel through the shared `Control`,
+extraction into a staging folder with zip-slip refusals (`..`, absolute, backslash, `:`, symlinks,
+duplicates ignoring case, > 600 files, > 1.5 GiB unpacked), then an atomic swap. `.verified` stores the
+zip hash. Shared game data: `<root>/rust/<client>/{assets,versions}`.
+
+## Launch
+
+`launch::start` builds `litoral-rust-client --version=<mc> --game-dir=.. --assets-dir=.. --versions-dir=..
+--no-update --auth-server=<root> --username=.. --uuid=.. --access-token=.. [--quick-access-multiplayer=<addr>]`.
+
+* `--flag=value` form: a value can never become another flag.
+* The auth server must be https (or http on loopback).
+* The access token is masked in everything written down (logs, scrubbed output, debug) and secret-looking
+  environment variables (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*API_KEY*`, `*CREDENTIAL*`) are removed
+  from the child.
+* Exit codes become `ExitIssue`: `rust_no_vulkan`, `rust_missing_library` (0xC0000135), `rust_early_exit`
+  (< 10 s), `rust_crashed`.
+
+## Error codes
+
+`rust_hash_mismatch`, `rust_unsupported_platform`, `rust_not_published`, `rust_not_installed`,
+`rust_catalog_invalid`, `rust_catalog_unreachable`, `rust_zip_unsafe`, `rust_download_too_large`,
+`rust_missing_binary`, `rust_spawn_failed`, `rust_auth_server_invalid`, `rust_account_invalid`,
+`rust_version_unavailable`, `rust_unknown_client`, `rust_instance_has_no_mods`,
+`rust_needs_litoral_account` (bridge), `rust_install_busy` (command), plus the exit reasons above.
+They cross IPC as `code: detail`; texts are in `ui/src/lib/errorText.ts`.

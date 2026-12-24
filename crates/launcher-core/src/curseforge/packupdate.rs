@@ -152,6 +152,7 @@ impl LauncherCore {
     }
 
     pub async fn pack_update(&self, instance_id: &str, version_id: &str, tx: Option<ProgressTx>) -> Result<PackUpdateResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         let meta = self.pack_meta(instance_id).await?;
         let inst = instance::get(&self.paths, instance_id).await?;
         // Left over from an update that was interrupted by closing the launcher.

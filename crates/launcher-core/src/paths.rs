@@ -50,6 +50,14 @@ impl Paths {
     pub fn runtimes(&self) -> PathBuf {
         self.root.join("runtimes")
     }
+    /// Verified third-party game clients: `runtimes/rust/<client>/<tag>/`.
+    pub fn rust_runtimes(&self) -> PathBuf {
+        self.runtimes().join("rust")
+    }
+    /// Assets and versions the Rust client keeps for itself (it lays them out its own way): `rust/<client>/`.
+    pub fn rust_shared(&self, client: &str) -> PathBuf {
+        self.root.join("rust").join(sanitize_component(client))
+    }
     pub fn instances(&self) -> PathBuf {
         self.root.join("instances")
     }

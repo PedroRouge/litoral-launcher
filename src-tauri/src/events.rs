@@ -61,7 +61,7 @@ pub fn emit_stored_log(app: &AppHandle, entry: &GameLog) {
     let _ = app.emit("game-log", entry);
 }
 
-pub fn emit_exit(app: &AppHandle, instance_id: String, code: Option<i32>) {
+pub fn emit_exit(app: &AppHandle, instance_id: String, code: Option<i32>, reason: Option<String>) {
     {
         let state = app.state::<AppState>();
         *lock(&state.running) = None;
@@ -69,7 +69,7 @@ pub fn emit_exit(app: &AppHandle, instance_id: String, code: Option<i32>) {
         *lock(&state.game) = None;
     }
     show_window(app);
-    let _ = app.emit("game-exit", &GameExit { instance_id, code });
+    let _ = app.emit("game-exit", &GameExit { instance_id, code, reason });
 }
 
 /// Re-creates the main window from `tauri.conf.json` if it was freed, then focuses it.

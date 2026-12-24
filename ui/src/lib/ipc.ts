@@ -8,6 +8,7 @@ import { createMockShared } from "./mockShared";
 import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgress, SharedTransfer } from "./types";
 import { createMockCf } from "./mockCf";
 import { createMockImport } from "./mockImport";
+import { createMockRust } from "./mockRust";
 import { mockScreenshots } from "./mockScreenshots";
 import { createMockInvites } from "./mockInvites";
 import { mockChat } from "./mockChat";
@@ -105,6 +106,10 @@ import type {
   SentFriendInvite,
   RamAdvice,
   TargetKind,
+  RustCatalog,
+  RustInstallProgress,
+  RustInstallStatus,
+  RustVersion,
 } from "./types";
 
 export interface GameSettingsPayload {
@@ -390,6 +395,15 @@ const mockImport = createMockImport({
   },
 });
 
+const mockRust = createMockRust({
+  delay: mockDelay,
+  emit: (event, payload) => mockBus.emit<RustInstallProgress>(event, payload),
+  begin: () => {
+    mockControl.begin();
+    return mockControl.step;
+  },
+});
+
 /** `sessionStorage.mockLan = "25565"` makes the mock game open its world to LAN. */
 let mockLanPort: number | null = null;
 function setMockLanPort(port: number | null): void {
@@ -529,7 +543,17 @@ const mockBackend = {
       lastPlayedAt: null,
       ramMb: n.ramMb,
       scene: n.loader === "vanilla" ? "forest" : n.loader === "fabric" || n.loader === "quilt" ? "castle" : n.loader === "forge" ? "gear" : "atm",
+      runtime: n.runtime ?? "java",
+      rustClient: n.runtime === "rust" ? n.rustClient ?? null : null,
     };
+    if (n.runtime === "rust") {
+      if (!n.rustClient) throw new Error("rust_unknown_client: pick the Rust client to use");
+      const listed = (await mockRust.listVersions(n.rustClient)).some((v) => v.mc === n.mcVersion);
+      if (!listed) throw new Error(`rust_version_unavailable: Litoral Rust Client has no build for Minecraft ${n.mcVersion}`);
+      inst.loader = "vanilla";
+      inst.loaderVersion = null;
+      inst.scene = "forest";
+    }
     mockInstances = [...mockInstances, inst];
     return structuredClone(inst);
   },
@@ -552,11 +576,12 @@ const mockBackend = {
     return structuredClone(updated);
   },
   systemRamMb: async (): Promise<number> => 16 * 1024,
-  play: async (instanceId: string, username: string, _online?: boolean, server?: string): Promise<void> => {
+  play: async (instanceId: string, username: string, online?: boolean, server?: string): Promise<void> => {
     if (mockRunning) throw new Error("A game is already running");
     devFail("play");
     const inst = mockInstances.find((i) => i.id === instanceId);
     if (!inst) throw new Error(`Instance ${instanceId} not found`);
+    if (inst.runtime === "rust" && !online) throw new Error("rust_needs_litoral_account: Rust instances require a Litoral account");
     mockRunning = instanceId;
     if (server) pushLog(`[launcher] Joining ${server}`, "info");
     const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
@@ -603,7 +628,8 @@ const mockBackend = {
       pushLog("[launcher] Game exited with code 0");
       mockRunning = null;
       setMockLanPort(null);
-      mockBus.emit<GameExit>("game-exit", { instanceId, code: 0 });
+      const reason = inst.runtime === "rust" ? mockRust.exitReason() : undefined;
+      mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason } : { instanceId, code: 0 });
     });
   },
   killGame: async (): Promise<void> => {
@@ -620,6 +646,10 @@ const mockBackend = {
   importScan: (folder?: string) => mockImport.scan(folder),
   importPreview: (origin: string, path: string) => mockImport.preview(origin, path),
   importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
+  rustCatalog: (refresh?: boolean) => mockRust.catalog(refresh),
+  rustListVersions: (client: string) => mockRust.listVersions(client),
+  rustStatus: (client: string) => mockRust.status(client),
+  rustInstall: (client: string) => mockRust.install(client),
   screenshotsList: (instanceId: string) => mockScreenshots.list(instanceId),
   screenshotThumbnail: (instanceId: string, name: string) => mockScreenshots.thumbnail(instanceId, name),
   screenshotImage: (instanceId: string, name: string) => mockScreenshots.image(instanceId, name),
@@ -1112,6 +1142,10 @@ const real = {
   importScan: (folder?: string) => tauriInvoke<ImportScan>("import_scan", { folder }),
   importPreview: (origin: string, path: string) => tauriInvoke<ImportPreview>("import_preview", { origin, path }),
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
+  rustCatalog: (refresh?: boolean) => tauriInvoke<RustCatalog>("rust_catalog", { refresh }),
+  rustListVersions: (client: string) => tauriInvoke<RustVersion[]>("rust_list_versions", { client }),
+  rustStatus: (client: string) => tauriInvoke<RustInstallStatus>("rust_status", { client }),
+  rustInstall: (client: string) => tauriInvoke<RustInstallStatus>("rust_install", { client }),
   screenshotsList: (instanceId: string) => tauriInvoke<Screenshot[]>("screenshots_list", { instanceId }),
   screenshotThumbnail: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_thumbnail", { instanceId, name }),
   screenshotImage: (instanceId: string, name: string) => tauriInvoke<string>("screenshot_image", { instanceId, name }),
@@ -1549,6 +1583,13 @@ export const ipc = {
   importScan: wrap((folder?: string) => backend().importScan(folder)),
   importPreview: wrap((origin: string, path: string) => backend().importPreview(origin, path)),
   importRun: wrap((origin: string, path: string, name?: string) => backend().importRun(origin, path, name)),
+  /** Catalog of Rust clients. Never fails for lack of network (it falls back to the built-in list); `refresh` asks for a fresh copy now. */
+  rustCatalog: wrap((refresh?: boolean) => backend().rustCatalog(refresh)),
+  rustListVersions: wrap((client: string) => backend().rustListVersions(client)),
+  rustStatus: wrap((client: string) => backend().rustStatus(client)),
+  /** Pause and cancel are `ipc.installPause` / `ipc.installCancel`, like any other download. Progress: `onRustInstallProgress`. */
+  rustInstall: wrap((client: string) => backend().rustInstall(client)),
+  onRustInstallProgress: (cb: (p: RustInstallProgress) => void) => listen<RustInstallProgress>("rust-install-progress", cb),
   screenshotsList: wrap((instanceId: string) => backend().screenshotsList(instanceId)),
   screenshotThumbnail: wrap((instanceId: string, name: string) => backend().screenshotThumbnail(instanceId, name)),
   screenshotImage: wrap((instanceId: string, name: string) => backend().screenshotImage(instanceId, name)),

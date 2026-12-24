@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "updated": "2026-12-24",
+  "clients": [
+    {
+      "id": "litoral-rust-client",
+      "name": "Litoral Rust Client (dev)",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://github.com/Mates-Labs/litoral-rust-client",
+      "sourceUrl": "https://github.com/Mates-Labs/litoral-rust-client",
+      "basedOn": "Pomme (PommeMC/Client)",
+      "tag": "v0.0.0-dev",
+      "stability": "experimental",
+      "needsLitoralAccount": true,
+      "builds": [
+        {
+          "os": "windows",
+          "arch": "x86_64",
+          "url": "file:///REPLACE/WITH/litoral-rust-client/dist/litoral-rust-client-windows-x86_64.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "exe": "litoral-rust-client.exe"
+        }
+      ],
+      "versions": [
+        { "mc": "26.3", "support": "native" },
+        { "mc": "1.20.1", "support": "translated", "caveat": { "es": "Puede desconectarse por un error de traduccion de protocolo.", "en": "It may disconnect because of a protocol translation bug." } },
+        { "mc": "1.21.1", "support": "untested" }
+      ],
+      "notes": { "es": "Ejemplo de desarrollo: reemplazar url, sha256 y size por los del zip real.", "en": "Development example: replace url, sha256 and size with the real zip's." }
+    }
+  ]
+}

@@ -1414,6 +1414,7 @@ impl LauncherCore {
     }
 
     pub async fn cf_remove_mod(&self, instance_id: &str, project_id: u32) -> Result<InstalledMod> {
+        self.require_java_instance(instance_id, "mods").await?;
         instance::get(&self.paths, instance_id).await?;
         let _g = self.cf.inner.state_lock.lock().await;
         let path = mods_json(&self.paths, instance_id)?;
@@ -1452,6 +1453,7 @@ impl LauncherCore {
         file_id: Option<u32>,
         tx: Option<ProgressTx>,
     ) -> Result<ModInstallResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         let mut set = modbackup::BackupSet::new(&self.paths, instance_id, modbackup::REASON_UPDATE)?;
         let out = self.cf_install_mod_into(instance_id, project_id, file_id, true, tx, &mut set).await;
         self.commit_backup(instance_id, set).await;
@@ -1673,6 +1675,7 @@ impl LauncherCore {
     /// Places files the user downloaded by hand (e.g. into their Downloads folder) that
     /// match a pending blocked file by SHA-1 (preferred) or by name (browsers add " (1)").
     pub async fn cf_import_manual_files(&self, instance_id: &str, dir: &Path) -> Result<ManualImportResult> {
+        self.require_java_instance(instance_id, "mods").await?;
         instance::get(&self.paths, instance_id).await?;
         let game_dir = self.paths.game_dir(instance_id)?;
         let _g = self.cf.inner.state_lock.lock().await;
