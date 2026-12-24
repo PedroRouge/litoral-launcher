@@ -122,7 +122,13 @@ export function ChannelDialog({ community, channel, last, voice = false, onClose
         confirm={t("Delete channel", "Borrar canal")}
         action={{ kind: voice ? "deleteVoice" : "deleteChannel", channelId: channel.id }}
         onClose={() => setRemoving(false)}
-        onDone={() => { onClose(); onChanged(voice ? undefined : { community }); }}
+        onDone={() => {
+          onClose();
+          onChanged(voice ? undefined : { community });
+          // The button that opened this goes away with the channel.
+          const next = voice ? '.comm-channel[data-on="true"]' : ".comm-group[data-open] .comm-name";
+          window.setTimeout(() => document.querySelector<HTMLElement>(next)?.focus(), 0);
+        }}
       />
     );
   }
