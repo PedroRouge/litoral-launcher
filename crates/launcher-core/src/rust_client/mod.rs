@@ -214,8 +214,20 @@ impl LauncherCore {
         require_java(&inst, what)
     }
 
+    /// Before the window: the client downloads the game resources of the instance's version
+    /// (`--install-only`). Progress stage `assets` (`bytes_done` = percent of 100). Errors:
+    /// `rust_assets_download_failed` (no network and the like), cancel through the core's `Control`.
+    pub async fn rust_prepare(&self, instance_id: &str, tx: Option<crate::ProgressTx>) -> Result<()> {
+        let inst = instance::get(&self.paths, instance_id).await?;
+        let Some(client_id) = inst.rust_client.clone().filter(|_| inst.runtime == Runtime::Rust) else {
+            return Err(Error::Invalid("this instance does not use the Rust client".into()));
+        };
+        let (c, _) = self.rust_client_of(&client_id).await?;
+        launch::preinstall(&self.paths, &inst, &c, &self.control, tx).await
+    }
+
     /// Starts the installed client for a Rust instance. `creds` is the Litoral session; the token is
-    /// passed on the command line and is never logged. Requires [`LauncherCore::rust_install`] first.
+    /// passed in the environment of the client (never on its command line) and is never logged. Requires [`LauncherCore::rust_install`] first.
     pub async fn rust_launch(
         &self,
         instance_id: &str,

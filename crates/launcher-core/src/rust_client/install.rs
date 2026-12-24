@@ -627,7 +627,18 @@ mod tests {
         let env = Env { paths: &paths, downloader: &dl, control: &control, policy: &policy };
         install_for(&env, &client, ("windows", "x86_64"), None).await.unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"corrupt");
+        // What is not the client must survive: worlds and game caches of an instance, shared resources.
+        let world = paths.game_dir("inst").unwrap().join("saves").join("w").join("level.dat");
+        let cache = paths.game_dir("inst").unwrap().join(".litoral-cache").join("26.3").join("atlas.bin");
+        let shared = paths.rust_shared(&client.id).join("assets").join("indexes.json");
+        for f in [&world, &cache, &shared] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"keep me").unwrap();
+        }
         reinstall_for(&env, &client, ("windows", "x86_64"), None, None).await.expect("reinstalls");
+        for f in [&world, &cache, &shared] {
+            assert_eq!(std::fs::read(f).unwrap(), b"keep me", "{}", f.display());
+        }
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ good");
         assert!(install_dir(&paths, &client).join("openal.dll").is_file());
         let leftovers: Vec<_> = std::fs::read_dir(install_dir(&paths, &client).parent().unwrap())

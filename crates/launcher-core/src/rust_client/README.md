@@ -42,7 +42,7 @@ failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`c
     "builds": [{
       "os": "windows | linux", "arch": "x86_64",
       "url": "https://github.com/Mates-Labs/litoral-rust-client/releases/download/<tag>/<file>.zip",
-      "sha256": "<64 hex>", "size": 36000000, "exe": "litoral-rust-client.exe"
+      "sha256": "<64 hex>", "size": 36000000, "exe": "litoral-rust-client/litoral-rust-client.exe"
     }],
     "versions": [
       { "mc": "26.3", "support": "native | translated | untested", "caveat": { "es": "...", "en": "..." } }
@@ -51,6 +51,9 @@ failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`c
   }]
 }
 ```
+
+`exe` is the path of the program inside the zip, from the zip root: the fork's zip keeps everything in a
+`litoral-rust-client/` folder, so it is `litoral-rust-client/litoral-rust-client.exe`.
 
 `builds: []` = nothing published yet (status `unavailable`). An example for development is in
 `tests/fixtures/catalog-dev.json`.
@@ -84,16 +87,31 @@ launcher's root. A client id or tag that climbs out is `rust_catalog_invalid`.
 
 ## Launch
 
-`launch::start` builds `litoral-rust-client --version=<mc> --game-dir=.. --assets-dir=.. --versions-dir=..
---no-update --auth-server=<root> --username=.. --uuid=.. --access-token=.. [--quick-access-multiplayer=<addr>]`.
+1. `rust_prepare` runs the client once with `--install-only --version=<mc> --game-dir=.. --assets-dir=..
+   --versions-dir=..` (no window, no GPU): it downloads the game resources and prints `INSTALL <pct>
+   <status>` lines, reported as progress stage `assets` (`bytesDone` = percent of 100). Exit 3 is
+   `rust_assets_download_failed` (the interface offers "Retry"); cancel kills the process. This is what
+   makes a first start a progress bar instead of a window that hangs.
+2. `launch::start` runs `litoral-rust-client --version=<mc> --game-dir=.. --assets-dir=.. --versions-dir=..
+   --no-update --auth-server=<root> --username=.. --uuid=.. [--quick-access-multiplayer=<addr>]`.
+   The shared `assets`/`versions` live in `<root>/rust/<client>/`; the client keeps its caches in
+   `<game-dir>/.litoral-cache/<version>`. Reinstalling never touches worlds, caches or shared resources.
 
+* **The access token is not on the command line.** It goes in the environment of the child as
+  `LITORAL_ACCESS_TOKEN`, which the client reads before any flag (the environment was chosen over
+  `--access-token-stdin` because nothing has to be piped, closed or read in order, so there is no way to
+  hang or to lose it, and it is not readable from the process list the way a command line is). The
+  secret-variable clean-up of the child's environment runs first, so it never removes this one.
 * `--flag=value` form: a value can never become another flag.
 * The auth server must be https (or http on loopback).
-* The access token is masked in everything written down (logs, scrubbed output, debug) and secret-looking
-  environment variables (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*API_KEY*`, `*CREDENTIAL*`) are removed
-  from the child.
-* Exit codes become `ExitIssue`: `rust_no_vulkan`, `rust_missing_library` (0xC0000135), `rust_early_exit`
-  (< 10 s), `rust_crashed`.
+* The token is masked in everything written down (logs, scrubbed output, Debug) and other
+  secret-looking environment variables (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*API_KEY*`,
+  `*CREDENTIAL*`) are removed from the child.
+* Exit codes of the client: 0 normal, 1 fatal -> `rust_crashed` (the last 30 lines of
+  `<game-dir>/logs/latest.log` go to the console as `latest.log: ...`, masked), 2 bad arguments ->
+  `rust_spawn_failed`, 3 resources download -> `rust_assets_download_failed`, 4 no renderer ->
+  `rust_no_vulkan`. Windows 0xC0000135 -> `rust_missing_library`; ended in under 10 s with another code ->
+  `rust_early_exit`; anything else -> `rust_crashed`.
 
 ## Launch progress stages
 
@@ -105,7 +123,7 @@ The Java stages (`loader`, `libraries`, `assets`, `java`) are never emitted for 
 | `rust-account` | verifying | checking and refreshing the Litoral session |
 | `rust-client` | verifying | checking the installed client (installs it if missing) |
 | `rust-download` / `rust-verify` / `rust-extract` | downloading | installing the client (0..0.85 / 0.9 / 0.99) |
-| `rust-first-start` | launching | first start: the client downloads the game resources, can take minutes |
+| `rust-first-start` | downloading | the client downloads the game resources before its window (progress 0..1 = percent); message "Downloading game resources (N%) <status>" |
 | `rust-start` | launching, running | starting the client / it is running |
 
 The game log of a Rust instance only has `[launcher]` lines of this module and the client's own output;
@@ -116,6 +134,6 @@ the launcher never writes Java command lines or mod counts for it.
 `rust_hash_mismatch`, `rust_unsupported_platform`, `rust_not_published`, `rust_not_installed`,
 `rust_catalog_invalid`, `rust_catalog_unreachable`, `rust_zip_unsafe`, `rust_download_too_large`,
 `rust_missing_binary`, `rust_spawn_failed`, `rust_auth_server_invalid`, `rust_account_invalid`,
-`rust_version_unavailable`, `rust_unknown_client`, `rust_instance_has_no_mods`,
+`rust_version_unavailable`, `rust_unknown_client`, `rust_instance_has_no_mods`, `rust_assets_download_failed`,
 `rust_needs_litoral_account` (bridge), `rust_install_busy`, `rust_client_in_use`, `rust_unsafe_path` (reinstall), plus the exit reasons above.
 They cross IPC as `code: detail`; texts are in `ui/src/lib/errorText.ts`.

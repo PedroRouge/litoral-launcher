@@ -563,13 +563,23 @@ async fn run_rust(
     }
     installed.map_err(err)?;
 
+    // The game resources are downloaded before any window opens, with their own progress, so a first
+    // start is a progress bar and not a window that hangs.
     if launcher_core::rust_client::first_start(core.paths(), &client) {
-        let note = "First start: the client downloads the game resources from Mojang. This can take a few minutes and a window may stay empty meanwhile.";
-        events::emit_log(app, format!("[launcher] {note}"), LogLevel::Info);
-        progress_in(app, &id, LaunchPhase::Launching, 1.0, note, "rust-first-start");
-    } else {
-        progress_in(app, &id, LaunchPhase::Launching, 1.0, "Starting the Rust client", "rust-start");
+        events::emit_log(app, "[launcher] First start: downloading the game resources from Mojang. This can take a few minutes.", LogLevel::Info);
     }
+    progress_in(app, &id, LaunchPhase::Downloading, 0.0, "Preparing the game resources", "rust-first-start");
+    let (atx, arx) = mpsc::unbounded_channel::<Progress>();
+    let aforward = tauri::async_runtime::spawn(forward_rust_progress(app.clone(), Some(id.clone()), client.clone(), arx));
+    let prepared = controlled_core(app).rust_prepare(&id, Some(atx)).await;
+    if tokio::time::timeout(Duration::from_secs(2), aforward).await.is_err() {
+        tracing::warn!("progress forwarder did not finish in time");
+    }
+    if let Err(e) = prepared {
+        events::emit_log(app, format!("[launcher] {e}"), LogLevel::Error);
+        return Err(err(e));
+    }
+    progress_in(app, &id, LaunchPhase::Launching, 1.0, "Starting the Rust client", "rust-start");
     let (ltx, lrx) = mpsc::unbounded_channel::<LogLine>();
     let pump = tauri::async_runtime::spawn(pump_logs(app.clone(), lrx));
     let rust = core.rust_launch(&id, creds, server.as_deref(), ltx).await.map_err(err)?;
@@ -604,6 +614,16 @@ pub(crate) async fn forward_rust_progress(
     let mut best = 0.0f32;
     while let Some(p) = rx.recv().await {
         let frac = if p.bytes_total > 0 { (p.bytes_done as f32 / p.bytes_total as f32).clamp(0.0, 1.0) } else { 1.0 };
+        if p.stage == "assets" {
+            // Game resources, downloaded by the client itself before its window: only part of a launch.
+            if let Some(id) = &launching {
+                best = best.max(frac);
+                let status = p.message.clone().unwrap_or_default();
+                let text = format!("Downloading game resources ({}%) {status}", (frac * 100.0).round() as u32);
+                progress_in(&app, id, LaunchPhase::Downloading, best, text.trim().to_string(), "rust-first-start");
+            }
+            continue;
+        }
         let (lo, hi, label) = match p.stage.as_str() {
             "download" => (0.0, 0.85, "Downloading the Rust client"),
             "verify" => (0.85, 0.9, "Verifying the Rust client"),

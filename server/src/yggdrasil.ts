@@ -246,7 +246,9 @@ async function route(req: Request, env: Env, path: string): Promise<Response> {
 
   // Minecraft 1.21+ (authlib 6+) looks players up under /minecraft/profile/lookup: whitelist and op need it.
   // authlib-injector sends it to /api/...; the minecraftservices prefix is the same route under its own host name.
-  const byName = /^\/(?:api|minecraftservices)\/minecraft\/profile\/lookup\/name\/([A-Za-z0-9_]{1,16})$/.exec(path);
+  // `/api/users/profiles/minecraft/<name>` is the same lookup under the older Mojang name (the Rust client uses it
+  // for players whose server-side profile has no textures). Reads only.
+  const byName = /^\/(?:api|minecraftservices)\/(?:minecraft\/profile\/lookup\/name|users\/profiles\/minecraft)\/([A-Za-z0-9_]{1,16})$/.exec(path);
   if (m === "GET" && byName) {
     const u = await env.DB.prepare("SELECT id, username, uuid FROM users WHERE username_lower = ?").bind(byName[1]!.toLowerCase()).first<UserRow>();
     if (!u) throw new YggError(404, "Not Found", "Not Found");

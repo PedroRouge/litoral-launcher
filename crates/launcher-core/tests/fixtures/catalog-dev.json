@@ -19,7 +19,7 @@
           "url": "file:///REPLACE/WITH/litoral-rust-client/dist/litoral-rust-client-windows-x86_64.zip",
           "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "size": 1,
-          "exe": "litoral-rust-client.exe"
+          "exe": "litoral-rust-client/litoral-rust-client.exe"
         }
       ],
       "versions": [
