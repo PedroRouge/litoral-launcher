@@ -35,6 +35,8 @@ interface CallCtx {
   room: VoiceRoom | null;
   /** Enters with one click, leaving whatever call or channel I was in. */
   joinVoice: (room: VoiceRoom) => void;
+  /** The channel being entered, so it lights up with the click; 0 otherwise. */
+  joining: number;
   leaveVoice: () => void;
   /** Who is talking right now; the empty string is me. */
   talking: ReadonlySet<string>;
@@ -312,19 +314,29 @@ export function CallProvider({ children }: { children: ReactNode }) {
     run(...args);
   };
 
+  const [joining, setJoining] = useState(0);
+  const entering = useRef(false);
   const joinVoice = async (next: VoiceRoom) => {
-    if (channels.snapshot.busy || (channels.snapshot.phase !== "idle" && channels.snapshot.id === next.channelId)) return;
-    // A ringing call is left ringing: entering a channel does not answer nor decline it.
-    if (engine.snapshot.phase !== "incoming") await engine.hangUp();
-    await channels.hangUp();
-    setRoom(next);
-    await channels.enter(next.channelId);
+    if (entering.current || channels.snapshot.busy || (channels.snapshot.phase !== "idle" && channels.snapshot.id === next.channelId)) return;
+    entering.current = true;
+    setJoining(next.channelId);
+    try {
+      // A ringing call is left ringing: entering a channel does not answer nor decline it.
+      if (engine.snapshot.phase !== "incoming") await engine.hangUp();
+      await channels.hangUp();
+      setRoom(next);
+      await channels.enter(next.channelId);
+    } finally {
+      entering.current = false;
+      setJoining(0);
+    }
   };
 
   const value: CallCtx = {
     voice,
     room,
     joinVoice: (next) => void joinVoice(next),
+    joining,
     leaveVoice: act(() => void channels.hangUp()),
     call,
     talking,

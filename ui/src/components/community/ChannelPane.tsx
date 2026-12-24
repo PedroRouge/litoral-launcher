@@ -16,7 +16,7 @@ interface Props {
   onMembers: () => void;
   onDialog: (d: OpenDialog) => void;
   /** The channel was just read: its counter is out of date. */
-  onRead: () => void;
+  onRead: (channelId: number) => void;
 }
 
 export function ChannelPane({ detail, channel, membersOpen, onMembers, onDialog, onRead }: Props) {
@@ -29,7 +29,7 @@ export function ChannelPane({ detail, channel, membersOpen, onMembers, onDialog,
   const online = detail.members.filter((m) => m.online).length;
   const [first, second, ...rest] = chat.typing;
 
-  useEffect(() => { if (chat.loaded) onRead(); }, [chat.loaded, onRead]);
+  useEffect(() => { if (chat.synced) onRead(id); }, [chat.synced, onRead, id]);
 
   const typingText = !first
     ? null

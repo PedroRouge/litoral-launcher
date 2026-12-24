@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCall } from "../../hooks/useCall";
 import { useLauncher } from "../../hooks/useLauncher";
 import { pickChannel, pickCommunity } from "../../lib/community";
@@ -52,7 +52,7 @@ export function CommunityScreen() {
   const [members, setMembers] = useState(() => window.innerWidth >= ROOMY);
 
   const communityId = communities ? pickCommunity(communities, wanted.community) : null;
-  const { detail, error, refresh } = useCommunity(communityId);
+  const { detail, error, refresh, markRead } = useCommunity(communityId);
   const channelId = detail ? pickChannel(detail, wanted.channel) : null;
   const channel = detail?.channels.find((c) => c.id === channelId) ?? null;
 
@@ -64,8 +64,13 @@ export function CommunityScreen() {
   // Read what is new as soon as the screen opens, and give back downloaded files on the way out.
   useEffect(() => { refreshUnread(); }, [refreshUnread]);
   useEffect(() => clearAttachments, []);
-  // Entering or leaving a voice channel changes who is listed under it.
-  useEffect(() => { refresh(); }, [voice.id, refresh]);
+  // Entering or leaving a voice channel changes who is listed under it. Opening the screen already asked.
+  const listed = useRef(voice.id);
+  useEffect(() => {
+    if (listed.current === voice.id) return;
+    listed.current = voice.id;
+    refresh();
+  }, [voice.id, refresh]);
   // Once it is gone, the focus goes to a neighbour that stays (or to "add voice channel").
   useEffect(() => {
     if (!deleted || !detail) return;
@@ -111,7 +116,7 @@ export function CommunityScreen() {
           membersOpen={members}
           onMembers={() => setMembers((m) => !m)}
           onDialog={setDialog}
-          onRead={refresh}
+          onRead={markRead}
         />
       ) : (
         <section className="conv">

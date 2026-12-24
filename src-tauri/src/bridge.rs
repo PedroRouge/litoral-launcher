@@ -539,7 +539,7 @@ pub async fn litoral_skin(app: &AppHandle) -> Result<Option<String>, String> {
     let Some(account) = yggdrasil::AccountStore::new(core.paths()).load().await.map_err(err)? else {
         return Ok(None);
     };
-    let http = yggdrasil::http_client().map_err(err)?;
+    let http = crate::chat::http()?;
     let png = yggdrasil::fetch_skin(&http, &account).await.map_err(err)?;
     Ok(png.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))))
 }
@@ -1403,7 +1403,7 @@ pub async fn share_install(app: &AppHandle, recipe: launcher_core::share::Shared
 
 pub async fn skin_get(app: &AppHandle) -> Result<Option<launcher_core::friends::SkinInfo>, String> {
     let Some(a) = friends_account(app).await? else { return Ok(None) };
-    let http = yggdrasil::http_client().map_err(err)?;
+    let http = crate::chat::http()?;
     launcher_core::friends::skin_get(&http, &a).await.map_err(err)
 }
 

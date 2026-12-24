@@ -14,12 +14,14 @@ export interface VoiceChannel {
   communityId: number;
   sfu: number;
   epoch: number;
+  /** When the room stopped being empty; only meaningful while someone is inside. */
+  activeSince: number | null;
 }
 
 /** A voice channel of a community this person is in; anything else looks like it does not exist. */
 export async function voiceFor(env: Env, userId: number, channelId: number): Promise<VoiceChannel | null> {
   return env.DB.prepare(
-    `SELECT v.id AS id, v.community_id AS communityId, v.sfu AS sfu, v.epoch AS epoch FROM voice_channels v
+    `SELECT v.id AS id, v.community_id AS communityId, v.sfu AS sfu, v.epoch AS epoch, v.active_since AS activeSince FROM voice_channels v
        JOIN community_members m ON m.community_id = v.community_id AND m.user_id = ? AND m.state = 'member'
       WHERE v.id = ?`,
   )
@@ -67,20 +69,38 @@ export async function remove(env: Env, user: AuthUser, channelId: number): Promi
   return json({ ok: true });
 }
 
-/** The voice channels of a community with who is in each right now. */
-export async function occupancy(env: Env, user: AuthUser, communityId: number, staleSeconds: number) {
-  await memberOf(env, user, communityId);
-  const channels = await env.DB.prepare("SELECT id, name FROM voice_channels WHERE community_id = ? ORDER BY id").bind(communityId).all<{ id: number; name: string }>();
+interface Inside {
+  channelId: number;
+  username: string;
+  joinedAt: number;
+}
+
+/**
+ * The two reads behind the voice channel list, for a batch. The caller has already checked membership.
+ * `occupancy` turns their rows into the channels with who is in each right now.
+ */
+export function occupancyStatements(env: Env, communityId: number, staleSeconds: number) {
+  return [
+    env.DB.prepare("SELECT id, name, active_since AS activeSince FROM voice_channels WHERE community_id = ? ORDER BY id").bind(communityId),
+    env.DB.prepare(
+      `SELECT m.channel_id AS channelId, u.username AS username, m.joined_at AS joinedAt
+         FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id JOIN users u ON u.id = m.user_id
+        WHERE v.community_id = ? AND m.seen_at >= ? ORDER BY m.joined_at, u.username_lower`,
+    ).bind(communityId, now() - staleSeconds),
+  ] as const;
+}
+
+export function occupancy(channels: D1Result | undefined, inside: D1Result | undefined) {
   const t = now();
-  const inside = await env.DB.prepare(
-    `SELECT m.channel_id AS channelId, u.username AS username, m.joined_at AS joinedAt
-       FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id JOIN users u ON u.id = m.user_id
-      WHERE v.community_id = ? AND m.seen_at >= ? ORDER BY m.joined_at, u.username_lower`,
-  )
-    .bind(communityId, t - staleSeconds)
-    .all<{ channelId: number; username: string; joinedAt: number }>();
-  return channels.results.map((c) => ({
-    ...c,
-    members: inside.results.filter((m) => m.channelId === c.id).map((m) => ({ username: m.username, seconds: Math.max(0, t - m.joinedAt) })),
-  }));
+  const members = (inside?.results ?? []) as unknown as Inside[];
+  return ((channels?.results ?? []) as unknown as { id: number; name: string; activeSince: number | null }[]).map(({ activeSince, ...c }) => {
+    const here = members.filter((m) => m.channelId === c.id);
+    return {
+      ...c,
+      // How long the channel has been in use; an empty one (hung presence does not count) has no clock.
+      seconds: here.length ? Math.max(0, t - (activeSince ?? Math.min(...here.map((m) => m.joinedAt)))) : null,
+      // `seconds` per person is what launchers up to 0.1.34 require.
+      members: here.map((m) => ({ username: m.username, seconds: Math.max(0, t - m.joinedAt) })),
+    };
+  });
 }

@@ -9,6 +9,8 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { AppError, ipc, isCancelled, prefs, toAppError } from "../lib/ipc";
+import { cache } from "../lib/cache";
+import { skinImage } from "../lib/skinImage";
 import { tx, useLanguage } from "../lib/language";
 import { useInstallQueue } from "./useInstallQueue";
 import type { InstallJob } from "./useInstallQueue";
@@ -557,26 +559,38 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     prefs.saveUseLitoral(on);
   }, []);
 
+  /** The account is in: what was last seen of it paints while the server is asked again. */
+  const adopt = useCallback((account: LitoralAccount) => {
+    cache.setOwner(`${account.server}|${account.name}`);
+    const skin = cache.skin();
+    if (skin) skinImage(skin);
+    setLitoralSkin(skin);
+    setCommunities(cache.communities());
+    setCommunityInvites(cache.invites());
+    setLitoral(account);
+  }, []);
+
   const signInLitoral = useCallback(async (server: string, username: string, password: string) => {
     const account = await ipc.litoralLogin(server, username, password);
     prefs.saveLitoralServer(server.trim());
-    setLitoral(account);
+    adopt(account);
     chooseLitoral(true);
-  }, [chooseLitoral]);
+  }, [adopt, chooseLitoral]);
 
   const signOutLitoral = useCallback(async () => {
     await ipc.litoralLogout();
+    cache.setOwner(null);
     setLitoral(null);
     chooseLitoral(false);
   }, [chooseLitoral]);
 
   useEffect(() => {
     let alive = true;
-    ipc.litoralStatus().then((a) => alive && setLitoral(a)).catch(() => undefined);
+    ipc.litoralStatus().then((a) => alive && a && adopt(a)).catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, []);
+  }, [adopt]);
 
   const openChat = useCallback((username: string) => {
     setChatPeer(username);
@@ -602,6 +616,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       ipc.chatInbox().then(
         ({ unread: list, communities: groups, invites }) => {
           if (!alive) return;
+          cache.putInbox(groups, invites);
           setCommunities(groups);
           setCommunityInvites(invites);
           setInboxError(null);
@@ -631,9 +646,15 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", check); };
   }, [litoral, flash, unreadTick]);
 
-  const refreshSkin = useCallback(() => {
-    ipc.litoralSkin().then(setLitoralSkin, () => undefined);
+  /** Decoded before it is shown, and kept for the next start. */
+  const keepSkin = useCallback((skin: string | null) => {
+    cache.putSkin(skin);
+    if (skin) skinImage(skin);
+    setLitoralSkin(skin);
   }, []);
+  const refreshSkin = useCallback(() => {
+    ipc.litoralSkin().then(keepSkin, () => undefined);
+  }, [keepSkin]);
 
   // The skin is set on the website, so look again when the account changes and whenever the window regains focus.
   useEffect(() => {
@@ -646,7 +667,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     const load = () => {
       if (Date.now() - last < 15_000) return;
       last = Date.now();
-      ipc.litoralSkin().then((s) => alive && setLitoralSkin(s), () => undefined);
+      ipc.litoralSkin().then((s) => alive && keepSkin(s), () => undefined);
     };
     load();
     const onFocus = () => document.visibilityState === "visible" && load();
@@ -657,7 +678,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [litoral]);
+  }, [litoral, keepSkin]);
 
   const addAccount = useCallback((name: string) => {
     const clean = name.trim();
