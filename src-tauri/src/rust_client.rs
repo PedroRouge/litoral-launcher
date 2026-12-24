@@ -50,6 +50,8 @@ fn info(c: &Client) -> RustClientInfo {
         needs_litoral_account: c.needs_litoral_account,
         available: build.is_some(),
         size_bytes: build.map(|b| b.size),
+        sha256: build.map(|b| b.sha256.clone()),
+        build_url: build.map(|b| b.url.clone()),
         versions: c.versions.iter().map(version).collect(),
         notes: c.notes.as_ref().and_then(text),
     }
@@ -104,4 +106,36 @@ pub async fn rust_install(app: AppHandle, state: State<'_, AppState>, client: St
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), fwd).await;
     state.rust_installing.store(false, Ordering::SeqCst);
     result.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client(builds: &str) -> Client {
+        let json = format!(
+            r#"{{"schema":1,"updated":"2026-12-24","clients":[{{"id":"litoral-rust-client","name":"T","license":"GPL-3.0-or-later","homepage":"https://example.com","tag":"v1","stability":"experimental","builds":[{builds}],"versions":[{{"mc":"26.3","support":"native"}}]}}]}}"#
+        );
+        let policy = launcher_core::rust_client::Policy::for_build(false, false);
+        launcher_core::rust_client::catalog::parse(json.as_bytes(), &policy).unwrap().0.clients.remove(0)
+    }
+
+    #[test]
+    fn the_build_of_this_computer_brings_its_hash_and_origin() {
+        let (os, arch) = launcher_core::rust_client::install::host();
+        let url = "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v1/c.zip";
+        let sha = "ab".repeat(32);
+        let b = format!(r#"{{"os":"{os}","arch":"{arch}","url":"{url}","sha256":"{sha}","size":10,"exe":"c.exe"}}"#);
+        let i = info(&client(&b));
+        assert_eq!((i.sha256.as_deref(), i.build_url.as_deref(), i.available), (Some(sha.as_str()), Some(url), true));
+        let v = serde_json::to_value(&i).unwrap();
+        assert_eq!(v["buildUrl"], url);
+    }
+
+    #[test]
+    fn nothing_published_leaves_them_out() {
+        let v = serde_json::to_value(info(&client(""))).unwrap();
+        assert!(v.get("sha256").is_none() && v.get("buildUrl").is_none());
+        assert_eq!(v["available"], false);
+    }
 }

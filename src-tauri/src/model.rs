@@ -491,6 +491,12 @@ pub struct RustClientInfo {
     pub available: bool,
     /// Size of the download for this computer, in bytes.
     pub size_bytes: Option<u64>,
+    /// SHA-256 pinned by the catalog for this computer's build; absent when nothing is published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Where that build is downloaded from; absent when nothing is published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_url: Option<String>,
     pub versions: Vec<RustVersionView>,
     pub notes: Option<LocalizedText>,
 }
