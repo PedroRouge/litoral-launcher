@@ -26,7 +26,7 @@ export function peerChanges(current: ReadonlyMap<string, number>, members: reado
   };
 }
 
-export type FailReason = "no_stun" | "nat" | "relay";
+export type FailReason = "no_stun" | "nat" | "relay" | "outdated";
 
 /** Why a direct connection did not happen, from the addresses our own description managed to find. */
 export const failReason = (localSdp: string): "no_stun" | "nat" => (/ typ (srflx|relay) /.test(localSdp) ? "nat" : "no_stun");

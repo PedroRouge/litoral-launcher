@@ -4,7 +4,7 @@
  */
 import { ATTEMPT_MS, GATHER_MS, GATHER_SETTLE_MS, GIVE_UP_MS, STUN_SERVERS, UNANSWERED_MS, failReason, peerChanges, shouldOffer } from "./call.ts";
 import type { CallPhase, FailReason } from "./call.ts";
-import type { Call, CallMember, CallPoll, CallSignal, CallSignalKind, RelayPass } from "./types";
+import type { Call, CallMember, CallPoll, CallSignal, CallSignalKind, RelayPass, Escalation } from "./types";
 
 export interface CallApi {
   poll(after: number): Promise<CallPoll>;
@@ -12,8 +12,8 @@ export interface CallApi {
   accept(id: number): Promise<void>;
   leave(id: number): Promise<void>;
   signal(id: number, to: string, kind: CallSignalKind, sdp: string): Promise<void>;
-  /** Asks for everyone to move to the relay. False when the server has none. */
-  escalate(id: number): Promise<boolean>;
+  /** Asks for everyone to move to the relay. */
+  escalate(id: number): Promise<Escalation>;
   token(id: number): Promise<RelayPass>;
 }
 
@@ -162,6 +162,8 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
   private tries = new Map<string, { failed: number; since: number }>();
   /** There is no relay to fall back to. */
   private noRelay = false;
+  /** Someone's launcher is too old for the relay; asked again in case they update or leave. */
+  private outdated = false;
   private escalating = false;
   private relay: SfuSession<T> | null = null;
   private relayEpoch = 0;
@@ -212,7 +214,9 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
         return this.relayErrors >= RELAY_TRIES || !this.deps.sfu ? { ...base, state: "failed", reason: "relay" } : { ...base, state: "connecting" };
       }
       if (p?.pc.connectionState === "connected") return { ...base, state: "connected" };
-      if (this.noRelay && (this.tries.get(m.username)?.failed ?? 0) >= 2) return { ...base, state: "failed", reason: failReason(p?.pc.localDescription?.sdp ?? "") };
+      if ((this.noRelay || this.outdated) && (this.tries.get(m.username)?.failed ?? 0) >= 2) {
+        return { ...base, state: "failed", reason: this.outdated ? "outdated" : failReason(p?.pc.localDescription?.sdp ?? "") };
+      }
       return { ...base, state: "connecting" };
     });
     const phase: CallPhase = call.state === "ringing" ? "incoming" : this.deps.room || call.members.some((m) => m.state === "joined") ? "active" : "outgoing";
@@ -396,10 +400,11 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.escalating = true;
     const current = this.generation;
     try {
-      const moved = this.deps.sfu ? await this.deps.api.escalate(call.id) : false;
+      const answer = this.deps.sfu ? await this.deps.api.escalate(call.id) : "none";
       if (current !== this.generation) return;
-      // The next poll says so to everyone, me included.
-      if (!moved) this.noRelay = true;
+      // When it moved, the next poll says so to everyone, me included.
+      this.noRelay = answer === "none";
+      this.outdated = answer === "outdated";
       this.publish();
     } catch {
       // Asked again on the next poll.
@@ -483,6 +488,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     if (this.call?.state !== "joined") return;
     this.tries.delete(username);
     this.noRelay = false;
+    this.outdated = false;
     this.relayErrors = 0;
     if (this.call.sfu) this.syncRelay(this.call);
     else this.rebuild(username);
@@ -614,6 +620,7 @@ export class CallEngine<T extends TrackLike, S extends StreamLike<T>> {
     this.tries.clear();
     this.skew = null;
     this.noRelay = false;
+    this.outdated = false;
     this.relayErrors = 0;
     this.after = 0;
     this.dialedAt = null;

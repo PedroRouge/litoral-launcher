@@ -143,5 +143,5 @@ CurseForge rejects it. Sign-ups are limited to 5 per hour per address and 60 per
 
 When two players cannot connect directly, and in voice channels above 8 people, audio goes through a LiveKit
 project. Set it up with `npx wrangler secret put` for `LIVEKIT_URL`, `LIVEKIT_API_KEY` and
-`LIVEKIT_API_SECRET`. Without them voice stays direct. Apply migration `0011` before deploying.
+`LIVEKIT_API_SECRET`. Without them voice stays direct. Apply migration `0012` before deploying.
 The launcher CSP only allows `*.livekit.cloud`.

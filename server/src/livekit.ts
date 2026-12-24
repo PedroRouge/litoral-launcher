@@ -19,6 +19,11 @@ export interface Pass {
 
 export async function pass(env: Env, room: string, identity: string): Promise<Pass> {
   if (!relayConfigured(env)) throw new ApiError(503, "relay_unavailable", "The relay is not set up.");
+  const video = { room, roomJoin: true, canPublish: true, canPublishSources: ["microphone"], canSubscribe: true, canPublishData: true };
+  return { url: env.LIVEKIT_URL!, token: await sign(env, identity, video) };
+}
+
+async function sign(env: Env, identity: string, video: Record<string, unknown>): Promise<string> {
   const t = now();
   const claims = {
     iss: env.LIVEKIT_API_KEY,
@@ -26,10 +31,34 @@ export async function pass(env: Env, room: string, identity: string): Promise<Pa
     name: identity,
     nbf: t - 10,
     exp: t + TOKEN_SECONDS,
-    video: { room, roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true },
+    video,
   };
   const body = `${encode({ alg: "HS256", typ: "JWT" })}.${encode(claims)}`;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.LIVEKIT_API_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
-  return { url: env.LIVEKIT_URL!, token: `${body}.${base64url(new Uint8Array(mac))}` };
+  return `${body}.${base64url(new Uint8Array(mac))}`;
+}
+
+export const callRoom = (id: number, createdAt: number) => `call-${id}-${createdAt}`;
+export const voiceRoom = (channel: number, epoch: number) => `voice-${channel}-${epoch}`;
+
+/**
+ * Disconnects someone from a relay room, so that leaving (or being put out) really stops them hearing it.
+ * Best effort: most of the time their launcher already left and LiveKit answers that they are not there.
+ */
+export async function evict(env: Env, room: string, identity: string): Promise<void> {
+  if (!relayConfigured(env)) return;
+  try {
+    const token = await sign(env, identity, { room, roomAdmin: true });
+    const res = await fetch(`${env.LIVEKIT_URL!.replace(/^ws/, "http").replace(/\/$/, "")}/twirp/livekit.RoomService/RemoveParticipant`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ room, identity }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 404) console.warn(`relay eviction answered ${res.status}`);
+  } catch (e) {
+    console.warn("relay eviction failed", e);
+  }
 }

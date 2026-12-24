@@ -93,6 +93,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   throw new ApiError(404, "not_found", "Not found.");
 }
 
+/** Frees hung presence (see wrangler.toml); the other schedule is the daily cleanup. */
+const PRESENCE_CRON = "*/5 * * * *";
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
@@ -103,9 +106,11 @@ export default {
       return json({ error: { code: "internal", message: "Something went wrong." } }, 500);
     }
   },
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    await calls.sweep(env);
+    await voiceRooms.sweep(env);
+    if (event.cron === PRESENCE_CRON) return;
     await calls.cleanup(env);
-    await voiceRooms.cleanup(env);
     await chatFiles.cleanup(env);
   },
 } satisfies ExportedHandler<Env>;

@@ -4,9 +4,9 @@
  */
 import type { AuthUser } from "../auth";
 import { throttle } from "../calls";
-import { pass, relayConfigured } from "../livekit";
+import { evict, pass, relayConfigured, voiceRoom } from "../livekit";
 import { readSignal } from "../signal";
-import { ApiError, type Env, json, now, rateLimit } from "../util";
+import { ApiError, type Env, json, now, rateLimit, readJson } from "../util";
 import { voiceFor } from "./channels";
 
 /** Above this many the direct mesh is too heavy and the room goes to the relay. */
@@ -19,27 +19,43 @@ const SEEN_EVERY = 10;
 const channelGone = () => new ApiError(404, "channel_gone", "That channel is not available.");
 const notIn = () => new ApiError(404, "call_ended", "You are not in that voice channel.");
 
-/** Takes a person out of whatever voice channel they are in. */
-const drop = (env: Env, userId: number) =>
-  env.DB.batch([
-    env.DB.prepare("DELETE FROM voice_members WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM voice_signals WHERE from_id = ?1 OR to_id = ?1").bind(userId),
-  ]);
-
-async function purgeStale(env: Env, channelId: number): Promise<void> {
-  const limit = now() - STALE_SECONDS;
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM voice_signals WHERE channel_id = ?1 AND from_id IN (SELECT user_id FROM voice_members WHERE channel_id = ?1 AND seen_at < ?2)").bind(channelId, limit),
-    env.DB.prepare("DELETE FROM voice_members WHERE channel_id = ? AND seen_at < ?").bind(channelId, limit),
-  ]);
+/**
+ * Takes people out: their rows, and their connection to the relay room if the channel is on the relay.
+ * `where` is one of the fixed conditions below, never text from a request.
+ */
+async function remove(env: Env, where: "m.user_id = ?" | "v.id = ? AND m.seen_at < ?" | "m.seen_at < ?" | "v.id = ?" | "v.community_id = ?", ...values: number[]): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT m.user_id AS userId, u.username AS username, v.id AS channel, v.epoch AS epoch, v.sfu AS sfu
+       FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id JOIN users u ON u.id = m.user_id WHERE ${where} LIMIT 40`,
+  )
+    .bind(...values)
+    .all<{ userId: number; username: string; channel: number; epoch: number; sfu: number }>();
+  if (!results.length) return;
+  await env.DB.batch(
+    results.flatMap((m) => [
+      env.DB.prepare("DELETE FROM voice_signals WHERE channel_id = ?1 AND (from_id = ?2 OR to_id = ?2)").bind(m.channel, m.userId),
+      env.DB.prepare("DELETE FROM voice_members WHERE user_id = ? AND channel_id = ?").bind(m.userId, m.channel),
+    ]),
+  );
+  await Promise.all(results.filter((m) => m.sfu).map((m) => evict(env, voiceRoom(m.channel, m.epoch), m.username)));
 }
+
+const drop = (env: Env, userId: number) => remove(env, "m.user_id = ?", userId);
+const purgeStale = (env: Env, channelId: number) => remove(env, "v.id = ? AND m.seen_at < ?", channelId, now() - STALE_SECONDS);
+
+/** Before a channel or a community is deleted. */
+export const emptyChannel = (env: Env, channelId: number) => remove(env, "v.id = ?", channelId);
+export const emptyCommunity = (env: Env, communityId: number) => remove(env, "v.community_id = ?", communityId);
+/** Leaving for good (account deleted). */
+export const forget = drop;
 
 async function inRoom(env: Env, userId: number, channelId: number): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS ok FROM voice_members WHERE user_id = ? AND channel_id = ?").bind(userId, channelId).first());
 }
 
-export async function join(env: Env, user: AuthUser, channelId: number): Promise<Response> {
+export async function join(req: Request, env: Env, user: AuthUser, channelId: number): Promise<Response> {
   await rateLimit(env, `vjoin:${user.id}`, 30, 60);
+  const relay = (await readJson(req)).relay === true ? 1 : 0;
   const channel = await voiceFor(env, user.id, channelId);
   if (!channel) throw channelGone();
   await drop(env, user.id);
@@ -48,12 +64,24 @@ export async function join(env: Env, user: AuthUser, channelId: number): Promise
   // The last one out left the relay on: an empty room starts direct again.
   await env.DB.prepare("UPDATE voice_channels SET sfu = 0 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM voice_members WHERE channel_id = ?1)").bind(channelId).run();
   const max = relayConfigured(env) ? ROOM_MAX : MESH_MAX;
+  // Membership is part of the insert: someone expelled a moment ago cannot slip back in. Going above the
+  // mesh, or into a relayed room, needs a launcher that can use the relay (mine and everyone's).
   const added = await env.DB.prepare(
-    "INSERT OR IGNORE INTO voice_members (user_id, channel_id, joined_at, seen_at) SELECT ?1, ?2, ?3, ?3 WHERE (SELECT COUNT(*) FROM voice_members WHERE channel_id = ?2) < ?4",
+    `INSERT OR IGNORE INTO voice_members (user_id, channel_id, joined_at, seen_at, relay)
+     SELECT ?1, ?2, ?3, ?3, ?5
+      WHERE EXISTS (SELECT 1 FROM voice_channels v JOIN community_members c ON c.community_id = v.community_id WHERE v.id = ?2 AND c.user_id = ?1 AND c.state = 'member')
+        AND (?5 = 1 OR (SELECT sfu FROM voice_channels WHERE id = ?2) = 0)
+        AND (SELECT COUNT(*) FROM voice_members WHERE channel_id = ?2) <
+            CASE WHEN ?5 = 1 AND NOT EXISTS (SELECT 1 FROM voice_members WHERE channel_id = ?2 AND relay = 0) THEN ?4 ELSE ?6 END`,
   )
-    .bind(user.id, channelId, t, max)
+    .bind(user.id, channelId, t, max, relay, MESH_MAX)
     .run();
-  if (!added.meta.changes) throw new ApiError(409, "room_full", `A voice channel holds up to ${max} people.`);
+  if (!added.meta.changes) {
+    const now_ = await voiceFor(env, user.id, channelId);
+    if (!now_) throw channelGone();
+    if (now_.sfu && !relay) throw new ApiError(409, "update_required", "This channel uses the relay server. Update Litoral Launcher to join it.");
+    throw new ApiError(409, "room_full", "That voice channel is full.");
+  }
   await env.DB.prepare("UPDATE voice_channels SET sfu = 1 WHERE id = ?1 AND (SELECT COUNT(*) FROM voice_members WHERE channel_id = ?1) > ?2").bind(channelId, MESH_MAX).run();
   return json({ ok: true }, 201);
 }
@@ -129,8 +157,8 @@ export async function escalate(env: Env, user: AuthUser, channelId: number): Pro
   await rateLimit(env, `vrelay:${user.id}`, 20, 60);
   if (!(await voiceFor(env, user.id, channelId)) || !(await inRoom(env, user.id, channelId))) throw notIn();
   if (!relayConfigured(env)) return json({ sfu: false });
-  await env.DB.prepare("UPDATE voice_channels SET sfu = 1 WHERE id = ?").bind(channelId).run();
-  return json({ sfu: true });
+  const moved = await env.DB.prepare("UPDATE voice_channels SET sfu = 1 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM voice_members WHERE channel_id = ?1 AND relay = 0)").bind(channelId).run();
+  return json(moved.meta.changes ? { sfu: true } : { sfu: false, outdated: true });
 }
 
 export async function token(env: Env, user: AuthUser, channelId: number): Promise<Response> {
@@ -138,26 +166,32 @@ export async function token(env: Env, user: AuthUser, channelId: number): Promis
   const channel = await voiceFor(env, user.id, channelId);
   if (!channel || !(await inRoom(env, user.id, channelId))) throw notIn();
   if (!channel.sfu) throw new ApiError(409, "relay_not_needed", "This channel connects directly.");
-  return json(await pass(env, `voice-${channelId}-${channel.epoch}`, user.username));
+  return json(await pass(env, voiceRoom(channelId, channel.epoch), user.username));
 }
 
 /**
- * Expelled or left the community: out of its voice channels, and the relay room they were in is renamed so
- * the pass they already have leads nowhere.
+ * Expelled or left the community. The statements go in the same batch that removes the membership: out of
+ * its voice channels, and every relay room of the community gets a new name, so no pass already handed out
+ * leads anywhere, whether or not they are listed as inside right now. `finish` then disconnects them.
  */
-export async function expel(env: Env, communityId: number, userId: number): Promise<void> {
-  const inside = await env.DB.prepare("SELECT v.id AS id FROM voice_members m JOIN voice_channels v ON v.id = m.channel_id WHERE m.user_id = ? AND v.community_id = ?")
-    .bind(userId, communityId)
-    .first<{ id: number }>();
-  if (!inside) return;
-  await drop(env, userId);
-  await env.DB.prepare("UPDATE voice_channels SET epoch = epoch + 1 WHERE id = ?").bind(inside.id).run();
+export async function expulsion(env: Env, communityId: number, userId: number) {
+  const user = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(userId).first<{ username: string }>();
+  const { results } = await env.DB.prepare("SELECT id, epoch FROM voice_channels WHERE community_id = ?").bind(communityId).all<{ id: number; epoch: number }>();
+  const inCommunity = "channel_id IN (SELECT id FROM voice_channels WHERE community_id = ?1)";
+  return {
+    statements: [
+      env.DB.prepare(`DELETE FROM voice_signals WHERE ${inCommunity} AND (from_id = ?2 OR to_id = ?2)`).bind(communityId, userId),
+      env.DB.prepare(`DELETE FROM voice_members WHERE ${inCommunity} AND user_id = ?2`).bind(communityId, userId),
+      env.DB.prepare("UPDATE voice_channels SET epoch = epoch + 1 WHERE community_id = ?").bind(communityId),
+    ],
+    finish: async () => {
+      if (user) await Promise.all(results.map((c) => evict(env, voiceRoom(c.id, c.epoch), user.username)));
+    },
+  };
 }
 
-/** Daily: rows of rooms nobody is polling any more. */
-export async function cleanup(env: Env): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM voice_members WHERE seen_at < ?").bind(now() - STALE_SECONDS),
-    env.DB.prepare("DELETE FROM voice_signals WHERE from_id NOT IN (SELECT user_id FROM voice_members)"),
-  ]);
+/** Every few minutes: whoever stopped asking is put out, even if nobody else is asking. */
+export async function sweep(env: Env): Promise<void> {
+  await remove(env, "m.seen_at < ?", now() - STALE_SECONDS);
+  await env.DB.prepare("DELETE FROM voice_signals WHERE from_id NOT IN (SELECT user_id FROM voice_members)").run();
 }

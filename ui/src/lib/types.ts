@@ -590,6 +590,9 @@ export interface VoiceChannel {
   members: Array<{ username: string; seconds: number }>;
 }
 
+/** Whether the call moved to the relay, there is none, or someone's launcher is too old for it. */
+export type Escalation = "moved" | "none" | "outdated";
+
 /** A short pass to the relay, signed by the account server. */
 export interface RelayPass {
   url: string;

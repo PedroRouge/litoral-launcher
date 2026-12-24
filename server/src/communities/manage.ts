@@ -1,7 +1,7 @@
 /** Creating and running communities: membership, invitations and channels. */
 import type { AuthUser } from "../auth";
 import { occupancy } from "../voice/channels";
-import { expel, STALE_SECONDS } from "../voice/rooms";
+import { emptyCommunity, expulsion, STALE_SECONDS } from "../voice/rooms";
 import { friendOf } from "../chat/common";
 import { ONLINE_WINDOW } from "../friends";
 import { ApiError, type Env, json, now, parseUsername, rateLimit, readJson } from "../util";
@@ -90,6 +90,7 @@ export async function remove(env: Env, user: AuthUser, id: number): Promise<Resp
   await changing(env, user);
   await ownerOf(env, user, id);
   const { results } = await env.DB.prepare("SELECT id FROM channels WHERE community_id = ?").bind(id).all<{ id: number }>();
+  await emptyCommunity(env, id);
   // Channels, members, messages and reactions go with it.
   await env.DB.prepare("DELETE FROM communities WHERE id = ?").bind(id).run();
   await purgeChannelFiles(env, results.map((c) => c.id));
@@ -138,12 +139,15 @@ export async function respond(env: Env, user: AuthUser, id: number, accept: bool
 
 /** Takes a person out, with the invitations they sent that nobody answered yet. */
 async function drop(env: Env, communityId: number, userId: number): Promise<void> {
-  await expel(env, communityId, userId);
+  const voice = await expulsion(env, communityId, userId);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM community_members WHERE community_id = ? AND (user_id = ? OR (state = 'invited' AND invited_by = ?))").bind(communityId, userId, userId),
     env.DB.prepare("DELETE FROM channel_reads WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE community_id = ?)").bind(userId, communityId),
     env.DB.prepare("DELETE FROM channel_typing WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE community_id = ?)").bind(userId, communityId),
+    // After the membership is gone, in the same transaction: joining again in between is not possible.
+    ...voice.statements,
   ]);
+  await voice.finish();
 }
 
 export async function leave(env: Env, user: AuthUser, id: number): Promise<Response> {

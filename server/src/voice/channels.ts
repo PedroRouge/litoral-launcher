@@ -3,6 +3,7 @@ import type { AuthUser } from "../auth";
 import { LIMITS, memberOf, ownerOf } from "../communities/access";
 import { channelName } from "../communities/names";
 import { ApiError, type Env, json, now, rateLimit, readJson } from "../util";
+import { emptyChannel } from "./rooms";
 
 const changing = (env: Env, user: AuthUser) => rateLimit(env, `community:${user.id}`, 60, 600);
 const nameTaken = () => new ApiError(409, "name_taken", "There is already a channel with that name.");
@@ -61,6 +62,7 @@ export async function rename(req: Request, env: Env, user: AuthUser, channelId: 
 export async function remove(env: Env, user: AuthUser, channelId: number): Promise<Response> {
   await changing(env, user);
   await owned(env, user, channelId);
+  await emptyChannel(env, channelId);
   await env.DB.prepare("DELETE FROM voice_channels WHERE id = ?").bind(channelId).run();
   return json({ ok: true });
 }

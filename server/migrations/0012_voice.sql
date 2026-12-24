@@ -17,7 +17,9 @@ CREATE TABLE voice_members (
   user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   channel_id INTEGER NOT NULL REFERENCES voice_channels(id) ON DELETE CASCADE,
   joined_at  INTEGER NOT NULL,
-  seen_at    INTEGER NOT NULL
+  seen_at    INTEGER NOT NULL,
+  -- 1 when their launcher can use the relay; the room only moves there if everyone's can.
+  relay      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX voice_members_channel ON voice_members(channel_id);
 
@@ -33,5 +35,6 @@ CREATE INDEX voice_signals_to ON voice_signals(to_id, id);
 CREATE INDEX voice_signals_channel ON voice_signals(channel_id);
 
 ALTER TABLE calls ADD COLUMN sfu INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE call_members ADD COLUMN relay INTEGER NOT NULL DEFAULT 0;
 
 INSERT INTO voice_channels (community_id, name, created_at) SELECT id, 'general', created_at FROM communities;

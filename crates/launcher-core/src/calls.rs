@@ -89,13 +89,14 @@ async fn post(http: &Client, account: &Account, path: &str, body: Value) -> Resu
 
 /// Calls a friend, or adds them to the current call. Returns the call's id.
 pub async fn start(http: &Client, account: &Account, username: &str) -> Result<i64> {
-    let body = json!({ "username": name_ok(username)? });
+    // `relay`: this launcher can follow the call to the relay server.
+    let body = json!({ "username": name_ok(username)?, "relay": true });
     let v = call(http, account, Method::POST, "/v1/calls", Some(body)).await?;
     v["id"].as_i64().ok_or_else(|| Error::auth("auth_server", "the server sent no call"))
 }
 
 pub async fn accept(http: &Client, account: &Account, id: i64) -> Result<()> {
-    post(http, account, "/v1/calls/accept", json!({ "id": id })).await.map(|_| ())
+    post(http, account, "/v1/calls/accept", json!({ "id": id, "relay": true })).await.map(|_| ())
 }
 
 pub async fn leave(http: &Client, account: &Account, id: i64) -> Result<()> {
@@ -119,10 +120,18 @@ fn relay_pass(v: Value) -> Result<RelayPass> {
     serde_json::from_value(v).map_err(|_| Error::auth("auth_server", "the server sent an invalid relay pass"))
 }
 
-/// Moves the whole call to the relay. False when the server has none.
-pub async fn escalate(http: &Client, account: &Account, id: i64) -> Result<bool> {
-    let v = post(http, account, "/v1/calls/escalate", json!({ "id": id })).await?;
-    Ok(v["sfu"].as_bool().unwrap_or(false))
+/// `moved`, `none` (there is no relay) or `outdated` (someone's launcher cannot use it).
+fn escalation(v: &Value) -> &'static str {
+    match (v["sfu"].as_bool(), v["outdated"].as_bool()) {
+        (Some(true), _) => "moved",
+        (_, Some(true)) => "outdated",
+        _ => "none",
+    }
+}
+
+/// Asks for the whole call to move to the relay.
+pub async fn escalate(http: &Client, account: &Account, id: i64) -> Result<&'static str> {
+    Ok(escalation(&post(http, account, "/v1/calls/escalate", json!({ "id": id })).await?))
 }
 
 pub async fn token(http: &Client, account: &Account, id: i64) -> Result<RelayPass> {
@@ -136,7 +145,7 @@ fn room(channel: i64, action: &str) -> String {
 }
 
 pub async fn voice_join(http: &Client, account: &Account, channel: i64) -> Result<()> {
-    post(http, account, &room(channel, "join"), json!({})).await.map(|_| ())
+    post(http, account, &room(channel, "join"), json!({ "relay": true })).await.map(|_| ())
 }
 
 pub async fn voice_leave(http: &Client, account: &Account, channel: i64) -> Result<()> {
@@ -152,9 +161,8 @@ pub async fn voice_signal(http: &Client, account: &Account, channel: i64, to: &s
     post(http, account, &room(channel, "signal"), signal_body(to, kind, sdp)?).await.map(|_| ())
 }
 
-pub async fn voice_escalate(http: &Client, account: &Account, channel: i64) -> Result<bool> {
-    let v = post(http, account, &room(channel, "escalate"), json!({})).await?;
-    Ok(v["sfu"].as_bool().unwrap_or(false))
+pub async fn voice_escalate(http: &Client, account: &Account, channel: i64) -> Result<&'static str> {
+    Ok(escalation(&post(http, account, &room(channel, "escalate"), json!({})).await?))
 }
 
 pub async fn voice_token(http: &Client, account: &Account, channel: i64) -> Result<RelayPass> {

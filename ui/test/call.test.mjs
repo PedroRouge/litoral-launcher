@@ -76,8 +76,9 @@ function fakeServer() {
     },
     escalate: async () => {
       escalations.push(me);
+      if (relay.outdated) return "outdated";
       if (call && relay.on) call.sfu = true;
-      return relay.on;
+      return relay.on ? "moved" : "none";
     },
     token: async () => ({ url: "wss://relay.test", token: `t-${me}` }),
     signal: async (_id, to, kind, sdp) => {
@@ -326,4 +327,19 @@ test("a channel is entered without ringing and costs no relay while alone", asyn
   assert.equal(relay.log.closed, 1);
   assert.equal(elapsed(3_725_000), "1:02:05");
   assert.equal(elapsed(65_000), "1:05");
+});
+
+test("an old launcher on the other side is said, and the relay is asked again", async () => {
+  const relay = fakeRelay();
+  const { server, ana } = await failingPair(relay, true);
+  server.relay.outdated = true;
+  await step(ana, ATTEMPT_MS);
+  await step(ana, ATTEMPT_MS);
+  await step(ana, 1_000);
+  assert.deepEqual([ana.engine.snapshot.members[0].state, ana.engine.snapshot.members[0].reason], ["failed", "outdated"]);
+  server.relay.outdated = false;
+  await step(ana, 1_000);
+  await step(ana, 1_000);
+  await step(ana, 1_000);
+  assert.equal(ana.engine.snapshot.members[0].state, "connected");
 });

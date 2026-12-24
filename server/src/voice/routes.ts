@@ -18,7 +18,7 @@ export function voiceRoute(req: Request, env: Env, user: AuthUser, url: URL): Pr
     return m === "DELETE" ? channels.remove(env, user, id) : null;
   }
   if (m !== "POST") return null;
-  if (action === "join") return rooms.join(env, user, id);
+  if (action === "join") return rooms.join(req, env, user, id);
   if (action === "leave") return rooms.leave(env, user, id);
   if (action === "signal") return rooms.signal(req, env, user, id);
   return action === "escalate" ? rooms.escalate(env, user, id) : rooms.token(env, user, id);

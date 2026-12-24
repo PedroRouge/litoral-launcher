@@ -15,6 +15,7 @@ export function noticeText(language: Language, n: CallNotice): string {
     call_full: ["Calls hold up to 4 people.", "Las llamadas admiten hasta 4 personas."],
     not_all_friends: ["That friend is not friends with everyone in the call.", "Ese amigo no es amigo de todos los que están en la llamada."],
     not_friends: ["You can only call your friends.", "Solo podés llamar a tus amigos."],
+    update_required: ["This one uses the relay server. Update Litoral Launcher to join it.", "Usa el servidor de retransmisión. Actualizá Litoral Launcher para entrar."],
     room_full: ["That voice channel is full.", "Ese canal de voz está lleno."],
     channel_gone: ["That voice channel is not available.", "Ese canal de voz ya no está disponible."],
     answer_first: ["Answer or decline the incoming call first.", "Atendé o rechazá primero la llamada entrante."],
@@ -35,6 +36,7 @@ export function roomNoticeText(language: Language, n: CallNotice): string {
 }
 
 export function failText(language: Language, name: string, reason: FailReason): string {
+  if (reason === "outdated") return tx(language, `Could not connect to ${name} directly. To use the relay server, everyone has to update Litoral Launcher.`, `No se pudo conectar directo con ${name}. Para usar el servidor de retransmisión, todos tienen que actualizar Litoral Launcher.`);
   if (reason === "relay") return tx(language, `Could not connect to ${name}, not even through the relay server. Check your connection, firewall or VPN.`, `No se pudo conectar con ${name}, ni siquiera por el servidor de retransmisión. Revisá tu conexión, firewall o VPN.`);
   return reason === "nat"
     ? tx(language, `Could not connect to ${name} directly: one of the two networks blocks direct connections (strict NAT) and there is no relay server right now. Try another network or turn off the VPN.`, `No se pudo conectar directo con ${name}: una de las dos redes bloquea las conexiones directas (NAT estricto) y ahora no hay servidor de retransmisión. Probá otra red o apagá la VPN.`)

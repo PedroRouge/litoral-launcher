@@ -71,7 +71,7 @@ pub async fn call_signal(app: AppHandle, id: i64, to: String, kind: String, sdp:
 }
 
 #[tauri::command]
-pub async fn call_escalate(app: AppHandle, id: i64) -> CmdResult<bool> {
+pub async fn call_escalate(app: AppHandle, id: i64) -> CmdResult<&'static str> {
     let (http, a) = session(&app).await?;
     calls::escalate(&http, &a, id).await.map_err(text)
 }
@@ -107,7 +107,7 @@ pub async fn voice_signal(app: AppHandle, channel: i64, to: String, kind: String
 }
 
 #[tauri::command]
-pub async fn voice_escalate(app: AppHandle, channel: i64) -> CmdResult<bool> {
+pub async fn voice_escalate(app: AppHandle, channel: i64) -> CmdResult<&'static str> {
     let (http, a) = session(&app).await?;
     calls::voice_escalate(&http, &a, channel).await.map_err(text)
 }

@@ -1,5 +1,5 @@
-import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { env, fetchMock } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { TOKEN_SECONDS } from "../src/livekit";
 import type { Env } from "../src/util";
@@ -18,8 +18,25 @@ async function api(method: string, path: string, o: { token?: string; body?: unk
   return { status: res.status, body: (await res.json()) as any };
 }
 
+/** Who the relay was told to disconnect, as `room identity`. */
+let evicted: string[] = [];
+beforeAll(() => {
+  fetchMock.activate();
+  fetchMock.disableNetConnect();
+  fetchMock
+    .get("https://lk.test")
+    .intercept({ method: "POST", path: "/twirp/livekit.RoomService/RemoveParticipant" })
+    .reply(200, (req) => {
+      const body = JSON.parse(String(req.body));
+      evicted.push(`${body.room} ${body.identity}`);
+      return "{}";
+    })
+    .persist();
+});
+
 let admin = "";
 beforeEach(async () => {
+  evicted = [];
   relay = true;
   admin = "";
   await env.DB.batch(["communities", "calls", "friendships", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
@@ -51,7 +68,7 @@ async function world() {
   return { ana, beto, eve, id, voice };
 }
 
-const join = (token: string, ch: number) => api("POST", `/v1/voice/${ch}/join`, { token });
+const join = (token: string, ch: number, capable = true) => api("POST", `/v1/voice/${ch}/join`, { token, body: capable ? { relay: true } : {} });
 const state = async (token: string, ch: number) => (await api("GET", `/v1/voice/${ch}?after=0`, { token })).body;
 const claims = (jwt: string) => JSON.parse(atob(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")));
 
@@ -90,9 +107,10 @@ describe("voice channels", { timeout: 30_000 }, () => {
     expect((await api("POST", `/v1/voice/${voice}/token`, { token: beto })).body.error.code).toBe("relay_not_needed");
     expect((await api("POST", `/v1/voice/${voice}/escalate`, { token: ana })).body).toEqual({ sfu: true });
     const before = claims((await api("POST", `/v1/voice/${voice}/token`, { token: beto })).body.token);
-    expect(before).toMatchObject({ sub: "beto", iss: "APItest", video: { room: `voice-${voice}-0`, roomJoin: true } });
+    expect(before).toMatchObject({ sub: "beto", iss: "APItest", video: { room: `voice-${voice}-0`, roomJoin: true, canPublishSources: ["microphone"] } });
     expect(before.exp - before.nbf).toBeLessThanOrEqual(TOKEN_SECONDS + 10);
     expect((await api("DELETE", `/v1/communities/${id}/members/beto`, { token: ana })).status).toBe(200);
+    expect(evicted).toContain(`voice-${voice}-0 beto`);
     expect((await state(beto, voice)).call).toBeNull();
     expect((await api("POST", `/v1/voice/${voice}/token`, { token: beto })).status).toBe(404);
     expect((await state(ana, voice)).call).toMatchObject({ epoch: 1, sfu: true, members: [] });
@@ -120,13 +138,55 @@ describe("voice channels", { timeout: 30_000 }, () => {
 
   it("escalates a friend call and signs its pass only for those in it", async () => {
     const { ana, beto, eve } = await world();
-    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto" } })).body.id;
+    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
     expect((await api("POST", "/v1/calls/escalate", { token: beto, body: { id } })).status).toBe(404);
-    await api("POST", "/v1/calls/accept", { token: beto, body: { id } });
+    await api("POST", "/v1/calls/accept", { token: beto, body: { id, relay: true } });
     expect((await api("POST", "/v1/calls/escalate", { token: eve, body: { id } })).status).toBe(404);
     expect((await api("POST", "/v1/calls/escalate", { token: beto, body: { id } })).body).toEqual({ sfu: true });
     expect((await api("GET", "/v1/calls?after=0", { token: ana })).body.call.sfu).toBe(true);
     expect((await api("POST", "/v1/calls/token", { token: ana, body: { id } })).body.url).toBe("wss://lk.test");
     expect((await api("POST", "/v1/calls/token", { token: eve, body: { id } })).status).toBe(404);
+  });
+
+  it("puts out of the relay whoever leaves, goes silent, or was already gone when expelled", async () => {
+    const { ana, beto, id, voice } = await world();
+    await join(ana, voice);
+    await join(beto, voice);
+    await api("POST", `/v1/voice/${voice}/escalate`, { token: ana });
+    await api("POST", `/v1/voice/${voice}/leave`, { token: beto });
+    expect(evicted).toEqual([`voice-${voice}-0 beto`]);
+    await env.DB.prepare("UPDATE voice_members SET seen_at = 0").run();
+    await worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, { ...(env as unknown as Env), ...LIVEKIT });
+    expect(evicted).toContain(`voice-${voice}-0 ana`);
+    evicted = [];
+    await api("DELETE", `/v1/communities/${id}/members/beto`, { token: ana });
+    expect(evicted).toEqual([`voice-${voice}-0 beto`]);
+    expect((await env.DB.prepare("SELECT epoch FROM voice_channels WHERE id = ?").bind(voice).first<{ epoch: number }>())!.epoch).toBe(1);
+    expect((await join(beto, voice)).body.error.code).toBe("channel_gone");
+  });
+
+  it("moves to the relay only when every launcher can follow", async () => {
+    const { ana, beto, voice } = await world();
+    await join(ana, voice);
+    await join(beto, voice, false);
+    expect((await api("POST", `/v1/voice/${voice}/escalate`, { token: ana })).body).toEqual({ sfu: false, outdated: true });
+    await api("POST", `/v1/voice/${voice}/leave`, { token: beto });
+    expect((await api("POST", `/v1/voice/${voice}/escalate`, { token: ana })).body).toEqual({ sfu: true });
+    expect((await join(beto, voice, false)).body.error.code).toBe("update_required");
+
+    const call = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
+    await api("POST", "/v1/calls/accept", { token: beto, body: { id: call } });
+    expect((await api("POST", "/v1/calls/escalate", { token: ana, body: { id: call } })).body).toEqual({ sfu: false, outdated: true });
+    await api("POST", "/v1/calls/leave", { token: beto, body: { id: call } });
+  });
+
+  it("refuses an old launcher answering a relayed call, and evicts on hang up", async () => {
+    const { ana, beto } = await world();
+    const id = (await api("POST", "/v1/calls", { token: ana, body: { username: "beto", relay: true } })).body.id;
+    await env.DB.prepare("UPDATE calls SET sfu = 1").run();
+    expect((await api("POST", "/v1/calls/accept", { token: beto, body: { id } })).body.error.code).toBe("update_required");
+    expect((await api("POST", "/v1/calls/accept", { token: beto, body: { id, relay: true } })).status).toBe(200);
+    await api("POST", "/v1/calls/leave", { token: beto, body: { id } });
+    expect(evicted.map((e) => e.split(" ")[1])).toEqual(expect.arrayContaining(["ana", "beto"]));
   });
 });
