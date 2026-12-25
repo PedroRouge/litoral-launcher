@@ -1,6 +1,9 @@
 /** Stable backend codes in the player's language. Anything else keeps the server's own text. */
 
-type Text = (detail: string) => [en: string, es: string];
+type Text = (detail: string, windows: boolean) => [en: string, es: string];
+
+/** The WebView says which system the launcher runs on. */
+const isWindows = (): boolean => typeof navigator !== "undefined" && /win/i.test(navigator.platform || "");
 
 /** `distro=debian lib=x` -> `field(d, "lib")` = "x"; "" when it is not there. */
 const field = (detail: string, key: string): string => new RegExp(`(?:^|\\s)${key}=(\\S+)`).exec(detail)?.[1] ?? "";
@@ -90,9 +93,9 @@ const COPY: Record<string, Text> = {
   rust_zip_unsafe: () => ["The downloaded file has an unsafe layout and was discarded.", "El archivo descargado tiene una estructura insegura y se descartó."],
   rust_download_too_large: () => ["The download is bigger than expected and was stopped.", "La descarga es más grande de lo esperado y se detuvo."],
   rust_missing_binary: () => ["The Rust client program is missing. Reinstall it (an antivirus may have removed it).", "Falta el programa del cliente Rust. Reinstalalo (puede que un antivirus lo haya quitado)."],
-  rust_spawn_failed: (d) =>
+  rust_spawn_failed: (d, win) =>
     field(d, "reason") === "noexec" || d.startsWith("reason=noexec")
-      ? ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec) or the file lost its execute permission. Reinstall the client, or move the launcher data to another drive.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec) o el archivo perdió el permiso de ejecución. Reinstalá el cliente, o mové los datos del launcher a otro disco."]
+      ? win ? ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec) or the file lost its execute permission. Reinstall the client, or move the launcher data to another drive.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec) o el archivo perdió el permiso de ejecución. Reinstalá el cliente, o mové los datos del launcher a otro disco."] : ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec). Move the launcher data to a folder on a drive without noexec, or remount it with: sudo mount -o remount,exec <mount point>.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec). Mové los datos del launcher a una carpeta de un disco sin noexec, o volvé a montarlo con: sudo mount -o remount,exec <punto de montaje>."]
       : ["The Rust client could not start.", "El cliente Rust no pudo iniciarse."],
   rust_auth_server_invalid: () => ["The account server of your Litoral account is not safe to use with the Rust client.", "El servidor de tu cuenta Litoral no es seguro para usar con el cliente Rust."],
   rust_account_invalid: () => ["Your Litoral session has an invalid value. Sign out and in again.", "Tu sesión Litoral tiene un valor inválido. Cerrá sesión y volvé a entrar."],
@@ -104,9 +107,11 @@ const COPY: Record<string, Text> = {
       `Falta Vulkan o no funciona, y el cliente Rust lo necesita. Instalá el loader y un driver: ${cmd} (NVIDIA: el driver propietario de tu distribución). Comprobalo con: vulkaninfo --summary`,
     ];
   },
-  rust_missing_library: (d) => {
+  rust_missing_library: (d, win) => {
     const lib = field(d, "lib");
-    if (!lib) return ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."];
+    if (!lib) return win
+      ? ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."]
+      : ["The Rust client could not load a library it needs. Install the missing package with your distribution's package manager (see the help for the list of libraries).", "El cliente Rust no pudo cargar una librería que necesita. Instalá el paquete que falta con el gestor de paquetes de tu distribución (mirá la ayuda para la lista de librerías)."];
     const cmd = libraryCommand(lib, field(d, "distro"));
     return [
       `The Rust client needs the library ${lib} and your system does not have it.${cmd ? ` Install it: ${cmd}` : " Install the package that provides it."}`,
@@ -138,9 +143,9 @@ const COPY: Record<string, Text> = {
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };
 
-export function codeText(code: string, detail: string, es: boolean): string | null {
+export function codeText(code: string, detail: string, es: boolean, windows: boolean = isWindows()): string | null {
   const found = COPY[code];
-  return found ? found(detail)[es ? 1 : 0] : null;
+  return found ? found(detail, windows)[es ? 1 : 0] : null;
 }
 
 /** The shell command that fixes a Rust exit on Linux (`sudo apt install ...`), or "" when there is none to offer. */

@@ -157,3 +157,24 @@ test("small sizes show bytes and a failed erase has its own words", () => {
   assert.match(eraseFailText(true), /No se pudo borrar el reporte/);
   assert.doesNotMatch(eraseFailText(false), /copy|save|log/i);
 });
+
+test("round 2: Linux texts have no Windows advice, the mock hides every known account and follows the instance type", async () => {
+  const lib = codeText("rust_missing_library", "", true, false);
+  assert.doesNotMatch(lib, /Visual C\+\+|Reinstal/);
+  assert.match(codeText("rust_missing_library", "", true, true), /Visual C\+\+/);
+  const nx = codeText("rust_spawn_failed", "reason=noexec", true, false);
+  assert.doesNotMatch(nx, /Reinstal/);
+  assert.match(nx, /remount,exec/);
+  assert.match(codeText("rust_spawn_failed", "reason=noexec", false, true), /Reinstall/);
+  assert.ok(distroHelpUrl("rust_missing_library", "distro=debian lib=libasound.so.2").endsWith("#libraries"));
+  assert.ok(distroHelpUrl("rust_missing_library", "").endsWith("docs/LINUX.md"));
+  assert.ok(readFileSync(new URL("../../docs/LINUX.md", import.meta.url), "utf8").includes('<a id="libraries"></a>'));
+
+  const m = createMockReport({ delay: async () => {}, names: () => ["QaPlayer", "Mundo"], runtimeOf: (id) => (id === "j" ? "java" : "rust") });
+  const p = await m.preview({ scope: { kind: "instance", id: "j" }, lines: ["[launcher] Launching Mundo (1.21) as QaPlayer"] });
+  const all = p.sections.map((s) => s.text).join("\n");
+  assert.ok(!/QaPlayer|Mundo/.test(all));
+  assert.match(all, /Kind: launcher/);
+  assert.ok(!/Rust Client/.test(all));
+  assert.ok(p.redactions >= 2);
+});

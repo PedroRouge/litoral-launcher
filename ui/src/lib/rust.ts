@@ -185,6 +185,7 @@ export function distroHelpUrl(reason: string | undefined | null, detail?: string
   if (reason === "rust_spawn_failed" && isNoexec(detail)) return `${LINUX_HELP_URL}#noexec`;
   if (reason === "rust_no_vulkan") return LINUX_VULKAN_URL;
   if (reason === "rust_glibc_too_old") return `${LINUX_HELP_URL}#glibc`;
+  if (reason === "rust_missing_library" && /(?:^|\s)lib=\S+/.test(detail ?? "")) return `${LINUX_HELP_URL}#libraries`;
   if (reason === "rust_no_display") return `${LINUX_HELP_URL}#display`;
   return LINUX_HELP_URL;
 }

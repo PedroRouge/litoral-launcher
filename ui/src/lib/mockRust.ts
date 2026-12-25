@@ -193,6 +193,8 @@ export function createMockRust(host: Host) {
     },
     /** `GameExit.detail` for each failure, as a Linux backend would send it (`sessionStorage.mockRustDistro` picks the family, default debian). */
     exitDetail: (reason: string): string | undefined => {
+      const linux = !/win/i.test(navigator.platform || "");
+      if (!linux) return reason === "rust_glibc_too_old" ? "need=GLIBC_2.38" : undefined;
       const distro = window.sessionStorage.getItem("mockRustDistro") || "debian";
       const lib = window.sessionStorage.getItem("mockRustExit") === "library-linux" ? " lib=libasound.so.2" : "";
       return ({

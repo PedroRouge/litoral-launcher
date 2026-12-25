@@ -410,7 +410,14 @@ const mockImport = createMockImport({
   },
 });
 
-const mockReport = createMockReport({ delay: mockDelay, names: () => [...mockInstances.map((i) => i.name), mockLitoralName()].filter(Boolean) });
+let mockLastUser = "";
+const mockReport = createMockReport({ delay: mockDelay, names: () => {
+    let known: string[] = [];
+    try { const a = prefs.loadAccounts(); known = [a.active, ...a.list]; } catch { /* no accounts yet */ }
+    return [...mockInstances.map((i) => i.name), mockLitoralName(), mockLastUser, ...known].filter(Boolean);
+  },
+  runtimeOf: (id) => mockInstances.find((i) => i.id === id)?.runtime ?? "java",
+});
 
 const mockRust = createMockRust({
   delay: mockDelay,
@@ -607,6 +614,7 @@ const mockBackend = {
       }
     }
     mockRunning = instanceId;
+    mockLastUser = username;
     if (server) pushLog(`[launcher] Joining ${server}`, "info");
     const at = (ms: number, fn: () => void) => mockTimers.push(window.setTimeout(fn, ms));
     const prog = (phase: LaunchProgress["phase"], progress: number, message: string) =>

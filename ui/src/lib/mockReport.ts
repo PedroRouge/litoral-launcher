@@ -15,6 +15,8 @@ export interface MockReportHost {
   delay: (ms: number) => Promise<void>;
   /** Names that must never reach the report (account, instances). */
   names?: () => string[];
+  /** "rust" or "java" for an instance id. */
+  runtimeOf?: (id: string) => string | undefined;
 }
 
 const flag = (): string => (typeof window === "undefined" ? "" : window.sessionStorage.getItem("mockReport") ?? "").trim();
@@ -56,7 +58,8 @@ export function createMockReport(host: MockReportHost) {
   return {
     preview: async (args: ReportPreviewArgs): Promise<ReportPreview> => {
       await host.delay(350);
-      const rust = args.scope.kind === "instance";
+      const rust = args.scope.kind === "instance" && (host.runtimeOf?.(args.scope.id) ?? "rust") === "rust";
+      const hasInstance = args.scope.kind === "instance";
       const sections: ReportSection[] = [
         section("system", "Datos del equipo", "System", [
           "Launcher: 0.1.38",
@@ -73,6 +76,9 @@ export function createMockReport(host: MockReportHost) {
           ...(args.exitCode !== undefined ? [`Exit code: ${args.exitCode}`] : []),
         ].join("\n")),
       ];
+      if (hasInstance && !rust) {
+        sections.push(section("launcher_log", "Registro del launcher", "Launcher log", (args.lines ?? []).filter((l) => l.startsWith("[launcher]")).join("\n") || "[launcher] Launching <name> (1.21)"));
+      }
       if (rust) {
         sections.push(
           section("launcher_log", "Registro del launcher", "Launcher log", "[launcher] Launching <name> (26.3) with Litoral Rust Client v0.2.16-litoral.1\n[launcher] rust_no_vulkan: no Vulkan"),

@@ -138,6 +138,8 @@ To see which mount point holds the folder and its options: `findmnt -T <folder>`
 
 ### What the client needs from the system
 
+<a id="libraries"></a>
+
 A GPU and driver with **Vulkan 1.2** (section above). Besides that, a normal desktop already has everything; the real
 dependency list of the 0.2.16-litoral.1 binary (`readelf -d`) is only `libc`, `libm`, `libgcc_s`, `libudev` and `libdbus-1`.
 Everything else is loaded with `dlopen` when needed, so a missing one shows up at run time, not at start:
