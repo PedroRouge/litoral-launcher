@@ -24,42 +24,42 @@ test("versions compare numerically, not as text", () => {
 });
 
 test("a new version writes one entry per platform with its own exe and url", () => {
-  const text = buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: both(), date: "2026-12-25" });
+  const text = buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: both(), date: "2026-12-25" });
   const c = client(text);
-  assert.equal(c.tag, "v0.2.16-litoral.2");
+  assert.equal(c.tag, "v0.2.16-litoral.99");
   assert.deepEqual(c.builds.map((b) => `${b.os}-${b.arch}`), ["windows-x86_64", "linux-x86_64"]);
   assert.equal(c.builds[1].exe, "litoral-rust-client/litoral-rust-client");
   assert.equal(c.builds[0].exe, "litoral-rust-client/litoral-rust-client.exe");
-  assert.match(c.builds[1].url, /rust-client-v0\.2\.16-litoral\.2\/litoral-rust-client-0\.2\.16-litoral\.2-linux-x86_64\.zip$/);
-  assert.match(c.sourceUrl, /tree\/rust-client-v0\.2\.16-litoral\.2\/rust-client$/);
+  assert.match(c.builds[1].url, /rust-client-v0\.2\.16-litoral\.99\/litoral-rust-client-0\.2\.16-litoral\.99-linux-x86_64\.zip$/);
+  assert.match(c.sourceUrl, /tree\/rust-client-v0\.2\.16-litoral\.99\/rust-client$/);
   assert.deepEqual(validateCatalog(JSON.parse(text), { require: ["windows-x86_64", "linux-x86_64"] }), []);
   // The rest of the file (versions list, notes) is untouched.
   assert.deepEqual(c.versions, client(embeddedText).versions);
 });
 
 test("it is idempotent: running again with the same inputs gives the same bytes", () => {
-  const once = buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: both(), date: "2026-12-25" });
-  const twice = buildCatalogText(once, { version: "0.2.16-litoral.2", measured: both(), date: "2027-01-01" });
+  const once = buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: both(), date: "2026-12-25" });
+  const twice = buildCatalogText(once, { version: "0.2.16-litoral.99", measured: both(), date: "2027-01-01" });
   assert.equal(twice, once);
 });
 
 test("a platform missing is refused unless explicitly partial", () => {
   const only = { "windows-x86_64": both()["windows-x86_64"] };
-  assert.throws(() => buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: only }), /missing platform.*linux-x86_64/);
-  assert.doesNotThrow(() => buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: only, partial: true }));
+  assert.throws(() => buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: only }), /missing platform.*linux-x86_64/);
+  assert.doesNotThrow(() => buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: only, partial: true }));
 });
 
 test("the version cannot go back and a published version cannot change its hash", () => {
-  const v2 = buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: both(), date: "2026-12-25" });
+  const v2 = buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: both(), date: "2026-12-25" });
   assert.throws(() => buildCatalogText(v2, { version: "0.2.16-litoral.1", measured: both() }), /older/);
-  assert.throws(() => buildCatalogText(v2, { version: "0.2.16-litoral.2", measured: both(H2, H1) }), /never replaced/);
+  assert.throws(() => buildCatalogText(v2, { version: "0.2.16-litoral.99", measured: both(H2, H1) }), /never replaced/);
 });
 
 test("validateCatalog rejects foreign hosts, wrong exe, bad hash and duplicated platforms", () => {
-  const good = JSON.parse(buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: both(), date: "2026-12-25" }));
+  const good = JSON.parse(buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: both(), date: "2026-12-25" }));
   const mutate = (fn) => { const c = structuredClone(good); fn(c.clients[0].builds); return validateCatalog(c, { require: ["windows-x86_64", "linux-x86_64"] }); };
   assert.match(mutate((b) => { b[1].url = "https://evil.example/x.zip"; }).join("\n"), /url must start with/);
-  assert.match(mutate((b) => { b[1].url = b[1].url.replace("rust-client-v0.2.16-litoral.2/", "rust-client-v0.2.16-litoral.1/"); }).join("\n"), /url must start with/);
+  assert.match(mutate((b) => { b[1].url = b[1].url.replace("rust-client-v0.2.16-litoral.99/", "rust-client-v0.2.16-litoral.1/"); }).join("\n"), /url must start with/);
   assert.match(mutate((b) => { b[1].exe = "../litoral-rust-client"; }).join("\n"), /unsafe exe/);
   assert.match(mutate((b) => { b[1].exe = "litoral-rust-client/litoral-rust-client.exe"; }).join("\n"), /exe must be/);
   assert.match(mutate((b) => { b[0].sha256 = "xyz"; }).join("\n"), /sha256/);
@@ -70,7 +70,7 @@ test("validateCatalog rejects foreign hosts, wrong exe, bad hash and duplicated 
 });
 
 test("verifyBuilds reports differing hashes and unreachable assets", async () => {
-  const cat = JSON.parse(buildCatalogText(embeddedText, { version: "0.2.16-litoral.2", measured: both(), date: "2026-12-25" }));
+  const cat = JSON.parse(buildCatalogText(embeddedText, { version: "0.2.16-litoral.99", measured: both(), date: "2026-12-25" }));
   const ok = await verifyBuilds(cat, async (b) => ({ sha256: b.os === "windows" ? H1 : H2, size: b.size }));
   assert.deepEqual(ok, []);
   const bad = await verifyBuilds(cat, async (b) => {
@@ -94,7 +94,7 @@ test("sha256Url hashes the body and refuses a redirect to a foreign host", async
 
 test("CLI: the generator and the gate work together on local assets", () => {
   const dir = mkdtempSync(join(tmpdir(), "litoral-catalog-"));
-  const v = "0.2.16-litoral.2";
+  const v = "0.2.16-litoral.99";
   const win = join(dir, `litoral-rust-client-${v}-windows-x64.zip`);
   const lin = join(dir, `litoral-rust-client-${v}-linux-x86_64.zip`);
   writeFileSync(win, "windows zip");
@@ -123,11 +123,10 @@ test("CLI: the generator and the gate work together on local assets", () => {
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /linux-x86_64: sha256 differs/);
 
-  // The embedded catalog today has only Windows: the gate says so by default and passes with --no-require.
+  // The embedded catalog must pass the release gate as it is (both platforms, allowed hosts).
   const emb = spawnSync(process.execPath, [join(scripts, "rust-catalog-check.mjs")], { encoding: "utf8" });
-  assert.notEqual(emb.status, 0);
-  assert.match(emb.stderr, /missing platform linux-x86_64/);
-  assert.equal(spawnSync(process.execPath, [join(scripts, "rust-catalog-check.mjs"), "--no-require"], { encoding: "utf8" }).status, 0);
+  assert.equal(emb.status, 0, emb.stderr);
+  assert.match(emb.stdout, /windows-x86_64, linux-x86_64/);
 });
 
 test("rust-catalog-branch.sh pushes to the remote with GH_TOKEN set and never prints the token", () => {
