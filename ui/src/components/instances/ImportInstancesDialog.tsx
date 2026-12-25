@@ -88,7 +88,7 @@ export function ImportInstancesDialog({ onClose }: { onClose: () => void }) {
     setCancelled(false);
     setStep({ at: "importing" });
     try {
-      const result = await runInstall(title, true, null, () => ipc.importRun(c.origin, c.path, name.trim() || undefined), true);
+      const result = await runInstall(title, true, null, () => ipc.importRun(c.origin, c.path, name.trim() || undefined), true, "import");
       setStep({ at: "done", result });
     } catch (e) {
       if (isCancelled(e)) {

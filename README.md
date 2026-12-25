@@ -20,7 +20,13 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 
 A second way to play, next to Java: a **Rust instance** runs the **Litoral Rust Client**, a fork of [Pomme](https://github.com/PommeMC/Client) (a Minecraft Java client written in Rust that renders with Vulkan). It is a beta and much narrower than the Java game:
 
-- **Needs a GPU and driver with Vulkan 1.2.** Windows x64 only for now.
+- **Needs a GPU and driver with Vulkan 1.2.** One release per client version, for both platforms at once:
+
+  | Platform | Status |
+  |---|---|
+  | Windows x64 | supported |
+  | Linux x86_64 (glibc 2.35+: Ubuntu 22.04+, Debian 12+, Fedora, openSUSE, Arch, Mint, SteamOS) | supported, see [docs/LINUX.md](docs/LINUX.md#vulkan) |
+  | Debian 11, Ubuntu 20.04, RHEL 8, Alpine, Linux ARM, macOS | not supported |
 - **Litoral account only.** The client signs in with the launcher's own account server, never with Microsoft.
 - **No mods, no loaders, no Java.** Mods, memory and Java settings, and sharing or exporting are turned off for these instances.
 - **Litoral servers and LAN worlds only.** Other servers are not offered.

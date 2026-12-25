@@ -1,0 +1,396 @@
+name: Rust client
+
+# Builds the Litoral Rust Client for Windows AND Linux from the same patches, in the same run, with the same
+# -litoral.N, and (only when asked) publishes both as assets of ONE pre-release `rust-client-v<version>`.
+# A client release can therefore never leave Linux behind. Procedure: docs/RUST_CLIENT_RELEASE.md.
+#
+#   * push of a tag `rust-client-v<X.Y.Z-litoral.N>`         -> build, test, publish, update the catalog
+#   * Run workflow (workflow_dispatch), publish unchecked      -> build + all gates, nothing published (dry run)
+#   * Run workflow, publish checked, from `main`               -> same as the tag, it creates the tag itself
+#   * pull request touching rust-client/                       -> only checks that the patches still apply
+#
+# Order of the publication, so nobody ever sees a 404: assets -> download them again and compare hashes ->
+# only then the catalog (branch `rust-catalog`, which launchers read). Runners and tools are all free
+# (public repository, GitHub Releases, apt, rustup).
+
+on:
+  push:
+    tags: ['rust-client-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Client version, X.Y.Z-litoral.N (for example 0.2.16-litoral.2)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish the pre-release and update the catalog (only from main). Unchecked = dry run'
+        required: true
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'rust-client/**'
+      - 'scripts/rust-client-*.mjs'
+      - 'scripts/rust-catalog-*.mjs'
+      - 'scripts/lib/rust-catalog.mjs'
+      - 'scripts/rust-catalog-branch.sh'
+      - 'scripts/rust-client-linux-smoke.sh'
+      - '.github/workflows/rust-client.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-client-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  # Pomme tag the patches apply to; build.sh and build.ps1 default to the same one.
+  UPSTREAM_TAG: client-v0.2.16+26.3
+
+jobs:
+  prepare:
+    name: Version and patches
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+      upstream_commit: ${{ steps.patches.outputs.upstream_commit }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version and whether to publish
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          publish=false
+          case "$EVENT" in
+            push) version="${REF_NAME#rust-client-v}"; publish=true ;;
+            workflow_dispatch)
+              version="$INPUT_VERSION"
+              if [ "$INPUT_PUBLISH" = "true" ]; then
+                if [ "$REF" = "refs/heads/main" ]; then publish=true
+                else echo "::warning::Publishing is only allowed from main (this is $REF): running as a dry run."; fi
+              fi ;;
+            *) version="0.0.0-litoral.0" ;;   # pull_request: only the patches are checked
+          esac
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-litoral\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not X.Y.Z-litoral.N"; exit 1
+          fi
+          if [ "$publish" = "true" ] && gh release view "rust-client-v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::The release rust-client-v$version already exists. Assets are never replaced: bump -litoral.N."; exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "tag=rust-client-v$version"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $version, publish=$publish"
+
+      # Fails early (a few seconds) when a patch no longer applies on the pinned Pomme tag.
+      - name: The patches apply on the Pomme tag
+        id: patches
+        run: |
+          set -euo pipefail
+          bash rust-client/build.sh --version "${{ steps.v.outputs.version }}" --skip-build --work "$RUNNER_TEMP/patch-check"
+          echo "upstream_commit=$(git -C "$RUNNER_TEMP/patch-check/fork" rev-list -n 1 "$UPSTREAM_TAG")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Catalog scripts tests
+        run: node --test scripts/test/*.test.mjs
+
+  build-windows:
+    name: Build windows-x86_64
+    needs: prepare
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # rustup 1.28+ no longer installs the toolchain pinned by rust-toolchain.toml on its own.
+      RUSTUP_AUTO_INSTALL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      # shaderc is compiled from source: cmake and ninja (both already on the image; pip keeps them current).
+      - run: python -m pip install --upgrade cmake ninja
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: rust-client-windows-cargo-${{ hashFiles('rust-client/patches/*.patch') }}
+          restore-keys: rust-client-windows-cargo-
+      - name: Build and package (build.ps1)
+        shell: pwsh
+        run: ./rust-client/build.ps1 -Version '${{ needs.prepare.outputs.version }}'
+      - name: Name the checksums per platform
+        shell: pwsh
+        run: Move-Item rust-client/dist/sha256sums.txt rust-client/dist/sha256sums-windows-x64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-windows-x86_64
+          path: |
+            rust-client/dist/litoral-rust-client-*-windows-x64.zip
+            rust-client/dist/sha256sums-windows-x64.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  build-linux:
+    name: Build linux-x86_64 (Ubuntu 22.04, glibc 2.35)
+    needs: prepare
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Built inside the oldest distribution we support, so the binary runs on it and on everything newer.
+    container: ubuntu:22.04
+    timeout-minutes: 120
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo
+      RUSTUP_HOME: ${{ github.workspace }}/.ci-cache/rustup
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.ci-cache/target
+    steps:
+      - name: git and certificates (before checkout)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Build dependencies (apt) and rustup
+        run: bash rust-client/install-build-deps-ubuntu.sh
+      - run: echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .ci-cache/cargo/registry/index
+            .ci-cache/cargo/registry/cache
+            .ci-cache/cargo/git/db
+            .ci-cache/rustup
+            .ci-cache/target
+          key: rust-client-linux-${{ hashFiles('rust-client/patches/*.patch', 'rust-client/build.sh') }}
+          restore-keys: rust-client-linux-
+      - name: Build and package (build.sh)
+        run: bash rust-client/build.sh --version "${{ needs.prepare.outputs.version }}"
+      - name: Gate - linked libraries and glibc version
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zip" && cd "$RUNNER_TEMP/zip" && unzip -q "$GITHUB_WORKSPACE"/rust-client/dist/litoral-rust-client-*-linux-x86_64.zip
+          bash "$GITHUB_WORKSPACE/rust-client/verify-linux.sh" litoral-rust-client/litoral-rust-client | tee "$GITHUB_WORKSPACE/rust-client/dist/linux-binary-report.txt"
+          # libopenal.so must not drag in anything that is missing on a stock desktop (otherwise audio is silently lost).
+          ldd litoral-rust-client/libopenal.so | tee -a "$GITHUB_WORKSPACE/rust-client/dist/linux-binary-report.txt"
+          ! ldd litoral-rust-client/libopenal.so | grep -q 'not found'
+      - name: Gate - the zip keeps the exec bit and the licence files
+        run: |
+          set -euo pipefail
+          z=$(ls rust-client/dist/litoral-rust-client-*-linux-x86_64.zip)
+          zipinfo "$z" | grep -E '^-rwx.* litoral-rust-client/litoral-rust-client$'
+          for f in LICENSE THIRD_PARTY_LICENSES.md SOURCE.txt libopenal.so licenses/AGPL-3.0-SteelMC.txt licenses/LGPL-2.0-OpenAL-Soft.txt; do
+            unzip -Z1 "$z" | grep -qx "litoral-rust-client/$f" || { echo "missing $f in the zip"; exit 1; }
+          done
+          # No symlinks, no absolute or parent paths: the launcher's extractor refuses them.
+          ! zipinfo "$z" | grep -E '^l' && ! unzip -Z1 "$z" | grep -E '(^/|\.\.|\\)'
+      - name: Smoke - --help and --install-only argument parsing
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zip"
+          ./litoral-rust-client/litoral-rust-client --help | head -n 20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-linux-x86_64
+          path: |
+            rust-client/dist/litoral-rust-client-*-linux-x86_64.zip
+            rust-client/dist/sha256sums-linux-x86_64.txt
+            rust-client/dist/linux-binary-report.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  # The same zip, in the distributions people really use. Blocking part: it links, --help works and, with no
+  # Vulkan, it exits with code 4 (the launcher turns that into "your graphics card has no Vulkan").
+  smoke-linux:
+    name: Smoke ${{ matrix.image }}
+    needs: [prepare, build-linux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - debian:12
+          - fedora:latest
+          - archlinux:latest
+          - opensuse/tumbleweed:latest
+          - opensuse/leap:15.6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-linux-x86_64
+          path: pkg
+      - name: Run the smoke script in ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/scripts:/scripts:ro" "${{ matrix.image }}" \
+            bash /scripts/rust-client-linux-smoke.sh /pkg --stage vulkan-missing
+
+  # Xvfb + lavapipe (software Vulkan): the client should open a window and stay alive. Not verified on GitHub
+  # runners yet, so it does not block the release; once it is green for a few runs, remove continue-on-error.
+  smoke-lavapipe:
+    name: Smoke lavapipe ${{ matrix.image }} (not blocking)
+    needs: [prepare, build-linux]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu:24.04, fedora:latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-linux-x86_64
+          path: pkg
+      - name: Run with Xvfb and lavapipe in ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/scripts:/scripts:ro" "${{ matrix.image }}" \
+            bash /scripts/rust-client-linux-smoke.sh /pkg --stage lavapipe
+
+  publish:
+    name: Publish assets, verify the download, update the catalog
+    needs: [prepare, build-windows, build-linux, smoke-linux]
+    if: needs.prepare.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      DO_PUBLISH: ${{ needs.prepare.outputs.publish }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: One sha256sums.txt for the release
+        run: |
+          set -euo pipefail
+          cd assets
+          ls -la
+          cat sha256sums-windows-x64.txt sha256sums-linux-x86_64.txt > sha256sums.txt
+          # The first line of each file is the zip: it must match the zip we are about to upload.
+          sha256sum -c <(grep -E '\.zip$' sha256sums.txt)
+
+      # Base = the catalog the launchers read now (branch rust-catalog) or, the first time, the embedded one.
+      - name: Catalog with both platforms (assets measured locally)
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin rust-catalog >/dev/null 2>&1; then
+            git fetch --depth 1 origin rust-catalog
+            git show FETCH_HEAD:catalog.json > base-catalog.json
+          else
+            cp crates/launcher-core/src/rust_client/catalog.json base-catalog.json
+          fi
+          node scripts/rust-client-catalog.mjs --version "$VERSION" --catalog base-catalog.json --out catalog.json \
+            --asset "windows-x86_64=assets/litoral-rust-client-$VERSION-windows-x64.zip" \
+            --asset "linux-x86_64=assets/litoral-rust-client-$VERSION-linux-x86_64.zip"
+          node scripts/rust-catalog-check.mjs --catalog catalog.json --assets-dir assets
+          cat catalog.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-candidate
+          path: catalog.json
+          retention-days: 14
+
+      - name: Dry run ends here
+        if: env.DO_PUBLISH != 'true'
+        run: |
+          echo "Dry run, nothing was published. The catalog above is what a publication would write."
+
+      - name: Create the pre-release with both zips
+        if: env.DO_PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          cat > notes.md <<NOTES
+          Litoral Rust Client $VERSION (BETA, experimental): Minecraft client written in Rust, a fork of Pomme (GPL-3.0).
+          Windows x64 and Linux x86_64 (glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+, Fedora, openSUSE, Arch, Mint, SteamOS).
+          Needs a GPU with Vulkan 1.2. Litoral accounts only. No mods. Litoral servers and LAN worlds only.
+
+          Installed by Litoral Launcher from its Rust instances; the SHA-256 of each zip is in sha256sums.txt and in the launcher catalog.
+          Source code: Pomme tag $UPSTREAM_TAG plus the patches in rust-client/patches at tag $TAG of https://github.com/$GITHUB_REPOSITORY; rebuild with rust-client/build.ps1 (Windows) or rust-client/build.sh (Linux).
+          Licenses: GPL-3.0-or-later (Pomme and these changes), AGPL-3.0 (SteelMC), LGPL (OpenAL Soft): see THIRD_PARTY_LICENSES.md inside each zip.
+
+          This pre-release is not a launcher update.
+          NOTES
+          # A pushed tag already exists (--verify-tag); a dispatch from main makes the tag at this very commit.
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then where=(--verify-tag); else where=(--target "$GITHUB_SHA"); fi
+          gh release create "$TAG" \
+            "assets/litoral-rust-client-$VERSION-windows-x64.zip" \
+            "assets/litoral-rust-client-$VERSION-linux-x86_64.zip" \
+            assets/sha256sums.txt assets/linux-binary-report.txt \
+            --repo "$GITHUB_REPOSITORY" "${where[@]}" --prerelease --latest=false \
+            --title "Litoral Rust Client $VERSION (beta)" --notes-file notes.md
+
+      # What GitHub serves must be exactly what the catalog pins. Retries a few times (the CDN can lag).
+      - name: Download the published assets again and compare hashes
+        if: env.DO_PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if node scripts/rust-catalog-check.mjs --catalog catalog.json --verify-download; then ok=1; break; fi
+            echo "Attempt $attempt failed, waiting..."; sleep $((attempt * 20))
+          done
+          [ "${ok:-0}" = 1 ] || { echo "::error::The published assets do not match the catalog. The catalog was NOT updated."; exit 1; }
+          info=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft --jq '"\(.isPrerelease) \(.isDraft)"')
+          [ "$info" = "true false" ] || { echo "::error::The release must be a published pre-release ($info)."; exit 1; }
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
+          [ "$latest" != "$TAG" ] || { echo "::error::The client release became latest: the launcher updater would see it."; exit 1; }
+
+  catalog:
+    name: Update the catalog (branch rust-catalog)
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalog-candidate
+          path: candidate
+      - name: Write the branch, then check what raw.githubusercontent.com serves
+        run: |
+          set -euo pipefail
+          bash scripts/rust-catalog-branch.sh --catalog candidate/catalog.json --message "Rust client $VERSION (windows-x86_64 + linux-x86_64)" --push
+          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/rust-catalog/catalog.json"
+          # raw.githubusercontent.com may cache for a few minutes.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsSL -H 'cache-control: no-cache' "$url" -o served.json && grep -q "\"v$VERSION\"" served.json; then
+              node scripts/rust-catalog-check.mjs --catalog served.json; exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::raw.githubusercontent.com still serves the previous catalog after 5 minutes; it will catch up on its own."

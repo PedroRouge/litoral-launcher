@@ -23,6 +23,7 @@ only Litoral servers and LAN worlds. No mods, no loaders, no Java.
 
 Order: fresh cache (< 6 h, `cache/rust-catalog.json`) -> remote (5 s timeout, 10 min back-off after a
 failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`catalog.json`).
+The remote catalog is the `catalog.json` of the `rust-catalog` branch (written by CI after the release assets exist and verify), so there is no 404 window. Launchers 0.1.38 and older read `main` and keep a catalog without Linux until they update.
 `LITORAL_RUST_CATALOG` = path, `file:///` or https URL to use another catalog (development).
 
 ```json

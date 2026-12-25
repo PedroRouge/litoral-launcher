@@ -9,7 +9,7 @@ Worker + D1 (SQLite), both on the free plan. The launcher still works fully offl
 ```bash
 cd server
 npm install
-npm test            # 155 tests (14 files) against a real local D1 (miniflare)
+npm test            # 184 tests (15 files) against a real local D1 (miniflare)
 npm run typecheck
 npm run migrate:local
 npm run dev         # http://localhost:8787/v1/health
@@ -49,7 +49,7 @@ Sessions are random tokens and only their SHA-256 is stored.
 ## API
 
 JSON, with `Authorization: Bearer <token>`. Public: `health`, `register`, `login`, `account/delete`, `status`, `news`,
-`friend-invites/lookup`, skin textures, `/download`, `/i/<code>`, `/cf/v1/*` and `/yggdrasil/*`. The token is a website
+`friend-invites/lookup`, `reports`, skin textures, `/download`, `/i/<code>`, `/cf/v1/*` and `/yggdrasil/*`. The token is a website
 session (`/v1/login`); the launcher's game (Yggdrasil) token also works on presence, relay, skin, friends, invitations,
 messages, files, calls, communities, voice and shared servers. Those routes answer `426 launcher_outdated` to a
 `LitoralLauncher/x.y.z` older than the version the admins require.
@@ -96,6 +96,8 @@ messages, files, calls, communities, voice and shared servers. Those routes answ
 | | `/v1/shared*` | | Shared servers: turn, chunks and members (`src/shared/routes.ts`) |
 | GET | `/download` | | Redirects to the latest Windows installer |
 | GET | `/i/:code` | | Invitation page (HTML) |
+| POST | `/v1/reports` | see [Error reports](#error-reports-send-log) | Anonymous, opt-in. `201 {code, eraseKey, retentionDays}`. No `Origin` allowed |
+| DELETE | `/v1/reports/:code` | header `x-erase-key` | Anonymous. `204`, or `404` for a wrong code or key |
 | POST | `/v1/friends/requests` | `{username}` | If they already asked you, this accepts |
 | POST | `/v1/friends/requests/:id/accept` or `/decline` | | Only the person who was asked |
 | DELETE | `/v1/friends/:username` | | Unfriend, or cancel a request you sent |
@@ -157,6 +159,29 @@ npx wrangler secret put SUPABASE_SERVICE_KEY   # sb_secret_... or the legacy ser
 
 A daily cron deletes files and messages older than 30 days (a second cron, every 5 minutes, frees hung calls and voice places). Free Supabase projects pause after a week without use;
 restore it from the dashboard if uploads start failing.
+
+## Error reports ("Enviar registro")
+
+The launcher can send one anonymous error report when the person asks for it. Nothing here reads an account: the
+request is never authenticated and a report has no user column. Contract, limits and admin routes are in
+[ADMIN-CONTRACTS.md](ADMIN-CONTRACTS.md#reportes-de-fallos). The cleaning of the text is `src/reportscrub.ts`.
+
+Setup (once, from `server/`):
+
+```powershell
+npx wrangler secret put REPORT_SALT      # 16+ random characters; paste when asked. Never commit it
+npm run migrate:remote                   # applies 0018_reports.sql (Workers Builds also runs it on deploy)
+```
+
+- `REPORT_SALT` (secret) derives a different key each UTC day; the IP is stored only as 16 hex of an HMAC with it, and
+  that is set to NULL after 2 days. **Without it, or shorter than 16 characters, `POST /v1/reports` answers
+  `503 reports_off`.** Changing it later is harmless (it only resets the abuse counters).
+- Locally, put `REPORT_SALT=...` in `server/.dev.vars` (git-ignored). The tests set their own in `vitest.config.ts`.
+- Admins can turn reports off without a deploy: panel, Funciones y límites, "Reportes de fallos" (the `reports` switch).
+  Erasing with a code keeps working while it is off.
+- Limits, inside the INSERT (an accepted report costs 1 write, a refused one none; `rate_limits` is not used):
+  3 per hour and 8 per day per IP hash, 300 per day in total. At most 64 KiB of text per report.
+- The daily cron deletes reports after 30 days and clears `ip_hash` after 2.
 
 ## Mod catalog proxy (`/cf/v1/*`)
 

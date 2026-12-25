@@ -67,3 +67,108 @@ smoke test ran only in CI.
 It is still the Windows release script: it builds on Windows and writes a `latest.json` with the Windows entry
 only. A release published by hand with it gets its Linux packages when the workflow runs for the same tag
 (push the tag, or change the version in `tauri.conf.json` on `main`).
+
+## Rust client (beta) on Linux
+
+The **Litoral Rust Client** (a Rust instance, see the README) is published for Windows x64 **and** Linux x86_64 in
+the same release, built from the same patches in the same workflow
+([`rust-client.yml`](../.github/workflows/rust-client.yml), procedure in [RUST_CLIENT_RELEASE.md](RUST_CLIENT_RELEASE.md)).
+The launcher downloads the zip that matches your system the first time you play a Rust instance; nothing to install by hand
+except what your graphics stack may be missing (below). The launcher release itself is refused by CI unless the client
+catalog offers both platforms.
+
+Supported (built on Ubuntu 22.04, glibc 2.35 or newer):
+
+| Distribution | Notes |
+|---|---|
+| Ubuntu 22.04, 24.04 and newer, Linux Mint 21+, Pop!_OS 22.04+ | tested in CI containers |
+| Debian 12 and newer | tested in CI containers |
+| Fedora (current) | tested in CI containers |
+| openSUSE Tumbleweed and Leap 15.6 | tested in CI containers |
+| Arch, Manjaro, EndeavourOS | tested in CI containers (Arch) |
+| SteamOS 3 (Steam Deck) | Arch based; not tested on the device |
+
+Not supported: Debian 11, Ubuntu 20.04, RHEL/Alma/Rocky 8 (glibc older than 2.35), Alpine (musl), NixOS without `nix-ld`,
+ARM (aarch64) and macOS. The launcher shows a message instead of failing silently.
+
+### Vulkan
+
+<a id="vulkan"></a>
+
+**ES.** El cliente Rust necesita un driver con Vulkan 1.2. Si el launcher dice "sin Vulkan", instala el cargador y el driver de tu GPU y vuelve a jugar:
+
+| Familia | Comando |
+|---|---|
+| Debian, Ubuntu, Mint (apt) | `sudo apt install libvulkan1 mesa-vulkan-drivers` |
+| Fedora (dnf) | `sudo dnf install vulkan-loader mesa-vulkan-drivers` |
+| openSUSE (zypper) | `sudo zypper install libvulkan1 Mesa-vulkan-drivers` |
+| Arch, SteamOS (pacman) | `sudo pacman -S vulkan-icd-loader` + el driver de tu GPU: `vulkan-radeon` (AMD), `vulkan-intel` (Intel) o `nvidia-utils` (NVIDIA) |
+
+NVIDIA en Debian/Ubuntu/Fedora/openSUSE: usa el driver propietario de tu distribucion. Verifica con `vulkaninfo --summary` (paquete `vulkan-tools`): debe listar tu GPU con Vulkan 1.2 o superior.
+
+**EN.** The Rust client needs a Vulkan 1.2 driver. If the launcher says "no Vulkan", install the loader and your GPU driver (commands above), then play again. NVIDIA on Debian/Ubuntu/Fedora/openSUSE: use your distribution's proprietary driver. Verify with `vulkaninfo --summary` (package `vulkan-tools`): it must list your GPU with Vulkan 1.2 or newer.
+
+### glibc too old / glibc demasiado vieja
+
+<a id="glibc"></a>
+
+**ES.** El cliente exige glibc 2.35 o mas nueva (Ubuntu 22.04+, Debian 12+, Fedora, openSUSE Leap 15.6/Tumbleweed, Arch, Mint 21+, SteamOS 3). En Debian 11, Ubuntu 20.04 o RHEL/Alma/Rocky 8 no arranca (`version 'GLIBC_2.xx' not found`): actualiza la distribucion.
+**EN.** The client needs glibc 2.35 or newer (the distributions above). On Debian 11, Ubuntu 20.04 or RHEL/Alma/Rocky 8 it will not start (`version 'GLIBC_2.xx' not found`): upgrade the distribution.
+
+### No display / sin pantalla
+
+<a id="display"></a>
+
+**ES.** El cliente abre una ventana: necesita una sesion grafica (X11 o Wayland), es decir `DISPLAY` o `WAYLAND_DISPLAY` definidos. Por SSH, en una consola de texto o en un contenedor sin pantalla no funciona; inicia el launcher desde el escritorio.
+**EN.** The client opens a window, so it needs a graphical session (X11 or Wayland): `DISPLAY` or `WAYLAND_DISPLAY` must be set. It does not work over plain SSH, on a text console or in a container without a display; start the launcher from the desktop.
+
+### The folder does not allow running programs (noexec) / la carpeta no deja ejecutar programas
+
+<a id="noexec"></a>
+
+**ES.** Si el launcher dice que "el sistema no deja ejecutar el cliente Rust", la carpeta donde se guarda el cliente esta en un disco o particion montada con `noexec` (pasa con discos externos, particiones de datos o `/tmp` endurecido), o el archivo perdio el permiso de ejecucion. Reinstalar el cliente no lo arregla. Opciones:
+1. Mueve los datos del launcher a una carpeta de un disco sin `noexec` (por ejemplo tu carpeta personal) y vuelve a instalar el cliente.
+2. O vuelve a montar el punto con permiso de ejecucion: `sudo mount -o remount,exec <punto-de-montaje>` (para que sea permanente, quita `noexec` de esa linea en `/etc/fstab`).
+Para saber en que punto esta la carpeta y con que opciones: `findmnt -T <carpeta>` (busca `noexec` en la columna OPTIONS).
+
+**EN.** If the launcher says "the system will not let the Rust client run", the folder that holds the client is on a disk or partition mounted with `noexec` (external drives, data partitions or a hardened `/tmp`), or the file lost its execute permission. Reinstalling the client does not fix it. Options:
+1. Move the launcher data to a folder on a disk without `noexec` (for example your home folder) and install the client again.
+2. Or remount that mount point with execute permission: `sudo mount -o remount,exec <mount-point>` (to make it permanent, remove `noexec` from that line of `/etc/fstab`).
+To see which mount point holds the folder and its options: `findmnt -T <folder>` (look for `noexec` in the OPTIONS column).
+
+### What the client needs from the system
+
+<a id="libraries"></a>
+
+A GPU and driver with **Vulkan 1.2** (section above). Besides that, a normal desktop already has everything; the real
+dependency list of the 0.2.16-litoral.1 binary (`readelf -d`) is only `libc`, `libm`, `libgcc_s`, `libudev` and `libdbus-1`.
+Everything else is loaded with `dlopen` when needed, so a missing one shows up at run time, not at start:
+
+| Loaded at run time | Debian / Ubuntu / Mint | Fedora | openSUSE | Arch / SteamOS |
+|---|---|---|---|---|
+| Vulkan loader | `libvulkan1` | `vulkan-loader` | `libvulkan1` | `vulkan-icd-loader` |
+| X11 (winit) | `libx11-6 libxcursor1 libxi6 libxrandr2 libxcb1 libxkbcommon-x11-0` | `libX11 libXcursor libXi libXrandr libxcb libxkbcommon-x11` | `libX11-6 libXcursor1 libXi6 libXrandr2 libxcb1 libxkbcommon-x11-0` | `libx11 libxcursor libxi libxrandr libxcb libxkbcommon-x11` |
+| Wayland, xkb | `libwayland-client0 libxkbcommon0` | `libwayland-client libxkbcommon` | `libwayland-client0 libxkbcommon0` | `wayland libxkbcommon` |
+| Sound (OpenAL Soft) | `libasound2` / PipeWire / PulseAudio | `alsa-lib` | `libasound2` | `alsa-lib` |
+| Linked: udev, dbus | `libudev1 libdbus-1-3` | `systemd-libs dbus-libs` | `libudev1 libdbus-1-3` | `systemd-libs dbus` |
+
+(Without X11 libraries the client stops with "Failed to load one of xlib's shared libraries": install the X11 row.)
+The linked list is enforced at build time (`rust-client/linux-needed-allowlist.txt`; the build fails if it grows). The zip
+carries `libopenal.so` (OpenAL Soft, LGPL, replaceable) next to the program, like `OpenAL.dll` on Windows; the client looks
+beside its own executable first, then in the system. The client logs the graphics adapter at start (`GPU: <name> (Vulkan x.y.z)`).
+
+### What CI checks, and what only a person can
+
+CI builds inside `ubuntu:22.04` and fails the release if the binary links a library outside the allowlist or needs a
+glibc symbol newer than 2.35. The same zip is then unpacked in Ubuntu 22.04/24.04, Debian 12, Fedora, Arch and openSUSE
+(Tumbleweed and Leap 15.6): it must link without missing libraries, answer `--help` and, with no Vulkan, exit with code
+4 under a virtual display. A software-Vulkan run (lavapipe) is tried too but does not block a release yet.
+Only a person can check a real GPU (NVIDIA, AMD, Intel, hybrid), Wayland versus X11, the Steam Deck and sound through
+PipeWire; report problems from the console of the launcher.
+
+### Building it yourself
+
+`rust-client/build.sh --version X.Y.Z-litoral.N` (needs git, python3, zip, cmake, ninja, a C/C++ toolchain, rustup and
+`libvulkan-dev libxkbcommon-dev libwayland-dev libasound2-dev libudev-dev libdbus-1-dev`; on Ubuntu,
+`rust-client/install-build-deps-ubuntu.sh` installs all of it). It leaves `rust-client/dist/litoral-rust-client-<v>-linux-x86_64.zip`.
+`rust-client/verify-linux.sh <binary>` runs the same gates as CI.

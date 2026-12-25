@@ -140,6 +140,9 @@ pub struct GameExit {
     /// Stable code of why a Rust client ended badly (`rust_no_vulkan`, ...); absent for a clean exit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Facts about the reason as `key=value` words (`distro=debian lib=libasound.so.2`); never a path or a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]

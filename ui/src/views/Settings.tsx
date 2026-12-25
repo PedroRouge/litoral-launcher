@@ -2,6 +2,7 @@ import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
 import { CallSettings } from "../components/call/CallSettings";
 import { ExternalLink } from "../components/cf/ExternalLink";
+import { MyReports } from "../components/report/MyReports";
 import { Button, Segmented, Toggle } from "../components/glass/Glass";
 import { useLauncher } from "../hooks/useLauncher";
 import { useUpdater } from "../hooks/useUpdater";
@@ -163,12 +164,18 @@ export function SettingsView() {
           <CallSettings />
         </section>
         <UpdatesGroup />
+        <section className="group enter" style={{ "--i": 6 } as CSSProperties} aria-labelledby="g-help">
+          <h2 id="g-help">{tx(language, "Help", "Ayuda")}</h2>
+          <MyReports />
+        </section>
         <AboutGroup />
       </div>
     </div>
   );
 }
 
+/** The time of day ends a sentence: "11:40 p.m." already has its period. */
+const stop = (t: string): string => (t.endsWith(".") ? t : `${t}.`);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function UpdatesGroup() {
@@ -182,7 +189,7 @@ function UpdatesGroup() {
   switch (state.kind) {
     case "idle": status = tx(language, "Not checked yet.", "Todavía no se buscaron actualizaciones."); break;
     case "checking": status = tx(language, "Checking for updates", "Buscando actualizaciones"); break;
-    case "uptodate": status = tx(language, `You're up to date. Checked at ${clock(state.at)}.`, `Tenés la última versión. Buscado a las ${clock(state.at)}.`); break;
+    case "uptodate": status = tx(language, `You're up to date. Checked at ${stop(clock(state.at))}`, `Tenés la última versión. Buscado a las ${stop(clock(state.at))}`); break;
     case "unreachable": status = tx(language, `Couldn't check for updates (tried at ${clock(state.at)}).`, `No se pudo buscar actualizaciones (intento a las ${clock(state.at)}).`); break;
     case "available": status = tx(language, `Version ${state.info.version} is available.`, `La versión ${state.info.version} está disponible.`); break;
     case "downloading": status = pct === null ? tx(language, `Downloading update ${state.info.version}`, `Descargando la actualización ${state.info.version}`) : tx(language, `Downloading update ${state.info.version} (${pct}%)`, `Descargando la actualización ${state.info.version} (${pct}%)`); break;

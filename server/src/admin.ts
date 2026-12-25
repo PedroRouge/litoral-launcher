@@ -9,6 +9,7 @@ import { filesEnabled } from "./chat/storage";
 import { drop as dropMember, removeCommunity } from "./communities/manage";
 import { communityName } from "./communities/names";
 import * as news from "./news";
+import * as reports from "./reports";
 import { blockedMessage, disconnect, isBlocked, sessionStatements, TEMP_PASSWORD_SECONDS } from "./sanctions";
 import { FEATURES, LIMIT_RULES, type Feature, type Limits, save, settings, VERSION_RE } from "./settings";
 import { cleanup as sharedCleanup } from "./shared/mailbox";
@@ -371,6 +372,21 @@ export async function handle(req: Request, env: Env, user: AuthUser, url: URL): 
   if ((r = /^\/communities\/(\d{1,15})\/members\/([A-Za-z0-9_]{3,16})$/.exec(path)) && m === "DELETE") return removeFromCommunity(env, user, Number(r[1]), r[2]!);
   if (path === "/storage/cleanup" && m === "POST") return cleanStorage(env, user);
   if (path === "/audit" && m === "GET") return json({ entries: await auditEntries(env, Math.max(0, Number(url.searchParams.get("before")) || 0)) });
+  if (path === "/reports" && m === "GET") return reports.adminList(env, url.searchParams);
+  if ((r = /^\/reports\/(\d{1,15})$/.exec(path))) {
+    const id = Number(r[1]);
+    if (m === "GET") return reports.adminGet(env, id);
+    if (m === "PATCH") {
+      const { response, note } = await reports.adminPatch(req, env, id);
+      await audit(env, user.id, "report.update", { type: "report", id }, note);
+      return response;
+    }
+    if (m === "DELETE") {
+      await reports.adminDelete(env, id);
+      await audit(env, user.id, "report.delete", { type: "report", id });
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+  }
   if (path === "/news" && m === "POST") return news.create(req, env, user);
   if ((r = /^\/news\/(\d{1,15})$/.exec(path))) {
     if (m === "PATCH") return news.update(req, env, user, Number(r[1]));

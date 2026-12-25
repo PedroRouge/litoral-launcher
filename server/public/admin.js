@@ -3,16 +3,16 @@ let h, api, toast, me;
 
 export const SECTIONS = [
   ["usuarios", "Usuarios"], ["registro", "Registro e invitaciones"], ["aviso", "Aviso global"], ["novedades", "Novedades"],
-  ["uso", "Uso"], ["funciones", "Funciones y límites"], ["comunidades", "Comunidades"], ["almacenamiento", "Almacenamiento"], ["acciones", "Acciones"],
+  ["uso", "Uso"], ["reportes", "Reportes"], ["funciones", "Funciones y límites"], ["comunidades", "Comunidades"], ["almacenamiento", "Almacenamiento"], ["acciones", "Acciones"],
 ];
 const MB = 1024 * 1024;
-const FEATURES = { voice: ["Voz", "Llamadas y canales de voz"], sharing: ["Servidores compartidos", "Crear, invitar y turnarse"], uploads: ["Archivos en el chat", "Subir archivos; descargar sigue"], communities: ["Comunidades", "Canales de texto y de voz"] };
+const FEATURES = { voice: ["Voz", "Llamadas y canales de voz"], sharing: ["Servidores compartidos", "Crear, invitar y turnarse"], uploads: ["Archivos en el chat", "Subir archivos; descargar sigue"], communities: ["Comunidades", "Canales de texto y de voz"], reports: ["Reportes de fallos", "Recibir registros enviados desde el launcher"] };
 const LIMITS = { maxFileBytes: ["Archivo de chat más grande (MB)", MB], maxWorldBytes: ["Mundo compartido más grande (MB)", MB], communitiesOwned: ["Comunidades propias por cuenta", 1], communitiesJoined: ["Comunidades por cuenta", 1] };
 const ACTIONS = {
   "invite.create": "Creó invitaciones", "invite.delete": "Anuló una invitación", "user.block": "Suspendió o bloqueó", "user.unblock": "Levantó la sanción",
   "user.revoke_sessions": "Cerró las sesiones", "user.reset_password": "Restableció la contraseña", "user.grant_admin": "Dio administrador", "user.revoke_admin": "Quitó administrador",
   "settings.update": "Cambió la configuración", "community.rename": "Renombró una comunidad", "community.delete": "Borró una comunidad", "community.remove_member": "Sacó a un miembro",
-  "news.create": "Publicó una novedad", "news.update": "Editó una novedad", "news.delete": "Borró una novedad", "storage.cleanup": "Limpió el almacenamiento",
+  "news.create": "Publicó una novedad", "news.update": "Editó una novedad", "news.delete": "Borró una novedad", "storage.cleanup": "Limpió el almacenamiento", "report.update": "Actualizó un reporte", "report.delete": "Borró un reporte",
 };
 
 const NOT_MEASURED = {
@@ -22,12 +22,14 @@ const NOT_MEASURED = {
   "Voice relay minutes (LiveKit dashboard)": "Minutos de voz retransmitida (panel de LiveKit)",
   "Players without an account and offline play": "Jugadores sin cuenta y partidas sin conexión",
 };
+const REPORT_STATUS = { new: "Nuevo", seen: "Visto", fixed: "Resuelto", ignored: "Ignorado" };
 const bytes = (n) => (Number(n) ? size(Number(n)) : "0 KB");
 const onOff = (v) => (v === "true" ? "encendido" : "apagado");
 const DETAIL = {
   count: (v) => `invitaciones: ${v}`, days: (v) => `días: ${v}`, ban: () => "bloqueo permanente",
   registrationOpen: (v) => `registro ${v === "true" ? "abierto" : "cerrado"}`,
-  voice: (v) => `voz: ${onOff(v)}`, sharing: (v) => `servidores compartidos: ${onOff(v)}`, uploads: (v) => `archivos en el chat: ${onOff(v)}`, communities: (v) => `comunidades: ${onOff(v)}`,
+  voice: (v) => `voz: ${onOff(v)}`, sharing: (v) => `servidores compartidos: ${onOff(v)}`, uploads: (v) => `archivos en el chat: ${onOff(v)}`, communities: (v) => `comunidades: ${onOff(v)}`, reports: (v) => `reportes de fallos: ${onOff(v)}`,
+  status: (v) => `estado: ${REPORT_STATUS[v] ?? v}`, note: (v) => (v === "cleared" ? "nota quitada" : "nota guardada"),
   maxFileBytes: (v) => `archivo de chat más grande: ${bytes(v)}`, maxWorldBytes: (v) => `mundo compartido más grande: ${bytes(v)}`,
   communitiesOwned: (v) => `comunidades propias por cuenta: ${v}`, communitiesJoined: (v) => `comunidades por cuenta: ${v}`,
   minVersion: (v) => (v === "null" ? "sin versión mínima" : `versión mínima: ${v}`),
@@ -322,10 +324,93 @@ const accionesView = () => {
   return card("Registro de acciones", muted("Quién hizo qué y cuándo, sin contenido de mensajes. Se guarda 180 días."), list, h("div", { class: "row" }, more));
 };
 
-const VIEWS = { usuarios: usersView, registro: registroView, aviso: avisoView, novedades: novedadesView, uso: usoView, funciones: funcionesView, comunidades: comunidadesView, almacenamiento: almacenamientoView, acciones: accionesView };
+const reportesView = () => {
+  const f = { status: "", reason: "", os: "", q: "" };
+  const query = (extra = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...f, ...extra })) if (v) p.set(k, String(v));
+    const s = p.toString();
+    return `/v1/admin/reports${s ? `?${s}` : ""}`;
+  };
+  // A search that the server refuses (bad code) must not take the whole view down: it shows next to the box.
+  let searchError = "";
+  let attempted = "";
+  const load = async () => {
+    try { const data = await api("GET", query()); if (!attempted) searchError = ""; return data; }
+    catch (ex) {
+      if (!f.q) throw ex;
+      searchError = ex.message; attempted = f.q; f.q = "";
+      return api("GET", query());
+    }
+  };
+  return loader(load, ({ reports, facets }, reload) => {
+    const list = h("ul", { class: "rows" });
+    let last = 0;
+    const more = btn("Ver anteriores", () => run(more, async () => { const next = await api("GET", query({ before: last })); add(next.reports); }));
+    const add = (items) => {
+      list.append(...items.map(row));
+      last = items.at(-1)?.id ?? last;
+      more.hidden = items.length < 50;
+    };
+    // Chips, not bullets: the active filter is pressed (lime) and a second tap lifts it.
+    const facet = (title, pairs, key) => h("div", {}, h("b", { class: "small" }, title),
+      pairs.length ? h("div", { class: "row", role: "group", "aria-label": title }, pairs.map(([k, n]) => {
+        const label = `${k || "sin dato"} · ${n}`;
+        if (!key || !k) return badge(label);
+        const on = f[key] === k;
+        return h("button", { type: "button", class: `btn ${on ? "btn-lime" : "btn-ghost"}`, "aria-pressed": on ? "true" : "false", onclick: () => { f[key] = on ? "" : k; attempted = ""; reload(); } }, label);
+      })) : muted("Sin datos"));
+    // The text of a report is written by strangers: it only ever goes in through textContent (h appends text nodes).
+    const detail = (r, box, refresh) => run(null, async () => {
+      const d = await api("GET", `/v1/admin/reports/${r.id}`);
+      const status = h("select", { "aria-label": "Estado" }, Object.entries(REPORT_STATUS).map(([v, l]) => h("option", { value: v, selected: v === d.status }, l)));
+      const note = h("textarea", { maxlength: 500, rows: 2, "aria-label": "Nota interna", placeholder: "Nota interna (no la ve quien envió el reporte)" });
+      note.value = d.note ?? "";
+      const meta = [d.os, d.osVersion, d.arch, d.distro, d.session, d.pkg, d.gpu, d.clientTag, d.mcVersion, d.lang].filter(Boolean).join(" · ");
+      box.replaceChildren(
+        muted(`${meta} · versión ${d.launcherVersion} · ${size(d.bodyBytes)}`),
+        d.comment ? h("p", { class: "small pre" }, `Comentario: ${d.comment}`) : null,
+        h("pre", { class: "logbox", tabindex: 0, "aria-label": "Contenido del reporte" }, d.body),
+        h("div", { class: "row fields" }, field("Estado", status), field("Nota", note)),
+        h("div", { class: "row actions" },
+          btn("Guardar", (e) => run(e.currentTarget, async () => { await api("PATCH", `/v1/admin/reports/${r.id}`, { body: { status: status.value, note: note.value } }); toast("Reporte actualizado"); refresh(); })),
+          btn("Copiar", async () => { try { await navigator.clipboard.writeText(`${d.code}\n${meta}\n\n${d.body}`); toast("Copiado"); } catch { toast("Copialo a mano"); } }, "btn btn-ghost"),
+          btn("Borrar", async (e) => { const c = e.currentTarget; if (await ask({ title: `¿Borrar el reporte ${d.code}?`, text: "No se puede deshacer. Queda anotado en el registro de acciones.", ok: "Borrar", danger: true })) run(c, async () => { await api("DELETE", `/v1/admin/reports/${r.id}`); toast("Reporte borrado"); refresh(); }); }, "btn-danger")));
+    });
+    const row = (r) => {
+      const box = h("div", { class: "stack" }, muted("Cargando…"));
+      let loaded = false;
+      return h("li", {}, h("details", { ontoggle: (e) => { if (e.currentTarget.open && !loaded) { loaded = true; detail(r, box, () => reload(true)); } } },
+        h("summary", {}, h("b", {}, r.code), badge(REPORT_STATUS[r.status] ?? r.status, r.status === "new" ? "lime" : ""), r.reason ? badge(r.reason, "red") : null,
+          h("small", {}, `${r.os}${r.distro ? ` ${r.distro}` : ""} · ${r.launcherVersion} · ${when(r.createdAt)}`)),
+        box));
+    };
+    const status = h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { f.status = e.currentTarget.value; reload(); } },
+      h("option", { value: "" }, "Todos los estados"), Object.entries(REPORT_STATUS).map(([v, l]) => h("option", { value: v, selected: f.status === v }, l)));
+    const code = h("input", { type: "search", placeholder: "Buscar por código (LR-…)", "aria-label": "Buscar por código", value: attempted || f.q, maxlength: 11, "aria-describedby": "report-q-err" });
+    const errEl = h("p", { class: "err small", id: "report-q-err", role: "alert", hidden: !searchError }, searchError);
+    const filtered = f.status || f.reason || f.os || f.q || attempted;
+    const filters = h("form", { class: "row fields", onsubmit: (e) => {
+      e.preventDefault();
+      const q = code.value.trim().toUpperCase();
+      // Same alphabet as the server (Crockford: no I, L, O, U): refuse a malformed code here, with no request.
+      if (q && !/^LR-[0-9A-HJKMNP-TV-Z]{8}$/.test(q)) { errEl.textContent = "El código tiene la forma LR- y 8 letras o números (sin I, L, O ni U)."; errEl.hidden = false; code.setAttribute("aria-invalid", "true"); code.focus(); return; }
+      attempted = ""; searchError = ""; f.q = q; reload();
+    } }, status, code, h("button", { type: "submit" }, "Buscar"),
+      filtered ? btn("Quitar filtros", () => { Object.assign(f, { status: "", reason: "", os: "", q: "" }); attempted = ""; searchError = ""; reload(); }, "btn btn-ghost") : null);
+    add(reports);
+    return [
+      card("Últimos 7 días", h("div", { class: "stack" }, facet("Motivo", facets.reason, "reason"), facet("Sistema", facets.os, "os"), facet("Versión del launcher", facets.launcherVersion, null)),
+        muted("Tocá un motivo o un sistema para filtrar. Los reportes se borran a los 30 días.")),
+      card("Reportes", filters, errEl, reports.length ? list : empty(filtered ? "Nada coincide" : "Sin reportes", filtered ? "Probá con otros filtros." : "Aparecen cuando alguien usa «Enviar registro» en el launcher."), h("div", { class: "row" }, more)),
+    ];
+  });
+};
+
+const VIEWS = { usuarios: usersView, registro: registroView, aviso: avisoView, novedades: novedadesView, uso: usoView, reportes: reportesView, funciones: funcionesView, comunidades: comunidadesView, almacenamiento: almacenamientoView, acciones: accionesView };
 
 export function adminPanel(deps, section) {
   ({ h, api, toast, me } = deps);
-  const nav = h("nav", { class: "sub-nav", "aria-label": "Administración" }, SECTIONS.map(([k, l]) => h("a", { href: `#/cuenta/admin/${k}`, "aria-current": k === section ? "page" : false }, l)));
+  const nav = h("nav", { class: "sub-nav", "aria-label": "Administración" }, SECTIONS.map(([k, l]) => h("a", { href: `#/cuenta/admin/${k}`, "aria-current": k === section ? "page" : false, onclick: () => document.getElementById("toast")?.classList.remove("show") }, l)));
   return h("div", { class: "stack wide" }, nav, VIEWS[section]());
 }

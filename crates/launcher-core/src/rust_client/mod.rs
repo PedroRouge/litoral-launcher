@@ -7,6 +7,7 @@
 pub mod catalog;
 pub mod install;
 pub mod launch;
+pub mod platform;
 
 use std::path::Path;
 

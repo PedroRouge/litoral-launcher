@@ -310,6 +310,7 @@ async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who, s
     let id = inst.id.clone();
     tracing::info!(instance = %id, "launch requested");
     *lock(&app.state::<AppState>().exit_reason) = None;
+    *lock(&app.state::<AppState>().exit_detail) = None;
     let code = match run_inner(&app, &core, inst, who, server).await {
         Ok(code) => code,
         Err(e) => {
@@ -318,13 +319,15 @@ async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who, s
             // A coded failure of the Rust client reaches the interface as the reason of the exit.
             if let Some(code) = e.split(':').next().filter(|c| c.starts_with("rust_")) {
                 *lock(&app.state::<AppState>().exit_reason) = Some(code.to_string());
+                *lock(&app.state::<AppState>().exit_detail) = launcher_core::rust_client::launch::detail_of_error(&e);
             }
             Some(-1)
         }
     };
     let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
     let reason = lock(&app.state::<AppState>().exit_reason).take().filter(|_| !killed);
-    events::emit_exit(&app, id.clone(), if killed { None } else { code }, reason);
+    let detail = lock(&app.state::<AppState>().exit_detail).take().filter(|_| !killed);
+    events::emit_exit(&app, id.clone(), if killed { None } else { code }, reason, detail);
     if lock(&app.state::<AppState>().settings).auto_backup {
         let paths = core.paths().clone();
         let made = tokio::task::spawn_blocking(move || launcher_core::backups::backup_changed_worlds(&paths, &id)).await;
@@ -597,8 +600,10 @@ async fn run_rust(
     tracing::info!(code = ?exit.code, secs = exit.playtime_secs, "rust client exited");
     let killed = app.state::<AppState>().killed.load(Ordering::SeqCst);
     if let Some(issue) = issue.filter(|_| !killed) {
-        events::emit_log(app, format!("[launcher] {}: {}", issue.code, issue.message), LogLevel::Error);
+        let facts = issue.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+        events::emit_log(app, format!("[launcher] {}: {}{facts}", issue.code, issue.message), LogLevel::Error);
         *lock(&app.state::<AppState>().exit_reason) = Some(issue.code.to_string());
+        *lock(&app.state::<AppState>().exit_detail) = issue.detail.clone();
     }
     Ok(exit.code)
 }
@@ -1032,7 +1037,7 @@ pub async fn kill(app: &AppHandle) -> Result<(), String> {
     }
     if let Some(id) = id {
         events::emit_log(app, "[launcher] Launch cancelled", LogLevel::Warn);
-        events::emit_exit(app, id, None, None);
+        events::emit_exit(app, id, None, None, None);
     }
     Ok(())
 }

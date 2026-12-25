@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use super::catalog::Client;
 use super::install::{self, InstallStatus};
+use super::platform::{self, DistroFamily, Session};
 use crate::control::Control;
 use crate::download::{Progress, ProgressTx};
 use crate::error::{Error, Result};
@@ -145,37 +146,68 @@ fn scrub(line: &str, secrets: &[String]) -> String {
 }
 
 /// Why a run that did not end well did, with a stable code the interface turns into text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitIssue {
     pub code: &'static str,
     /// English, for the console; the interface has both languages.
     pub message: &'static str,
+    /// Facts the interface can use, as `key=value` words (`distro=debian lib=libvulkan.so.1`). Never a
+    /// path, a name or anything of the player's.
+    pub detail: Option<String>,
 }
 
 const NO_VULKAN: ExitIssue = ExitIssue {
     code: "rust_no_vulkan",
     message: "The graphics card or its driver does not offer Vulkan. Update the graphics driver and try again.",
+    detail: None,
 };
 const MISSING_LIBRARY: ExitIssue = ExitIssue {
     code: "rust_missing_library",
     message: "The client could not load a library it needs. Reinstall it, or install the Visual C++ runtime.",
+    detail: None,
+};
+const GLIBC_TOO_OLD: ExitIssue = ExitIssue {
+    code: "rust_glibc_too_old",
+    message: "This Linux is too old for the client (its system libraries are older than the client needs). Update the distribution.",
+    detail: None,
+};
+const NO_DISPLAY: ExitIssue = ExitIssue {
+    code: "rust_no_display",
+    message: "There is no graphical session (neither X11 nor Wayland) to open the game window in.",
+    detail: None,
 };
 const EARLY_EXIT: ExitIssue = ExitIssue {
     code: "rust_early_exit",
     message: "The client closed right after starting. Open the game log for the reason.",
+    detail: None,
 };
 const BAD_ARGS: ExitIssue = ExitIssue {
     code: "rust_spawn_failed",
     message: "The client did not accept what the launcher passed it (exit code 2). Reinstall the client or update the launcher.",
+    detail: None,
+};
+const NOT_EXECUTABLE: ExitIssue = ExitIssue {
+    code: "rust_spawn_failed",
+    message: "The system refused to run the client (exit code 126). The folder may be mounted without permission to run programs.",
+    detail: None,
 };
 const ASSETS_FAILED: ExitIssue = ExitIssue {
     code: "rust_assets_download_failed",
     message: "The client could not download the game resources. Check the connection and try again.",
+    detail: None,
 };
 const CRASHED: ExitIssue = ExitIssue {
     code: "rust_crashed",
     message: "The client stopped with an error. Open the game log for the reason.",
+    detail: None,
 };
+
+impl ExitIssue {
+    fn with(mut self, detail: String) -> Self {
+        self.detail = (!detail.is_empty()).then_some(detail);
+        self
+    }
+}
 
 /// Exit codes of the client: 0 normal, 1 fatal (see `logs/latest.log`), 2 bad arguments, 3 the
 /// resource download failed, 4 no renderer (no Vulkan).
@@ -183,6 +215,9 @@ const EXIT_FATAL: i32 = 1;
 const EXIT_ARGS: i32 = 2;
 const EXIT_INSTALL: i32 = 3;
 const EXIT_NO_RENDERER: i32 = 4;
+/// What a shell says when the file is there but cannot be run / is not found (the dynamic loader failed).
+const EXIT_CANNOT_EXEC: i32 = 126;
+const EXIT_LOADER: i32 = 127;
 /// Windows: STATUS_DLL_NOT_FOUND.
 const WIN_DLL_NOT_FOUND: i32 = 0xC000_0135_u32 as i32;
 /// A run that ends in error before this is a start-up failure.
@@ -202,8 +237,67 @@ const VULKAN_HINTS: &[&str] = &[
     "vulkan is not",
 ];
 
+/// What the window library of the client says when there is nowhere to open a window (lower case).
+const DISPLAY_HINTS: &[&str] = &[
+    "neither wayland_display nor",
+    "wayland_socket nor display",
+    "cannot open display",
+    "failed to open display",
+    "xopendisplay failed",
+    "failed to connect to wayland",
+    "failed to connect to the x server",
+    "could not connect to display",
+];
+
+/// The client loads X11 with dlopen and says this (no ld.so message) when one of the libraries is missing.
+const XLIB_HINT: &str = "failed to load one of xlib's shared libraries";
+
+static LOADER_LIBRARY: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"error while loading shared libraries: ([A-Za-z0-9._+\-]{1,64}):").expect("valid pattern"));
+static GLIBC_NEEDED: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"version [`'](GLIBC|GLIBCXX|CXXABI)_([0-9.]{1,12})[`'] not found").expect("valid pattern"));
+static VULKAN_LIBRARY: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(libvulkan\.so[0-9.]{0,8})").expect("valid pattern"));
+
+/// Where a run happened, as far as telling its failures apart goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host {
+    pub linux: bool,
+    pub family: DistroFamily,
+}
+
+impl Host {
+    pub fn current() -> Self {
+        let linux = cfg!(target_os = "linux");
+        let family = if linux { platform::distro_family(&platform::read_os_release()) } else { DistroFamily::Other };
+        Host { linux, family }
+    }
+
+    #[cfg(test)]
+    const WINDOWS: Host = Host { linux: false, family: DistroFamily::Other };
+}
+
+fn distro_word(host: &Host) -> Option<String> {
+    host.linux.then(|| format!("distro={}", host.family.as_str()))
+}
+
+fn no_vulkan(host: &Host, lib: Option<&str>) -> ExitIssue {
+    let mut detail = Vec::new();
+    if host.linux {
+        detail.push(format!("distro={}", host.family.as_str()));
+    }
+    if let Some(lib) = lib {
+        detail.push(format!("lib={lib}"));
+    }
+    NO_VULKAN.with(detail.join(" "))
+}
+
 /// How a run ended. `None` for a clean exit; the caller does not call this for a run the player stopped.
 pub fn classify_exit(code: Option<i32>, secs: u64, tail: &[String]) -> Option<ExitIssue> {
+    classify_exit_on(&Host::current(), code, secs, tail)
+}
+
+pub fn classify_exit_on(host: &Host, code: Option<i32>, secs: u64, tail: &[String]) -> Option<ExitIssue> {
     if code == Some(0) {
         return None;
     }
@@ -211,22 +305,60 @@ pub fn classify_exit(code: Option<i32>, secs: u64, tail: &[String]) -> Option<Ex
         return Some(MISSING_LIBRARY);
     }
     if code == Some(EXIT_NO_RENDERER) {
-        return Some(NO_VULKAN);
+        return Some(no_vulkan(host, None));
     }
-    let lower = tail.iter().map(|l| l.to_ascii_lowercase()).collect::<Vec<_>>().join("\n");
+    let text = tail.join("\n");
+    let lower = text.to_ascii_lowercase();
+    if host.linux {
+        // The dynamic loader speaks before the client does: a too-old glibc, a library that is not there.
+        if let Some(c) = GLIBC_NEEDED.captures(&text) {
+            return Some(GLIBC_TOO_OLD.with(format!("need={}_{}", &c[1], &c[2])));
+        }
+        if let Some(c) = LOADER_LIBRARY.captures(&text) {
+            let lib = &c[1];
+            return Some(if lib.starts_with("libvulkan") { no_vulkan(host, Some(lib)) } else { MISSING_LIBRARY.with([distro_word(host), Some(format!("lib={lib}"))].into_iter().flatten().collect::<Vec<_>>().join(" ")) });
+        }
+        if lower.contains(XLIB_HINT) {
+            return Some(MISSING_LIBRARY.with([distro_word(host), Some("lib=libX11".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" ")));
+        }
+        if DISPLAY_HINTS.iter().any(|h| lower.contains(h)) {
+            return Some(NO_DISPLAY);
+        }
+    }
     if VULKAN_HINTS.iter().any(|h| lower.contains(h)) {
-        return Some(NO_VULKAN);
+        let lib = VULKAN_LIBRARY.captures(&text).map(|c| c[1].to_string());
+        return Some(no_vulkan(host, lib.as_deref()));
     }
     match code {
         Some(EXIT_ARGS) => return Some(BAD_ARGS),
         Some(EXIT_INSTALL) => return Some(ASSETS_FAILED),
         Some(EXIT_FATAL) => return Some(CRASHED),
+        Some(EXIT_CANNOT_EXEC) if host.linux => return Some(NOT_EXECUTABLE),
+        // The loader could not even start the program and said nothing we know.
+        Some(EXIT_LOADER) if host.linux => return Some(MISSING_LIBRARY),
         _ => {}
     }
     if secs < EARLY_SECS {
         return Some(EARLY_EXIT);
     }
     Some(CRASHED)
+}
+
+/// Whether a window can be opened here. Only Linux can be without one.
+pub fn check_display(linux: bool, session: Session) -> Result<()> {
+    if linux && session == Session::None {
+        return Err(Error::rust("rust_no_display", "no graphical session: neither DISPLAY nor WAYLAND_DISPLAY is set"));
+    }
+    Ok(())
+}
+
+/// The safe part of what went wrong when a start failed: `reason=noexec`, kept apart from the paths
+/// and names the full message may carry. `None` when the message has nothing the interface may use.
+pub fn detail_of_error(message: &str) -> Option<String> {
+    let rest = message.split_once(": ")?.1;
+    let tag = rest.strip_prefix("reason=")?;
+    let word: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').take(24).collect();
+    (!word.is_empty()).then(|| format!("reason={word}"))
 }
 
 const TAIL_LINES: usize = 120;
@@ -259,7 +391,7 @@ impl RustGame {
         let tail: Vec<String> = self.tail.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
         let issue = classify_exit(exit.code, exit.playtime_secs, &tail);
         let log_tx = self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let (Some(tx), Some(_)) = (log_tx, issue) {
+        if let (Some(tx), true) = (log_tx, issue.is_some()) {
             // The client's own log says why it stopped; its last lines go to the console, masked.
             for line in latest_log_tail(&self.game_dir, &self.secrets, LOG_TAIL_LINES).await {
                 emit(&tx, LogStream::Launcher, format!("latest.log: {line}"));
@@ -296,6 +428,38 @@ fn secret_looking(name: &str) -> bool {
     ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY", "CREDENTIAL"].iter().any(|w| n.contains(w))
 }
 
+/// The environment of a client: nothing that looks like a secret, and on Linux nothing the launcher's
+/// AppImage leaked (see [`platform::sanitize_env`]).
+fn prepare_env(cmd: &mut tokio::process::Command, exe: &Path) {
+    let vars: Vec<(String, String)> = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    for (name, _) in &vars {
+        if secret_looking(name) {
+            cmd.env_remove(name);
+        }
+    }
+    if cfg!(target_os = "linux") {
+        let plan = platform::sanitize_env(&vars, exe.parent());
+        for name in plan.remove {
+            cmd.env_remove(name);
+        }
+        for (name, value) in plan.set {
+            cmd.env(name, value);
+        }
+    }
+}
+
+/// A program that could not be started, in the codes of the client.
+fn spawn_error(e: &std::io::Error, exe: &Path) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => Error::rust("rust_missing_binary", format!("{} is not there", exe.display())),
+        std::io::ErrorKind::PermissionDenied => Error::rust(
+            "rust_spawn_failed",
+            format!("reason=noexec: {} cannot be run; the folder may be mounted without permission to run programs, or the file lost its execute bit", exe.display()),
+        ),
+        _ => Error::rust("rust_spawn_failed", format!("could not start {}: {e}", exe.display())),
+    }
+}
+
 /// Starts `exe` with `args` and supervises it. Nothing about the account may reach the log: `secrets`
 /// are masked in every line of output.
 pub(crate) async fn spawn(
@@ -315,20 +479,13 @@ pub(crate) async fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(false);
-    for (name, _) in std::env::vars_os().filter_map(|(k, v)| k.into_string().ok().map(|k| (k, v))) {
-        if secret_looking(&name) {
-            cmd.env_remove(&name);
-        }
-    }
+    prepare_env(&mut cmd, exe);
     // After the clean-up above, which would take the token variable away like any other secret.
     for (k, v) in envs {
         cmd.env(k, v);
     }
     no_window(&mut cmd);
-    let child = cmd.spawn().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::rust("rust_missing_binary", format!("{} is not there", exe.display())),
-        _ => Error::rust("rust_spawn_failed", format!("could not start {}: {e}", exe.display())),
-    })?;
+    let child = cmd.spawn().map_err(|e| spawn_error(&e, exe))?;
 
     // Between the process and the console: masks secrets and keeps the last lines for `finish`.
     let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL_LINES)));
@@ -383,6 +540,8 @@ pub(crate) async fn start(
         return Err(Error::rust("rust_not_installed", format!("{} is not installed", client.name)));
     }
     let exe = install::exe_path(paths, client, build)?;
+    // Nowhere to open the window: say so now, not as a crash of the client.
+    check_display(cfg!(target_os = "linux"), platform::current_session())?;
 
     let shared = paths.rust_shared(&client.id);
     let game_dir = paths.game_dir(&inst.id)?;
@@ -450,16 +609,9 @@ async fn run_install_only(exe: &Path, args: &[String], cwd: &Path, control: &Con
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    for (name, _) in std::env::vars_os().filter_map(|(k, v)| k.into_string().ok().map(|k| (k, v))) {
-        if secret_looking(&name) {
-            cmd.env_remove(&name);
-        }
-    }
+    prepare_env(&mut cmd, exe);
     no_window(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::rust("rust_missing_binary", format!("{} is not there", exe.display())),
-        _ => Error::rust("rust_spawn_failed", format!("could not start {}: {e}", exe.display())),
-    })?;
+    let mut child = cmd.spawn().map_err(|e| spawn_error(&e, exe))?;
     let stdout = child.stdout.take().ok_or_else(|| Error::rust("rust_spawn_failed", "no output from the client"))?;
     let stderr = child.stderr.take().ok_or_else(|| Error::rust("rust_spawn_failed", "no output from the client"))?;
     // What the client says when it fails; only the last line is kept.
@@ -642,20 +794,116 @@ mod tests {
 
     #[test]
     fn exits_are_told_apart() {
-        assert_eq!(classify_exit(Some(0), 3600, &[]), None);
-        assert_eq!(classify_exit(Some(WIN_DLL_NOT_FOUND), 1, &[]), Some(MISSING_LIBRARY));
-        assert_eq!(classify_exit(Some(101), 2, &lines(&["INFO start", "ERROR vkCreateInstance failed: VK_ERROR_INCOMPATIBLE_DRIVER"])), Some(NO_VULKAN));
-        assert_eq!(classify_exit(Some(1), 400, &lines(&["Failed to load Vulkan library"])), Some(NO_VULKAN), "Vulkan is told apart however long it ran");
-        assert_eq!(classify_exit(Some(101), 3, &lines(&["panic"])), Some(EARLY_EXIT));
-        assert_eq!(classify_exit(Some(101), 900, &lines(&["panic"])), Some(CRASHED));
-        assert_eq!(classify_exit(None, 900, &[]), Some(CRASHED), "ended by a signal");
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(0), 3600, &[]), None);
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(WIN_DLL_NOT_FOUND), 1, &[]), Some(MISSING_LIBRARY));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(101), 2, &lines(&["INFO start", "ERROR vkCreateInstance failed: VK_ERROR_INCOMPATIBLE_DRIVER"])), Some(NO_VULKAN));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(1), 400, &lines(&["Failed to load Vulkan library"])), Some(NO_VULKAN), "Vulkan is told apart however long it ran");
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(101), 3, &lines(&["panic"])), Some(EARLY_EXIT));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(101), 900, &lines(&["panic"])), Some(CRASHED));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, None, 900, &[]), Some(CRASHED), "ended by a signal");
         // The client's own exit codes.
-        assert_eq!(classify_exit(Some(4), 1, &[]), Some(NO_VULKAN), "no renderer");
-        assert_eq!(classify_exit(Some(4), 900, &[]), Some(NO_VULKAN));
-        assert_eq!(classify_exit(Some(1), 2, &[]), Some(CRASHED), "fatal, whatever the time");
-        assert_eq!(classify_exit(Some(2), 1, &[]).map(|i| i.code), Some("rust_spawn_failed"));
-        assert_eq!(classify_exit(Some(3), 1, &[]).map(|i| i.code), Some("rust_assets_download_failed"));
-        assert_eq!(classify_exit(Some(0), 1, &[]), None, "closing the window is a clean exit");
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(4), 1, &[]), Some(NO_VULKAN), "no renderer");
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(4), 900, &[]), Some(NO_VULKAN));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(1), 2, &[]), Some(CRASHED), "fatal, whatever the time");
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(2), 1, &[]).map(|i| i.code), Some("rust_spawn_failed"));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(3), 1, &[]).map(|i| i.code), Some("rust_assets_download_failed"));
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(0), 1, &[]), None, "closing the window is a clean exit");
+        // Without Linux, a loader line is just text of a crash and nothing is added to the detail.
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(4), 1, &[]).and_then(|i| i.detail), None);
+        assert_eq!(classify_exit_on(&Host::WINDOWS, Some(127), 900, &[]).map(|i| i.code), Some("rust_crashed"));
+    }
+
+    const DEBIAN: Host = Host { linux: true, family: DistroFamily::Debian };
+    const ARCH: Host = Host { linux: true, family: DistroFamily::Arch };
+
+    fn issue(host: &Host, code: Option<i32>, secs: u64, tail: &[&str]) -> (&'static str, Option<String>) {
+        let i = classify_exit_on(host, code, secs, &lines(tail)).expect("an issue");
+        (i.code, i.detail)
+    }
+
+    #[test]
+    fn a_linux_run_that_ends_badly_names_the_distribution_and_the_library() {
+        // The fork's own exit code 4 and the loader that cannot find libvulkan.
+        assert_eq!(issue(&DEBIAN, Some(4), 2, &[]), ("rust_no_vulkan", Some("distro=debian".into())));
+        assert_eq!(issue(&ARCH, Some(4), 900, &[]), ("rust_no_vulkan", Some("distro=arch".into())));
+        assert_eq!(
+            issue(&DEBIAN, Some(127), 0, &["./litoral-rust-client: error while loading shared libraries: libvulkan.so.1: cannot open shared object file: No such file or directory"]),
+            ("rust_no_vulkan", Some("distro=debian lib=libvulkan.so.1".into()))
+        );
+        assert_eq!(
+            issue(&ARCH, Some(101), 3, &["thread 'main' panicked: Failed to load Vulkan library libvulkan.so.1: no such file"]),
+            ("rust_no_vulkan", Some("distro=arch lib=libvulkan.so.1".into()))
+        );
+        assert_eq!(
+            issue(&DEBIAN, Some(1), 5, &["VK_ERROR_INCOMPATIBLE_DRIVER"]),
+            ("rust_no_vulkan", Some("distro=debian".into()))
+        );
+        // Another library: it is named.
+        assert_eq!(
+            issue(&DEBIAN, Some(127), 0, &["./litoral-rust-client: error while loading shared libraries: libasound.so.2: cannot open shared object file: No such file or directory"]),
+            ("rust_missing_library", Some("distro=debian lib=libasound.so.2".into()))
+        );
+        assert_eq!(issue(&DEBIAN, Some(127), 0, &[]), ("rust_missing_library", None), "the loader failed and said nothing");
+        // A glibc that is too old.
+        assert_eq!(
+            issue(&DEBIAN, Some(1), 0, &["./litoral-rust-client: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found (required by ./litoral-rust-client)"]),
+            ("rust_glibc_too_old", Some("need=GLIBC_2.38".into()))
+        );
+        assert_eq!(
+            issue(&DEBIAN, Some(1), 0, &["/lib64/libstdc++.so.6: version `GLIBCXX_3.4.30' not found"]),
+            ("rust_glibc_too_old", Some("need=GLIBCXX_3.4.30".into()))
+        );
+        // X11 libraries loaded by the client itself.
+        assert_eq!(
+            issue(&DEBIAN, Some(1), 1, &["Failed to load one of xlib's shared libraries"]),
+            ("rust_missing_library", Some("distro=debian lib=libX11".into()))
+        );
+        // No window to open.
+        assert_eq!(
+            issue(&DEBIAN, Some(101), 1, &["thread 'main' panicked: neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set."]),
+            ("rust_no_display", None)
+        );
+        assert_eq!(issue(&DEBIAN, Some(1), 1, &["Error: cannot open display: :99"]), ("rust_no_display", None));
+        // The system refused to run it.
+        assert_eq!(issue(&DEBIAN, Some(126), 0, &[]), ("rust_spawn_failed", None));
+        // The rest is as ever.
+        assert_eq!(issue(&DEBIAN, Some(101), 3, &["panic"]), ("rust_early_exit", None));
+        assert_eq!(issue(&DEBIAN, None, 900, &[]), ("rust_crashed", None), "a signal");
+        assert_eq!(issue(&DEBIAN, Some(3), 1, &[]), ("rust_assets_download_failed", None));
+    }
+
+    #[test]
+    fn nothing_odd_from_the_loader_reaches_the_detail() {
+        let hostile = "error while loading shared libraries: lib$(rm -rf):";
+        // Not a name the pattern accepts: no detail built from it.
+        let got = issue(&DEBIAN, Some(1), 900, &[hostile]);
+        assert_eq!(got, ("rust_crashed", None));
+        let long = format!("error while loading shared libraries: {}.so: cannot open", "a".repeat(80));
+        assert_eq!(issue(&DEBIAN, Some(127), 0, &[&long]), ("rust_missing_library", None));
+    }
+
+    #[test]
+    fn a_start_without_a_graphical_session_is_refused_before_the_client_runs() {
+        assert!(check_display(true, Session::None).unwrap_err().is_rust("rust_no_display"));
+        assert!(check_display(true, Session::X11).is_ok() && check_display(true, Session::Wayland).is_ok());
+        assert!(check_display(false, Session::None).is_ok(), "Windows has its own session");
+    }
+
+    #[test]
+    fn only_the_safe_word_of_a_failed_start_reaches_the_interface() {
+        assert_eq!(detail_of_error("rust_spawn_failed: reason=noexec: /home/pedro/x cannot be run").as_deref(), Some("reason=noexec"));
+        assert_eq!(detail_of_error("rust_spawn_failed: could not start /home/pedro/x"), None);
+        assert_eq!(detail_of_error("rust_no_display: no graphical session"), None);
+        assert_eq!(detail_of_error("nothing"), None);
+    }
+
+    #[test]
+    fn a_program_that_exists_but_cannot_run_is_a_noexec_error_with_the_path_apart() {
+        let e = spawn_error(&std::io::Error::from(std::io::ErrorKind::PermissionDenied), Path::new("/data/client"));
+        assert!(e.is_rust("rust_spawn_failed"));
+        assert_eq!(detail_of_error(&e.to_string()).as_deref(), Some("reason=noexec"));
+        let e = spawn_error(&std::io::Error::from(std::io::ErrorKind::NotFound), Path::new("/data/client"));
+        assert!(e.is_rust("rust_missing_binary"));
     }
 
     #[test]

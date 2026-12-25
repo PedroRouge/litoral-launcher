@@ -9,7 +9,7 @@
  *   fail         the catalog request fails (`rust_catalog_unreachable`)
  *   hash         the install ends with `rust_hash_mismatch`
  *   slow         the download takes about 12 s instead of 3 s
- * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `early`, `crashed`, `assets` (game exits) and
+ * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `library-linux`, `early`, `crashed`, `assets`, `glibc`, `display`, `noexec` (game exits; the Linux ones carry `GameExit.detail`) and
  * `binary`, `hash`, `zip`, `spawn` (Play refuses before the game starts).
  * Without a Litoral account (`online` false) a Rust instance refuses to start with `rust_needs_litoral_account`.
  */
@@ -37,14 +37,68 @@ const CLIENT: RustClientInfo = {
   buildUrl: "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v0.2.16-litoral.1/litoral-rust-client-windows-x86_64.zip",
   versions: [
     V("26.3", "native"),
-    V("26.2", "translated"),
-    V("26.1.2", "translated"),
-    V("1.21.11", "untested"),
-    V("1.21.1", "untested"),
-    V("1.20.6", "untested"),
-    V("1.20.1", "translated", {
-      es: "Probada contra un servidor Litoral: el cliente puede desconectarse por un error de traducción de protocolo.",
-      en: "Tested against a Litoral server: the client may drop the connection because of a protocol translation bug.",
+    V("26.4", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.2", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1.2", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1.1", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("1.21.11", "translated"),
+    V("1.21.10", "translated", {
+      es: "Verificada. En una corrida falló una vez al colocar un bloque a los ~5 min; no se repitió.",
+      en: "Verified. In one run a block placement failed once at ~5 min; it did not repeat.",
+    }),
+    V("1.21.9", "untested", {
+      es: "Sin probar: mismo protocolo (773) que 1.21.10, no probada por separado.",
+      en: "Untested: same protocol (773) as 1.21.10, not tested separately.",
+    }),
+    V("1.21.8", "translated"),
+    V("1.21.7", "untested", {
+      es: "Sin probar: mismo protocolo (772) que 1.21.8, no probada por separado.",
+      en: "Untested: same protocol (772) as 1.21.8, not tested separately.",
+    }),
+    V("1.21.6", "translated"),
+    V("1.21.5", "translated"),
+    V("1.21.4", "translated"),
+    V("1.21.3", "translated"),
+    V("1.21.2", "untested", {
+      es: "Sin probar: mismo protocolo (768) que 1.21.3, no probada por separado.",
+      en: "Untested: same protocol (768) as 1.21.3, not tested separately.",
+    }),
+    V("1.21.1", "translated"),
+    V("1.21", "untested", {
+      es: "Sin probar: mismo protocolo (767) que 1.21.1, no probada por separado.",
+      en: "Untested: same protocol (767) as 1.21.1, not tested separately.",
+    }),
+    V("1.20.6", "translated"),
+    V("1.20.5", "untested", {
+      es: "Sin probar: mismo protocolo (766) que 1.20.6, no probada por separado.",
+      en: "Untested: same protocol (766) as 1.20.6, not tested separately.",
+    }),
+    V("1.20.4", "translated"),
+    V("1.20.3", "untested", {
+      es: "Sin probar: mismo protocolo (765) que 1.20.4, no probada por separado.",
+      en: "Untested: same protocol (765) as 1.20.4, not tested separately.",
+    }),
+    V("1.20.2", "translated"),
+    V("1.20.1", "translated"),
+    V("1.20", "untested", {
+      es: "Sin probar: mismo protocolo (763) que 1.20.1, no probada por separado.",
+      en: "Untested: same protocol (763) as 1.20.1, not tested separately.",
     }),
   ],
   notes: {
@@ -135,7 +189,20 @@ export function createMockRust(host: Host) {
     /** The reason of the game exit the mock should report (Rust instances only). */
     exitReason: (): string | undefined => {
       const code = window.sessionStorage.getItem("mockRustExit");
-      return code ? ({ vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", crashed: "rust_crashed", assets: "rust_assets_download_failed" } as Record<string, string>)[code] : undefined;
+      return code ? ({ vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", "library-linux": "rust_missing_library", crashed: "rust_crashed", assets: "rust_assets_download_failed", glibc: "rust_glibc_too_old", display: "rust_no_display", noexec: "rust_spawn_failed" } as Record<string, string>)[code] : undefined;
+    },
+    /** `GameExit.detail` for each failure, as a Linux backend would send it (`sessionStorage.mockRustDistro` picks the family, default debian). */
+    exitDetail: (reason: string): string | undefined => {
+      const linux = !/win/i.test(navigator.platform || "");
+      if (!linux) return reason === "rust_glibc_too_old" ? "need=GLIBC_2.38" : undefined;
+      const distro = window.sessionStorage.getItem("mockRustDistro") || "debian";
+      const lib = window.sessionStorage.getItem("mockRustExit") === "library-linux" ? " lib=libasound.so.2" : "";
+      return ({
+        rust_no_vulkan: `distro=${distro}`,
+        rust_missing_library: lib ? `distro=${distro}${lib}` : undefined,
+        rust_glibc_too_old: "need=GLIBC_2.38",
+        rust_spawn_failed: window.sessionStorage.getItem("mockRustExit") === "noexec" ? "reason=noexec" : undefined,
+      } as Record<string, string | undefined>)[reason];
     },
     /** The error `play` rejects with before launching, when the flag asks for one of the start-up failures. */
     startError: (): string | undefined => {
@@ -156,6 +223,8 @@ export function createMockRust(host: Host) {
       rust_missing_library: ["error: could not load VCRUNTIME140_1.dll (the specified module was not found)"],
       rust_early_exit: ["Reading the client config"],
       rust_assets_download_failed: ["Assets: 12 files could not be downloaded (connection reset)"],
+      rust_glibc_too_old: ["./litoral-rust-client: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found"],
+      rust_no_display: ["neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set."],
       rust_crashed: ["thread 'main' panicked at 'index out of bounds'", "note: run with RUST_BACKTRACE=1"],
     } as Record<string, string[]>)[reason] ?? [],
     reset: (): void => {

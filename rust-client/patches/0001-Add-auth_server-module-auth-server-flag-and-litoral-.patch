@@ -1,7 +1,7 @@
 From 435d2e9e54b1a9474aa62f97fae94cd2dbd362cb Mon Sep 17 00:00:00 2001
 From: Litoral Labs <dev@litoral.invalid>
 Date: Thu, 24 Dec 2026 12:45:21 -0300
-Subject: [PATCH 1/9] Add auth_server module, --auth-server flag and
+Subject: [PATCH 01/10] Add auth_server module, --auth-server flag and
  litoral-only feature
 
 ---

@@ -28,7 +28,7 @@ pub const RELEASES_REPO: &str = "PedroRouge/litoral-launcher";
 pub const RELEASE_TAG_PREFIX: &str = "rust-client-v";
 /// Where the published catalog is read from (best effort: offline or missing, the built-in one is used).
 pub const DEFAULT_REMOTE: &str =
-    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/main/crates/launcher-core/src/rust_client/catalog.json";
+    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json";
 
 /// Files may only come from a client release of the launcher's own repository: fixed host, fixed repository,
 /// a tag that starts with `rust-client-v`, and exactly `<tag>/<file>` after that. One entry per allowed place.
@@ -587,6 +587,61 @@ mod tests {
         }
     }
 
+    const LINUX_URL: &str = "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/litoral-rust-client-linux-x86_64.zip";
+    const LINUX_HASH: &str = "11aa33e8127cec15b41c4f1a3e881bf1e1e83b4c2fcff1a8f14325c7ba0efb17";
+
+    fn both_platforms() -> serde_json::Value {
+        let mut v = catalog_json(GOOD_URL, HASH, "v1");
+        v["clients"][0]["builds"] = serde_json::json!([
+            { "os": "windows", "arch": "x86_64", "url": GOOD_URL, "sha256": HASH, "size": 1000, "exe": "litoral-rust-client/litoral-rust-client.exe" },
+            { "os": "linux", "arch": "x86_64", "url": LINUX_URL, "sha256": LINUX_HASH, "size": 2000, "exe": "litoral-rust-client/litoral-rust-client" }
+        ]);
+        v
+    }
+
+    #[test]
+    fn a_release_with_a_build_for_each_system_keeps_both_and_each_system_takes_its_own() {
+        let (c, issues) = parse(both_platforms().to_string().as_bytes(), &release()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        let client = &c.clients[0];
+        assert_eq!(client.builds.len(), 2);
+        let win = super::super::install::pick_build(client, "windows", "x86_64").unwrap();
+        let lin = super::super::install::pick_build(client, "linux", "x86_64").unwrap();
+        assert_eq!((win.sha256.as_str(), win.exe.as_str()), (HASH, "litoral-rust-client/litoral-rust-client.exe"));
+        assert_eq!((lin.sha256.as_str(), lin.exe.as_str(), lin.size), (LINUX_HASH, "litoral-rust-client/litoral-rust-client", 2000));
+        for (os, arch) in [("linux", "aarch64"), ("macos", "aarch64"), ("windows", "aarch64")] {
+            assert!(super::super::install::pick_build(client, os, arch).is_none(), "{os} {arch}");
+        }
+    }
+
+    #[test]
+    fn a_linux_build_is_checked_like_the_windows_one() {
+        let bad = |field: &str, value: serde_json::Value| {
+            let mut v = both_platforms();
+            v["clients"][0]["builds"][1][field] = value;
+            let (c, issues) = parse(v.to_string().as_bytes(), &release()).unwrap();
+            (c.clients[0].builds.len(), issues)
+        };
+        for (field, value) in [
+            ("sha256", serde_json::json!("nothex")),
+            ("exe", serde_json::json!("../litoral-rust-client")),
+            ("exe", serde_json::json!("/usr/bin/litoral-rust-client")),
+            ("url", serde_json::json!("https://evil.example/litoral-rust-client-linux.zip")),
+            ("url", serde_json::json!("http://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/c.zip")),
+            ("size", serde_json::json!(0)),
+            ("arch", serde_json::json!("aarch64")),
+        ] {
+            let (n, issues) = bad(field, value.clone());
+            assert_eq!(n, 1, "{field}={value}: only the Windows build is left");
+            assert!(issues.iter().any(|i| i.contains("linux")), "{field}={value}: {issues:?}");
+        }
+        // Two Linux files: the first one wins.
+        let mut v = both_platforms();
+        let dup = v["clients"][0]["builds"][1].clone();
+        v["clients"][0]["builds"].as_array_mut().unwrap().push(dup);
+        assert_eq!(parse(v.to_string().as_bytes(), &release()).unwrap().0.clients[0].builds.len(), 2);
+    }
+
     #[test]
     fn the_embedded_catalog_is_valid_and_its_address_matches_its_tag() {
         let e = embedded(&release()).expect("embedded");
@@ -602,9 +657,33 @@ mod tests {
             assert!(b.url.starts_with(&format!("https://github.com/{RELEASES_REPO}/releases/download/{RELEASE_TAG_PREFIX}")));
             assert_eq!(b.sha256.len(), 64);
             assert!(b.size > 1_000_000 && b.size < MAX_ARTIFACT_BYTES, "size {}", b.size);
-            assert_eq!(b.exe, "litoral-rust-client/litoral-rust-client.exe");
+            let want = if b.os == "linux" { "litoral-rust-client/litoral-rust-client" } else { "litoral-rust-client/litoral-rust-client.exe" };
+            assert_eq!(b.exe, want, "{} build", b.os);
         }
         assert!(!client.builds.is_empty(), "the beta ships with its Windows build");
+    }
+
+    #[test]
+    fn the_embedded_versions_are_split_by_what_was_actually_tested() {
+        let e = embedded(&release()).expect("embedded");
+        let vs = &e.catalog.clients[0].versions;
+        let of = |s: Support| -> Vec<&str> { vs.iter().filter(|v| v.support == s).map(|v| v.mc.as_str()).collect() };
+        assert_eq!(of(Support::Native), ["26.3"]);
+        let mut translated = of(Support::Translated);
+        translated.sort();
+        let mut want = vec!["1.21.11", "1.21.10", "1.21.8", "1.21.6", "1.21.5", "1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.2", "1.20.1"];
+        want.sort();
+        assert_eq!(translated, want);
+        for mc in ["26.4", "26.2", "26.1.2", "1.21.9", "1.21.7", "1.21.2", "1.21", "1.20.5", "1.20.3", "1.20"] {
+            assert!(of(Support::Untested).contains(&mc), "{mc} stays untested");
+        }
+        // An untested version always says why, in both languages; the one flaky verified version says so too.
+        for v in vs.iter().filter(|v| v.support == Support::Untested || v.mc == "1.21.10") {
+            let c = v.caveat.as_ref().unwrap_or_else(|| panic!("{} needs a caveat", v.mc));
+            assert!(!c.es.is_empty() && !c.en.is_empty(), "{}", v.mc);
+        }
+        let mut seen = std::collections::HashSet::new();
+        assert!(vs.iter().all(|v| seen.insert(v.mc.as_str())), "no duplicated version");
     }
 
     #[test]

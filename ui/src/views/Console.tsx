@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HelpDialog } from "../components/cf/HelpPanel";
+import { ReportDialog } from "../components/report/ReportDialog";
 import { Button, Segmented } from "../components/glass/Glass";
 import { CopyIcon, TrashIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
 import { formatClock } from "../lib/format";
+import type { ReportScope } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
 type Filter = "all" | "warn" | "error";
@@ -28,8 +30,11 @@ function legacyCopy(text: string): boolean {
 export function ConsoleView() {
   const { logs, clearLogs, launch, selected, instances } = useLauncher();
   const [helping, setHelping] = useState(false);
+  const [reporting, setReporting] = useState(false);
   // The instance that is running, or the one chosen on Play.
   const subject = launch.phase === "idle" ? selected : instances.find((i) => i.id === launch.instanceId) ?? selected;
+  const subjectId = subject?.id ?? null;
+  const reportScope = useMemo<ReportScope>(() => (subjectId ? { kind: "instance", id: subjectId } : { kind: "launcher" }), [subjectId]);
   const { language } = useLanguage();
   const [filter, setFilter] = useState<Filter>("all");
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
@@ -79,6 +84,7 @@ export function ConsoleView() {
             ]}
           />
           <Button onClick={() => setHelping(true)} disabled={!subject}>{tx(language, "Diagnosis", "Diagnóstico")}</Button>
+          <Button onClick={() => setReporting(true)}>{tx(language, "Send log", "Enviar registro")}</Button>
           <Button data-copy={copied ?? undefined} onClick={() => void copy()} disabled={shown.length === 0}>
             <CopyIcon width={16} height={16} /> <span role="status">{copied === "ok" ? tx(language, "Copied", "Copiado") : copied === "fail" ? tx(language, "Copy failed", "No se pudo copiar") : tx(language, "Copy", "Copiar")}</span>
           </Button>
@@ -87,6 +93,7 @@ export function ConsoleView() {
           </Button>
         </div>
       </header>
+      {reporting && <ReportDialog scope={reportScope} onClose={() => setReporting(false)} />}
       {helping && subject && <HelpDialog target={{ kind: "instance", id: subject.id, name: subject.name }} onClose={() => setHelping(false)} />}
 
       <div

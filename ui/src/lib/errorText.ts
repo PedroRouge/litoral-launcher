@@ -1,6 +1,42 @@
 /** Stable backend codes in the player's language. Anything else keeps the server's own text. */
 
-type Text = (detail: string) => [en: string, es: string];
+type Text = (detail: string, windows: boolean) => [en: string, es: string];
+
+/** The WebView says which system the launcher runs on. */
+const isWindows = (): boolean => typeof navigator !== "undefined" && /win/i.test(navigator.platform || "");
+
+/** `distro=debian lib=x` -> `field(d, "lib")` = "x"; "" when it is not there. */
+const field = (detail: string, key: string): string => new RegExp(`(?:^|\\s)${key}=(\\S+)`).exec(detail)?.[1] ?? "";
+
+/** Command that installs the Vulkan loader and the drivers of Mesa, by family of distribution. */
+export const VULKAN_COMMAND: Record<string, string> = {
+  debian: "sudo apt install libvulkan1 mesa-vulkan-drivers",
+  fedora: "sudo dnf install vulkan-loader mesa-vulkan-drivers",
+  suse: "sudo zypper install libvulkan1 libvulkan_radeon libvulkan_intel",
+  arch: "sudo pacman -S vulkan-icd-loader vulkan-radeon vulkan-intel",
+};
+
+/** Package that holds a library the client needs, by family: [debian, fedora, suse, arch]. */
+const LIB_PACKAGE: Record<string, [string, string, string, string]> = {
+  "libasound.so.2": ["libasound2", "alsa-lib", "libasound2", "alsa-lib"],
+  "libxkbcommon.so.0": ["libxkbcommon0", "libxkbcommon", "libxkbcommon0", "libxkbcommon"],
+  "libudev.so.1": ["libudev1", "systemd-libs", "libudev1", "systemd-libs"],
+  "libdbus-1.so.3": ["libdbus-1-3", "dbus-libs", "libdbus-1-3", "dbus"],
+  libX11: ["libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0", "libX11 libXcursor libXi libXrandr libxkbcommon-x11", "libX11-6 libXcursor1 libXi6 libXrandr2 libxkbcommon-x11-0", "libx11 libxcursor libxi libxrandr libxkbcommon-x11"],
+};
+const INSTALL: Record<string, [string, number]> = {
+  debian: ["sudo apt install", 0],
+  fedora: ["sudo dnf install", 1],
+  suse: ["sudo zypper install", 2],
+  arch: ["sudo pacman -S", 3],
+};
+
+/** `sudo apt install libasound2` for a library of the client on that distribution, or "" when it is not known. */
+export function libraryCommand(lib: string, family: string): string {
+  const pkg = LIB_PACKAGE[lib];
+  const how = INSTALL[family];
+  return pkg && how ? `${how[0]} ${pkg[how[1]]}` : "";
+}
 
 const COPY: Record<string, Text> = {
   experimental_build: () => [
@@ -57,17 +93,65 @@ const COPY: Record<string, Text> = {
   rust_zip_unsafe: () => ["The downloaded file has an unsafe layout and was discarded.", "El archivo descargado tiene una estructura insegura y se descartó."],
   rust_download_too_large: () => ["The download is bigger than expected and was stopped.", "La descarga es más grande de lo esperado y se detuvo."],
   rust_missing_binary: () => ["The Rust client program is missing. Reinstall it (an antivirus may have removed it).", "Falta el programa del cliente Rust. Reinstalalo (puede que un antivirus lo haya quitado)."],
-  rust_spawn_failed: () => ["The Rust client could not start.", "El cliente Rust no pudo iniciarse."],
+  rust_spawn_failed: (d, win) =>
+    field(d, "reason") === "noexec" || d.startsWith("reason=noexec")
+      ? win ? ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec) or the file lost its execute permission. Reinstall the client, or move the launcher data to another drive.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec) o el archivo perdió el permiso de ejecución. Reinstalá el cliente, o mové los datos del launcher a otro disco."] : ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec). Move the launcher data to a folder on a drive without noexec, or remount it with: sudo mount -o remount,exec <mount point>.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec). Mové los datos del launcher a una carpeta de un disco sin noexec, o volvé a montarlo con: sudo mount -o remount,exec <punto de montaje>."]
+      : ["The Rust client could not start.", "El cliente Rust no pudo iniciarse."],
   rust_auth_server_invalid: () => ["The account server of your Litoral account is not safe to use with the Rust client.", "El servidor de tu cuenta Litoral no es seguro para usar con el cliente Rust."],
   rust_account_invalid: () => ["Your Litoral session has an invalid value. Sign out and in again.", "Tu sesión Litoral tiene un valor inválido. Cerrá sesión y volvé a entrar."],
-  rust_no_vulkan: () => ["Your graphics card or its driver does not offer Vulkan, which the Rust client needs. Update the graphics driver and try again.", "Tu placa de video o su driver no ofrece Vulkan, que el cliente Rust necesita. Actualizá el driver de video y probá de nuevo."],
-  rust_missing_library: () => ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."],
+  rust_no_vulkan: (d) => {
+    const cmd = VULKAN_COMMAND[field(d, "distro")];
+    if (!cmd) return ["Your graphics card or its driver does not offer Vulkan, which the Rust client needs. Update the graphics driver and try again.", "Tu placa de video o su driver no ofrece Vulkan, que el cliente Rust necesita. Actualizá el driver de video y probá de nuevo."];
+    return [
+      `Vulkan is missing or not working, and the Rust client needs it. Install the loader and a driver: ${cmd} (NVIDIA: the proprietary driver of your distribution). Check it with: vulkaninfo --summary`,
+      `Falta Vulkan o no funciona, y el cliente Rust lo necesita. Instalá el loader y un driver: ${cmd} (NVIDIA: el driver propietario de tu distribución). Comprobalo con: vulkaninfo --summary`,
+    ];
+  },
+  rust_missing_library: (d, win) => {
+    const lib = field(d, "lib");
+    if (!lib) return win
+      ? ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."]
+      : ["The Rust client could not load a library it needs. Install the missing package with your distribution's package manager (see the help for the list of libraries).", "El cliente Rust no pudo cargar una librería que necesita. Instalá el paquete que falta con el gestor de paquetes de tu distribución (mirá la ayuda para la lista de librerías)."];
+    const cmd = libraryCommand(lib, field(d, "distro"));
+    return [
+      `The Rust client needs the library ${lib} and your system does not have it.${cmd ? ` Install it: ${cmd}` : " Install the package that provides it."}`,
+      `El cliente Rust necesita la librería ${lib} y tu sistema no la tiene.${cmd ? ` Instalala: ${cmd}` : " Instalá el paquete que la incluye."}`,
+    ];
+  },
+  rust_glibc_too_old: () => [
+    "Your Linux is too old for the Rust client, which needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or Fedora 36 or newer have it). Update your distribution.",
+    "Tu Linux es demasiado viejo para el cliente Rust, que necesita glibc 2.35 o más nueva (la tienen Ubuntu 22.04, Debian 12 o Fedora 36 en adelante). Actualizá tu distribución.",
+  ],
+  rust_no_display: () => ["There is no graphical session (neither X11 nor Wayland) to open the game window in. Start the launcher from your desktop, not from a text console or SSH.", "No hay una sesión gráfica (ni X11 ni Wayland) donde abrir la ventana del juego. Iniciá el launcher desde tu escritorio, no desde una consola de texto ni por SSH."],
+  report_consent_required: () => ["Tick the box that says you agree to send the report.", "Marcá la casilla que dice que aceptás enviar el reporte."],
+  report_draft_expired: () => ["The preview is too old. Open it again to review it.", "La vista previa venció. Abrila de nuevo para revisarla."],
+  report_too_large: () => ["The report is too big. Untick a section or shorten the comment.", "El reporte es muy grande. Destildá alguna sección o acortá el comentario."],
+  report_unsafe: () => ["We found something that looks like sensitive data, so nothing is sent. Copy the log and review it yourself.", "Detectamos algo que parece un dato sensible; no se envía. Copiá el registro y revisalo."],
+  report_offline: () => ["No connection to the report server. Copy the log, save it to a file, or try again.", "Sin conexión con el servidor de reportes. Copiá el registro, guardalo en un archivo o reintentá."],
+  report_rate_limited: (d) => {
+    const secs = Number(field(d, "retry_after")) || 0;
+    const mins = Math.ceil(secs / 60);
+    return [
+      `You already sent several reports. Try again ${mins > 0 ? `in about ${mins} min` : "later"}.`,
+      `Ya enviaste varios reportes. Probá de nuevo ${mins > 0 ? `en unos ${mins} min` : "más tarde"}.`,
+    ];
+  },
+  report_disabled: () => ["Reports are turned off right now.", "Los reportes están desactivados por ahora."],
+  report_server_error: () => ["The report server had a problem. Try again later or copy the log.", "El servidor de reportes tuvo un problema. Probá más tarde o copiá el registro."],
   rust_early_exit: () => ["The Rust client closed right after starting. Open the Console to see why.", "El cliente Rust se cerró apenas arrancó. Abrí la Consola para ver el motivo."],
   rust_crashed: () => ["The Rust client stopped with an error. Open the Console to see why.", "El cliente Rust se detuvo con un error. Abrí la Consola para ver el motivo."],
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };
 
-export function codeText(code: string, detail: string, es: boolean): string | null {
+export function codeText(code: string, detail: string, es: boolean, windows: boolean = isWindows()): string | null {
   const found = COPY[code];
-  return found ? found(detail)[es ? 1 : 0] : null;
+  return found ? found(detail, windows)[es ? 1 : 0] : null;
+}
+
+/** The shell command that fixes a Rust exit on Linux (`sudo apt install ...`), or "" when there is none to offer. */
+export function exitCommand(code: string | null | undefined, detail: string | null | undefined): string {
+  const d = detail ?? "";
+  if (code === "rust_no_vulkan") return VULKAN_COMMAND[field(d, "distro")] ?? "";
+  if (code === "rust_missing_library") return libraryCommand(field(d, "lib"), field(d, "distro"));
+  return "";
 }

@@ -29,8 +29,10 @@ export function DownloadStatus({ title }: { title?: string }) {
 }
 
 /** Pause / resume and cancel (with a second click to confirm) for the running download. */
-export function DownloadControls({ what = "download" }: { what?: "download" | "import" }) {
+export function DownloadControls({ what: given }: { what?: "download" | "import" }) {
   const { job, paused, togglePause, cancelJob } = useLauncher();
+  // A background import (Downloads window, other screens) says "import" too, not only the import dialog.
+  const what = given ?? (job?.kind === "import" ? "import" : "download");
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   // The job id the player asked to cancel, so the confirmation never carries over to the next download.

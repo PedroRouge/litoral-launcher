@@ -210,3 +210,26 @@ jobs:
         run: |
           docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/scripts:/scripts:ro" "${{ matrix.image }}" \
             bash -c '${{ matrix.prepare }} ${{ matrix.run }}'
+
+  # The release machinery of the Rust client: workflows, catalog scripts and shell scripts are checked on every
+  # pull request, so a typo cannot wait for the day of a release to show up.
+  rust-client-scripts:
+    name: Rust client scripts and workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax of the node scripts
+        run: |
+          for f in scripts/*.mjs scripts/lib/*.mjs scripts/test/*.mjs; do node --check "$f"; done
+      - name: Tests of the catalog scripts
+        run: node --test scripts/test/*.test.mjs
+      - name: The embedded catalog is well formed (platform presence is checked at release time)
+        run: node scripts/rust-catalog-check.mjs --no-require
+      - name: shellcheck (rust-client and scripts, shell)
+        run: |
+          shellcheck --severity=warning rust-client/*.sh scripts/*.sh
+      - name: actionlint (all workflows)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
