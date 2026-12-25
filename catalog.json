@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "updated": "2026-12-24",
+  "clients": [
+    {
+      "id": "litoral-rust-client",
+      "name": "Litoral Rust Client",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://github.com/PedroRouge/litoral-launcher",
+      "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.1/rust-client",
+      "basedOn": "Pomme (PommeMC/Client)",
+      "tag": "v0.2.16-litoral.1",
+      "stability": "experimental",
+      "needsLitoralAccount": true,
+      "builds": [
+        {
+          "os": "windows",
+          "arch": "x86_64",
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.1/litoral-rust-client-0.2.16-litoral.1-windows-x64.zip",
+          "sha256": "c826dfe88cb59da6d3e65daa7d50406453150b00063f5d4ca130366576b80603",
+          "size": 34511074,
+          "exe": "litoral-rust-client/litoral-rust-client.exe"
+        }
+      ],
+      "versions": [
+        { "mc": "26.3", "support": "native" },
+        {
+          "mc": "26.4",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: no hubo servidor de prueba para esta versión.",
+            "en": "Untested: no test server was available for this version."
+          }
+        },
+        {
+          "mc": "26.2",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: no hubo servidor de prueba para esta versión.",
+            "en": "Untested: no test server was available for this version."
+          }
+        },
+        {
+          "mc": "26.1.2",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: no hubo servidor de prueba para esta versión.",
+            "en": "Untested: no test server was available for this version."
+          }
+        },
+        {
+          "mc": "26.1.1",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: no hubo servidor de prueba para esta versión.",
+            "en": "Untested: no test server was available for this version."
+          }
+        },
+        {
+          "mc": "26.1",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: no hubo servidor de prueba para esta versión.",
+            "en": "Untested: no test server was available for this version."
+          }
+        },
+        { "mc": "1.21.11", "support": "translated" },
+        {
+          "mc": "1.21.10",
+          "support": "translated",
+          "caveat": {
+            "es": "Verificada. En una corrida falló una vez al colocar un bloque a los ~5 min; no se repitió.",
+            "en": "Verified. In one run a block placement failed once at ~5 min; it did not repeat."
+          }
+        },
+        {
+          "mc": "1.21.9",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (773) que 1.21.10, no probada por separado.",
+            "en": "Untested: same protocol (773) as 1.21.10, not tested separately."
+          }
+        },
+        { "mc": "1.21.8", "support": "translated" },
+        {
+          "mc": "1.21.7",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (772) que 1.21.8, no probada por separado.",
+            "en": "Untested: same protocol (772) as 1.21.8, not tested separately."
+          }
+        },
+        { "mc": "1.21.6", "support": "translated" },
+        { "mc": "1.21.5", "support": "translated" },
+        { "mc": "1.21.4", "support": "translated" },
+        { "mc": "1.21.3", "support": "translated" },
+        {
+          "mc": "1.21.2",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (768) que 1.21.3, no probada por separado.",
+            "en": "Untested: same protocol (768) as 1.21.3, not tested separately."
+          }
+        },
+        { "mc": "1.21.1", "support": "translated" },
+        {
+          "mc": "1.21",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (767) que 1.21.1, no probada por separado.",
+            "en": "Untested: same protocol (767) as 1.21.1, not tested separately."
+          }
+        },
+        { "mc": "1.20.6", "support": "translated" },
+        {
+          "mc": "1.20.5",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (766) que 1.20.6, no probada por separado.",
+            "en": "Untested: same protocol (766) as 1.20.6, not tested separately."
+          }
+        },
+        { "mc": "1.20.4", "support": "translated" },
+        {
+          "mc": "1.20.3",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (765) que 1.20.4, no probada por separado.",
+            "en": "Untested: same protocol (765) as 1.20.4, not tested separately."
+          }
+        },
+        { "mc": "1.20.2", "support": "translated" },
+        { "mc": "1.20.1", "support": "translated" },
+        {
+          "mc": "1.20",
+          "support": "untested",
+          "caveat": {
+            "es": "Sin probar: mismo protocolo (763) que 1.20.1, no probada por separado.",
+            "en": "Untested: same protocol (763) as 1.20.1, not tested separately."
+          }
+        }
+      ],
+      "notes": {
+        "es": "Experimental. Cliente de Minecraft reescrito en Rust, basado en Pomme (GPL-3.0). Sin mods. Solo servidores Litoral y partidas LAN.",
+        "en": "Experimental. Minecraft client rewritten in Rust, based on Pomme (GPL-3.0). No mods. Litoral servers and LAN games only."
+      }
+    }
+  ]
+}
