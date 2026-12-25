@@ -332,7 +332,18 @@ const reportesView = () => {
     const s = p.toString();
     return `/v1/admin/reports${s ? `?${s}` : ""}`;
   };
-  return loader(() => api("GET", query()), ({ reports, facets }, reload) => {
+  // A search that the server refuses (bad code) must not take the whole view down: it shows next to the box.
+  let searchError = "";
+  let attempted = "";
+  const load = async () => {
+    try { const data = await api("GET", query()); if (!attempted) searchError = ""; return data; }
+    catch (ex) {
+      if (!f.q) throw ex;
+      searchError = ex.message; attempted = f.q; f.q = "";
+      return api("GET", query());
+    }
+  };
+  return loader(load, ({ reports, facets }, reload) => {
     const list = h("ul", { class: "rows" });
     let last = 0;
     const more = btn("Ver anteriores", () => run(more, async () => { const next = await api("GET", query({ before: last })); add(next.reports); }));
@@ -341,8 +352,14 @@ const reportesView = () => {
       last = items.at(-1)?.id ?? last;
       more.hidden = items.length < 50;
     };
+    // Chips, not bullets: the active filter is pressed (lime) and a second tap lifts it.
     const facet = (title, pairs, key) => h("div", {}, h("b", { class: "small" }, title),
-      pairs.length ? h("ul", { class: "plain" }, pairs.map(([k, n]) => h("li", { class: "small" }, key && k ? btn(`${k} · ${n}`, () => { f[key] = k; reload(); }, "btn btn-ghost") : `${k || "sin dato"} · ${n}`))) : muted("Sin datos"));
+      pairs.length ? h("div", { class: "row", role: "group", "aria-label": title }, pairs.map(([k, n]) => {
+        const label = `${k || "sin dato"} · ${n}`;
+        if (!key || !k) return badge(label);
+        const on = f[key] === k;
+        return h("button", { type: "button", class: `btn ${on ? "btn-lime" : "btn-ghost"}`, "aria-pressed": on ? "true" : "false", onclick: () => { f[key] = on ? "" : k; attempted = ""; reload(); } }, label);
+      })) : muted("Sin datos"));
     // The text of a report is written by strangers: it only ever goes in through textContent (h appends text nodes).
     const detail = (r, box, refresh) => run(null, async () => {
       const d = await api("GET", `/v1/admin/reports/${r.id}`);
@@ -370,15 +387,22 @@ const reportesView = () => {
     };
     const status = h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { f.status = e.currentTarget.value; reload(); } },
       h("option", { value: "" }, "Todos los estados"), Object.entries(REPORT_STATUS).map(([v, l]) => h("option", { value: v, selected: f.status === v }, l)));
-    const code = h("input", { type: "search", placeholder: "Buscar por código (LR-…)", "aria-label": "Buscar por código", value: f.q, maxlength: 11 });
-    const filtered = f.status || f.reason || f.os || f.q;
-    const filters = h("form", { class: "row fields", onsubmit: (e) => { e.preventDefault(); f.q = code.value.trim(); reload(); } }, status, code, h("button", { type: "submit" }, "Buscar"),
-      filtered ? btn("Quitar filtros", () => { Object.assign(f, { status: "", reason: "", os: "", q: "" }); reload(); }, "btn btn-ghost") : null);
+    const code = h("input", { type: "search", placeholder: "Buscar por código (LR-…)", "aria-label": "Buscar por código", value: attempted || f.q, maxlength: 11, "aria-describedby": "report-q-err" });
+    const errEl = h("p", { class: "err small", id: "report-q-err", role: "alert", hidden: !searchError }, searchError);
+    const filtered = f.status || f.reason || f.os || f.q || attempted;
+    const filters = h("form", { class: "row fields", onsubmit: (e) => {
+      e.preventDefault();
+      const q = code.value.trim().toUpperCase();
+      // Same alphabet as the server (Crockford: no I, L, O, U): refuse a malformed code here, with no request.
+      if (q && !/^LR-[0-9A-HJKMNP-TV-Z]{8}$/.test(q)) { errEl.textContent = "El código tiene la forma LR- y 8 letras o números (sin I, L, O ni U)."; errEl.hidden = false; code.setAttribute("aria-invalid", "true"); code.focus(); return; }
+      attempted = ""; searchError = ""; f.q = q; reload();
+    } }, status, code, h("button", { type: "submit" }, "Buscar"),
+      filtered ? btn("Quitar filtros", () => { Object.assign(f, { status: "", reason: "", os: "", q: "" }); attempted = ""; searchError = ""; reload(); }, "btn btn-ghost") : null);
     add(reports);
     return [
-      card("Últimos 7 días", h("div", { class: "row fields" }, facet("Motivo", facets.reason, "reason"), facet("Sistema", facets.os, "os")), h("div", { class: "row fields" }, facet("Versión del launcher", facets.launcherVersion, null)),
+      card("Últimos 7 días", h("div", { class: "stack" }, facet("Motivo", facets.reason, "reason"), facet("Sistema", facets.os, "os"), facet("Versión del launcher", facets.launcherVersion, null)),
         muted("Tocá un motivo o un sistema para filtrar. Los reportes se borran a los 30 días.")),
-      card("Reportes", filters, reports.length ? list : empty(filtered ? "Nada coincide" : "Sin reportes", filtered ? "Probá con otros filtros." : "Aparecen cuando alguien usa «Enviar registro» en el launcher."), h("div", { class: "row" }, more)),
+      card("Reportes", filters, errEl, reports.length ? list : empty(filtered ? "Nada coincide" : "Sin reportes", filtered ? "Probá con otros filtros." : "Aparecen cuando alguien usa «Enviar registro» en el launcher."), h("div", { class: "row" }, more)),
     ];
   });
 };
@@ -387,6 +411,6 @@ const VIEWS = { usuarios: usersView, registro: registroView, aviso: avisoView, n
 
 export function adminPanel(deps, section) {
   ({ h, api, toast, me } = deps);
-  const nav = h("nav", { class: "sub-nav", "aria-label": "Administración" }, SECTIONS.map(([k, l]) => h("a", { href: `#/cuenta/admin/${k}`, "aria-current": k === section ? "page" : false }, l)));
+  const nav = h("nav", { class: "sub-nav", "aria-label": "Administración" }, SECTIONS.map(([k, l]) => h("a", { href: `#/cuenta/admin/${k}`, "aria-current": k === section ? "page" : false, onclick: () => document.getElementById("toast")?.classList.remove("show") }, l)));
   return h("div", { class: "stack wide" }, nav, VIEWS[section]());
 }

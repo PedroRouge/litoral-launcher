@@ -2,8 +2,9 @@
  * Stand-in for the "Send log" commands, so the dialog can be reviewed without the Rust side.
  *
  * `sessionStorage.mockReport` picks what sending does: `ok` (default), `offline`, `rate`, `big`,
- * `secret`. Same codes and shapes as the real backend (see `types.ts`).
+ * `secret`, `off`, `consent`, `expired` (once), `server`. Same codes and shapes as the real backend (see `types.ts`).
  */
+import { scrub } from "./mockScrub.ts";
 import type { ReportPreview, ReportPreviewArgs, ReportReceipt, ReportSection, ReportSectionName, ReportSendArgs } from "./types";
 
 const MAX_BYTES = 64 * 1024;
@@ -12,6 +13,8 @@ const TTL_MS = 10 * 60 * 1000;
 
 export interface MockReportHost {
   delay: (ms: number) => Promise<void>;
+  /** Names that must never reach the report (account, instances). */
+  names?: () => string[];
 }
 
 const flag = (): string => (typeof window === "undefined" ? "" : window.sessionStorage.getItem("mockReport") ?? "").trim();
@@ -76,6 +79,14 @@ export function createMockReport(host: MockReportHost) {
           section("game_log", "Registro del juego", "Game log", (args.lines && args.lines.length ? args.lines : ["wgpu: no suitable Vulkan adapter found", "Error: this device does not support Vulkan"]).join("\n")),
         );
       }
+      // The same cleaning as the real backend, and the counter counts what really changed.
+      let redactions = 0;
+      for (let i = 0; i < sections.length; i++) {
+        const s = sections[i]!;
+        const clean = scrub(s.text, host.names?.() ?? []);
+        redactions += clean.count;
+        sections[i] = section(s.name, s.label.es, s.label.en, clean.text);
+      }
       const totalBytes = sections.reduce((n, s) => n + s.bytes, 0);
       const id = `mock-draft-${++counter}`;
       const out: ReportPreview = {
@@ -98,7 +109,7 @@ export function createMockReport(host: MockReportHost) {
         sections,
         totalBytes: flag() === "big" ? MAX_BYTES - 200 : totalBytes,
         maxBytes: MAX_BYTES,
-        redactions: 4,
+        redactions,
       };
       drafts.set(id, { preview: out, expiresAt: out.expiresAt });
       return out;
@@ -123,6 +134,13 @@ export function createMockReport(host: MockReportHost) {
         case "big": throw new Error("report_too_large: the report is over the limit");
         case "secret": throw new Error("report_unsafe: something that looks like a secret is still in the report");
         case "off": throw new Error("report_disabled: reports are turned off right now");
+        case "consent": throw new Error("report_consent_required: the player has not agreed to send the report");
+        case "server": throw new Error("report_server_error: the report server answered with an error");
+        case "expired": {
+          window.sessionStorage.removeItem("mockReport");
+          drafts.delete(args.draftId);
+          throw new Error("report_draft_expired: the preview is too old; build it again");
+        }
       }
       drafts.delete(args.draftId);
       const code = `LR-${(0x4e5a30 + counter * 977).toString(32).toUpperCase().padStart(8, "0").slice(-8)}`;

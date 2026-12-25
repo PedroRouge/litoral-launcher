@@ -2,12 +2,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { copyText } from "../../lib/clipboard";
 import { codeText } from "../../lib/errorText";
-import { formatBytes } from "../../lib/format";
 import { useInlineConfirm } from "../../lib/inlineConfirm";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import {
-  CONTACT_EMAIL, MAX_COMMENT, NEAR_LIMIT, PRIVACY_URL, clock, defaultInclude, hasComment, isReportCode, optionalSections, retryAfter, sendBlock, sendBytes,
+  CONTACT_EMAIL, MAX_COMMENT, eraseFailText, fmtBytes, NEAR_LIMIT, PRIVACY_URL, clock, defaultInclude, hasComment, isReportCode, optionalSections, retryAfter, sendBlock, sendBytes,
 } from "../../lib/report";
 import type { ReportPreview, ReportReceipt, ReportScope, ReportSectionName } from "../../lib/types";
 import { ExternalLink } from "../cf/ExternalLink";
@@ -64,7 +63,11 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
   useInlineConfirm(asking, () => setAsking(false));
   useInlineConfirm(askErase, () => setAskErase(false));
 
+  // The draft is built from what the dialog opened with: callers pass a fresh `scope` object on every render, and the
+  // preview (with what the player ticked and typed) must not be rebuilt because of that or because the console grows.
+  const opened = useRef({ scope, reason, exitCode, language });
   const load = useCallback(async (after?: string) => {
+    const { scope, reason, exitCode, language } = opened.current;
     const mine = ++turn.current;
     setPhase("loading");
     setFailure(null);
@@ -88,7 +91,7 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
       setPreview(null);
       setPhase("ready");
     }
-  }, [scope, reason, exitCode, language]);
+  }, []);
 
   useEffect(() => { void load(); return () => { turn.current++; }; }, [load]);
 
@@ -211,7 +214,8 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
       setErased("yes");
     } catch (e) {
       setErased("no");
-      setEraseErr(toAppError(e).message);
+      void e;
+      setEraseErr(eraseFailText(es));
     }
   };
 
@@ -221,6 +225,8 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
     window.setTimeout(() => setCodeCopied(false), 2400);
   };
 
+  // The alert already says it: the footer line would repeat the same thing.
+  const echoed = !!failure && ["report_disabled", "report_unsafe", "report_rate_limited"].includes(failure.code);
   const failText = failure ? (isReportCode(failure.code) ? codeText(failure.code, failure.detail, es) : null) ?? failure.message : "";
 
   /* ---------------------------------------------------------------- body */
@@ -286,8 +292,8 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
             <p className="notice notice-ok rp-clean" role="note">
               <span>
                 {t(
-                  `We already removed tokens, user folders in paths, names and IP addresses (${preview.redactions} changes). Still, read it: if something personal is left, untick that section or do not send.`,
-                  `Ya sacamos tokens, carpetas de usuario en las rutas, nombres y direcciones IP (${preview.redactions} cambios). Igual leelo: si queda algo personal, destildá esa sección o no lo envíes.`,
+                  `We already removed tokens, user folders in paths, names and IP addresses${preview.redactions > 0 ? ` (${preview.redactions} ${preview.redactions === 1 ? "change" : "changes"})` : ""}. Still, read it: if something personal is left, untick that section or do not send.`,
+                  `Ya sacamos tokens, carpetas de usuario en las rutas, nombres y direcciones IP${preview.redactions > 0 ? ` (${preview.redactions} ${preview.redactions === 1 ? "cambio" : "cambios"})` : ""}. Igual leelo: si queda algo personal, destildá esa sección o no lo envíes.`,
                 )}
               </span>
             </p>
@@ -308,7 +314,7 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
                       <b id={`${id}-l`}>{localizedLabel(s.label, es)}</b>
                     </label>
                     <span id={`${id}-m`} className="rp-meta">
-                      {[always ? t("always sent", "siempre se envía") : on ? "" : t("not sent", "no se envía"), `${s.lines} ${s.lines === 1 ? t("line", "línea") : t("lines", "líneas")}`, formatBytes(s.bytes, language)].filter(Boolean).join(" \u00b7 ")}
+                      {[always ? t("always sent", "siempre se envía") : on ? "" : t("not sent", "no se envía"), `${s.lines} ${s.lines === 1 ? t("line", "línea") : t("lines", "líneas")}`, fmtBytes(s.bytes, language)].filter(Boolean).join(" \u00b7 ")}
                     </span>
                   </div>
                   <pre className="rp-box mono" tabIndex={0} aria-label={t(`Exact text: ${localizedLabel(s.label, false)}`, `Texto exacto: ${localizedLabel(s.label, true)}`)}>{s.text || t("(empty)", "(vacío)")}</pre>
@@ -317,7 +323,7 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
             })}
 
             <div className="rp-size" data-near={near || undefined} data-over={over || undefined}>
-              <span>{t("Size", "Tamaño")}: <b>{formatBytes(bytes, language)}</b> {t("of", "de")} {formatBytes(max, language)}</span>
+              <span>{t("Size", "Tamaño")}: <b>{fmtBytes(bytes, language)}</b> {t("of", "de")} {fmtBytes(max, language)}</span>
               <span className="rp-bar" role="progressbar" aria-label={t("Report size", "Tamaño del reporte")} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(bytes, max)}><i style={{ width: `${Math.min(100, (bytes / max) * 100)}%` }} /></span>
               {near && !over && <small>{t("Close to the limit.", "Cerca del límite.")}</small>}
             </div>
@@ -401,7 +407,7 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
   } else {
     footer = (
       <>
-        {phase !== "loading" && preview && why && <p id={`${uid}-why`} className="rp-why" role="status">{why}</p>}
+        {phase !== "loading" && preview && why && !echoed && <p id={`${uid}-why`} className="rp-why" role="status">{why}</p>}
         <Button onClick={requestClose} disabled={sending}>{t("Cancel", "Cancelar")}</Button>
         <Button onClick={() => void save()} disabled={!preview || phase !== "ready"} data-state={saved ?? undefined}>
           {saved === "ok" ? t("Saved", "Guardado") : saved === "fail" ? t("Could not save", "No se pudo guardar") : t("Save file", "Guardar archivo")}

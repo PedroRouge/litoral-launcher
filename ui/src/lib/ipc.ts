@@ -410,7 +410,7 @@ const mockImport = createMockImport({
   },
 });
 
-const mockReport = createMockReport({ delay: mockDelay });
+const mockReport = createMockReport({ delay: mockDelay, names: () => [...mockInstances.map((i) => i.name), mockLitoralName()].filter(Boolean) });
 
 const mockRust = createMockRust({
   delay: mockDelay,

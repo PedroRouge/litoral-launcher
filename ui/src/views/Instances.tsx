@@ -429,7 +429,7 @@ export function InstancesView() {
         {job?.pack && !instances.some((i) => i.id === job.instanceId) && (
           <article className="gcard gcard-new gcard-loading">
             <strong title={job.title}>{job.title}</strong>
-            <DownloadStatus title={tx(language, "Downloading instance", "Descargando instancia")} />
+            <DownloadStatus title={job.kind === "import" ? tx(language, "Importing instance", "Importando instancia") : tx(language, "Downloading instance", "Descargando instancia")} />
             <DownloadControls />
           </article>
         )}

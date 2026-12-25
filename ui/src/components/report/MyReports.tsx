@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useInlineConfirm } from "../../lib/inlineConfirm";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
-import { CONTACT_EMAIL, expiresAt } from "../../lib/report";
-import type { ReportReceipt } from "../../lib/types";
+import { CONTACT_EMAIL, eraseFailText, expiresAt } from "../../lib/report";
+import type { ReportReceipt, ReportScope } from "../../lib/types";
 import { Button } from "../glass/Glass";
 import { ReportDialog } from "./ReportDialog";
 import "./report.css";
+
+const LAUNCHER_SCOPE: ReportScope = { kind: "launcher" };
 
 /** Settings -> Help: send a report about the launcher, and the ones this computer sent (with erase). */
 export function MyReports() {
@@ -33,7 +35,8 @@ export function MyReports() {
       await ipc.reportErase(code);
       setItems((cur) => (cur ?? []).filter((r) => r.code !== code));
     } catch (e) {
-      setErrors((cur) => ({ ...cur, [code]: toAppError(e).message }));
+      void e;
+      setErrors((cur) => ({ ...cur, [code]: eraseFailText(language === "es") }));
     } finally {
       setBusy(null);
     }
@@ -87,7 +90,7 @@ export function MyReports() {
           )}
         </span>
       </div>
-      {open && <ReportDialog scope={{ kind: "launcher" }} onClose={() => setOpen(false)} onSent={reload} />}
+      {open && <ReportDialog scope={LAUNCHER_SCOPE} onClose={() => setOpen(false)} onSent={reload} />}
     </>
   );
 }

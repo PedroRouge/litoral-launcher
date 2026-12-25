@@ -174,6 +174,8 @@ export function SettingsView() {
   );
 }
 
+/** The time of day ends a sentence: "11:40 p.m." already has its period. */
+const stop = (t: string): string => (t.endsWith(".") ? t : `${t}.`);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function UpdatesGroup() {
@@ -187,7 +189,7 @@ function UpdatesGroup() {
   switch (state.kind) {
     case "idle": status = tx(language, "Not checked yet.", "Todavía no se buscaron actualizaciones."); break;
     case "checking": status = tx(language, "Checking for updates", "Buscando actualizaciones"); break;
-    case "uptodate": status = tx(language, `You're up to date. Checked at ${clock(state.at)}.`, `Tenés la última versión. Buscado a las ${clock(state.at)}.`); break;
+    case "uptodate": status = tx(language, `You're up to date. Checked at ${stop(clock(state.at))}`, `Tenés la última versión. Buscado a las ${stop(clock(state.at))}`); break;
     case "unreachable": status = tx(language, `Couldn't check for updates (tried at ${clock(state.at)}).`, `No se pudo buscar actualizaciones (intento a las ${clock(state.at)}).`); break;
     case "available": status = tx(language, `Version ${state.info.version} is available.`, `La versión ${state.info.version} está disponible.`); break;
     case "downloading": status = pct === null ? tx(language, `Downloading update ${state.info.version}`, `Descargando la actualización ${state.info.version}`) : tx(language, `Downloading update ${state.info.version} (${pct}%)`, `Descargando la actualización ${state.info.version} (${pct}%)`); break;

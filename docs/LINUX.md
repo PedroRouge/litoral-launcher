@@ -110,13 +110,31 @@ NVIDIA en Debian/Ubuntu/Fedora/openSUSE: usa el driver propietario de tu distrib
 
 ### glibc too old / glibc demasiado vieja
 
+<a id="glibc"></a>
+
 **ES.** El cliente exige glibc 2.35 o mas nueva (Ubuntu 22.04+, Debian 12+, Fedora, openSUSE Leap 15.6/Tumbleweed, Arch, Mint 21+, SteamOS 3). En Debian 11, Ubuntu 20.04 o RHEL/Alma/Rocky 8 no arranca (`version 'GLIBC_2.xx' not found`): actualiza la distribucion.
 **EN.** The client needs glibc 2.35 or newer (the distributions above). On Debian 11, Ubuntu 20.04 or RHEL/Alma/Rocky 8 it will not start (`version 'GLIBC_2.xx' not found`): upgrade the distribution.
 
 ### No display / sin pantalla
 
+<a id="display"></a>
+
 **ES.** El cliente abre una ventana: necesita una sesion grafica (X11 o Wayland), es decir `DISPLAY` o `WAYLAND_DISPLAY` definidos. Por SSH, en una consola de texto o en un contenedor sin pantalla no funciona; inicia el launcher desde el escritorio.
 **EN.** The client opens a window, so it needs a graphical session (X11 or Wayland): `DISPLAY` or `WAYLAND_DISPLAY` must be set. It does not work over plain SSH, on a text console or in a container without a display; start the launcher from the desktop.
+
+### The folder does not allow running programs (noexec) / la carpeta no deja ejecutar programas
+
+<a id="noexec"></a>
+
+**ES.** Si el launcher dice que "el sistema no deja ejecutar el cliente Rust", la carpeta donde se guarda el cliente esta en un disco o particion montada con `noexec` (pasa con discos externos, particiones de datos o `/tmp` endurecido), o el archivo perdio el permiso de ejecucion. Reinstalar el cliente no lo arregla. Opciones:
+1. Mueve los datos del launcher a una carpeta de un disco sin `noexec` (por ejemplo tu carpeta personal) y vuelve a instalar el cliente.
+2. O vuelve a montar el punto con permiso de ejecucion: `sudo mount -o remount,exec <punto-de-montaje>` (para que sea permanente, quita `noexec` de esa linea en `/etc/fstab`).
+Para saber en que punto esta la carpeta y con que opciones: `findmnt -T <carpeta>` (busca `noexec` en la columna OPTIONS).
+
+**EN.** If the launcher says "the system will not let the Rust client run", the folder that holds the client is on a disk or partition mounted with `noexec` (external drives, data partitions or a hardened `/tmp`), or the file lost its execute permission. Reinstalling the client does not fix it. Options:
+1. Move the launcher data to a folder on a disk without `noexec` (for example your home folder) and install the client again.
+2. Or remount that mount point with execute permission: `sudo mount -o remount,exec <mount-point>` (to make it permanent, remove `noexec` from that line of `/etc/fstab`).
+To see which mount point holds the folder and its options: `findmnt -T <folder>` (look for `noexec` in the OPTIONS column).
 
 ### What the client needs from the system
 

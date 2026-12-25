@@ -100,7 +100,7 @@ test("exit advice only for Rust codes, with an action each", () => {
   }
   assert.ok(rustExitAdvice("rust_missing_library").fixes.includes("vcredist"));
   assert.ok(rustExitAdvice("rust_early_exit").fixes.includes("retry"));
-  assert.ok(rustExitAdvice("rust_missing_library").fixes.includes("reinstall"));
+  assert.ok(rustExitAdvice("rust_missing_library", true).fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_missing_binary").fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_hash_mismatch").fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_zip_unsafe").fixes.includes("reinstall"));

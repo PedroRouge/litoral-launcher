@@ -1,6 +1,7 @@
 /**
  * Pure rules of the "Send log" dialog (no React, no IPC), so `test/report.test.mjs` can check them.
  */
+import { formatBytes } from "./format.ts";
 import type { ReportErrorCode, ReportPreview, ReportSection, ReportSectionName } from "./types";
 
 export const MAX_COMMENT = 500;
@@ -70,6 +71,12 @@ export function sendBlock(opts: {
   if (!opts.consent) return es ? "Para enviar, marcá la casilla de consentimiento." : "To send, tick the consent box.";
   return null;
 }
+
+/** Under 1 KB the real number ("150 B"), so a tiny section never reads as "1 KB". */
+export const fmtBytes = (bytes: number, language: "en" | "es"): string => (bytes < 1024 ? `${bytes} B` : formatBytes(bytes, language));
+
+/** What a failed erase says: its own words, not the send backup advice. */
+export const eraseFailText = (es: boolean): string => (es ? "No se pudo borrar el reporte. Probá de nuevo." : "The report could not be erased. Try again.");
 
 /** `LR-AB12CD34` shaped code (what the server hands out). */
 export const isReportCodeText = (code: string): boolean => /^LR-[0-9A-Z]{8}$/.test(code);

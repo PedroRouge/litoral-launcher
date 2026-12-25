@@ -151,9 +151,20 @@ const EXITS: Record<string, ExitFix[]> = {
   rust_no_display: ["retry", "distro-help", "report", "log"],
 };
 
-/** The fix buttons that only make sense on one system. `windows`: the launcher runs on Windows. */
-function forSystem(fixes: ExitFix[], windows: boolean): ExitFix[] {
-  return fixes.filter((f) => (f === "vcredist" ? windows : f === "distro-help" ? !windows : true));
+/** `reason=noexec` in a `GameExit.detail`: the folder is mounted without permission to run programs. */
+const isNoexec = (detail: string | null | undefined): boolean => /(?:^|\s)reason=noexec(?:\s|$)/.test(detail ?? "");
+
+/**
+ * The fix buttons that only make sense on one system. `windows`: the launcher runs on Windows.
+ * On Linux, a missing system library and a `noexec` mount are fixed on the system, not by installing the client again:
+ * the help of the distribution goes first and "Reinstall" is not offered.
+ */
+function forSystem(code: string, fixes: ExitFix[], windows: boolean, detail?: string | null): ExitFix[] {
+  let out = fixes.filter((f) => (f === "vcredist" ? windows : f === "distro-help" ? !windows : true));
+  if (!windows && (code === "rust_missing_library" || (code === "rust_spawn_failed" && isNoexec(detail)))) {
+    out = ["distro-help", ...out.filter((f) => f !== "reinstall" && f !== "distro-help")];
+  }
+  return out;
 }
 
 /** True when the page runs on Windows (the WebView says so; false on Linux and anything else). */
@@ -162,11 +173,20 @@ export const onWindows = (): boolean => typeof navigator !== "undefined" && /win
 /**
  * `GameExit.reason` -> advice; null for anything that is not a Rust client failure.
  * `windows` defaults to the system of the WebView: the Visual C++ button is only for Windows, the
- * "distribution help" one (opens `LINUX_HELP_URL`) only for the others.
+ * "distribution help" one (opens `LINUX_HELP_URL`) only for the others. `detail` is `GameExit.detail`.
  */
-export function rustExitAdvice(reason: string | undefined | null, windows: boolean = onWindows()): RustExitAdvice | null {
+export function rustExitAdvice(reason: string | undefined | null, windows: boolean = onWindows(), detail?: string | null): RustExitAdvice | null {
   if (!reason || !(reason in EXITS)) return null;
-  return { code: reason, fixes: forSystem(EXITS[reason]!, windows) };
+  return { code: reason, fixes: forSystem(reason, EXITS[reason]!, windows, detail) };
+}
+
+/** Where "How to fix it on Linux" goes: the section of that failure. */
+export function distroHelpUrl(reason: string | undefined | null, detail?: string | null): string {
+  if (reason === "rust_spawn_failed" && isNoexec(detail)) return `${LINUX_HELP_URL}#noexec`;
+  if (reason === "rust_no_vulkan") return LINUX_VULKAN_URL;
+  if (reason === "rust_glibc_too_old") return `${LINUX_HELP_URL}#glibc`;
+  if (reason === "rust_no_display") return `${LINUX_HELP_URL}#display`;
+  return LINUX_HELP_URL;
 }
 
 export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {

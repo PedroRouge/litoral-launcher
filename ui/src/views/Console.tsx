@@ -5,6 +5,7 @@ import { Button, Segmented } from "../components/glass/Glass";
 import { CopyIcon, TrashIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
 import { formatClock } from "../lib/format";
+import type { ReportScope } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
 type Filter = "all" | "warn" | "error";
@@ -32,6 +33,8 @@ export function ConsoleView() {
   const [reporting, setReporting] = useState(false);
   // The instance that is running, or the one chosen on Play.
   const subject = launch.phase === "idle" ? selected : instances.find((i) => i.id === launch.instanceId) ?? selected;
+  const subjectId = subject?.id ?? null;
+  const reportScope = useMemo<ReportScope>(() => (subjectId ? { kind: "instance", id: subjectId } : { kind: "launcher" }), [subjectId]);
   const { language } = useLanguage();
   const [filter, setFilter] = useState<Filter>("all");
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
@@ -90,7 +93,7 @@ export function ConsoleView() {
           </Button>
         </div>
       </header>
-      {reporting && <ReportDialog scope={subject ? { kind: "instance", id: subject.id } : { kind: "launcher" }} onClose={() => setReporting(false)} />}
+      {reporting && <ReportDialog scope={reportScope} onClose={() => setReporting(false)} />}
       {helping && subject && <HelpDialog target={{ kind: "instance", id: subject.id, name: subject.name }} onClose={() => setHelping(false)} />}
 
       <div

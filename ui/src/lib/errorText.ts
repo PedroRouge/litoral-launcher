@@ -113,13 +113,10 @@ const COPY: Record<string, Text> = {
       `El cliente Rust necesita la librería ${lib} y tu sistema no la tiene.${cmd ? ` Instalala: ${cmd}` : " Instalá el paquete que la incluye."}`,
     ];
   },
-  rust_glibc_too_old: (d) => {
-    const need = field(d, "need");
-    return [
-      `Your Linux is too old for the Rust client (it needs ${need || "a newer glibc"}; Ubuntu 22.04, Debian 12, Fedora 36 or newer work). Update your distribution.`,
-      `Tu Linux es demasiado viejo para el cliente Rust (necesita ${need || "una glibc más nueva"}; funciona en Ubuntu 22.04, Debian 12, Fedora 36 o más nuevos). Actualizá tu distribución.`,
-    ];
-  },
+  rust_glibc_too_old: () => [
+    "Your Linux is too old for the Rust client, which needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or Fedora 36 or newer have it). Update your distribution.",
+    "Tu Linux es demasiado viejo para el cliente Rust, que necesita glibc 2.35 o más nueva (la tienen Ubuntu 22.04, Debian 12 o Fedora 36 en adelante). Actualizá tu distribución.",
+  ],
   rust_no_display: () => ["There is no graphical session (neither X11 nor Wayland) to open the game window in. Start the launcher from your desktop, not from a text console or SSH.", "No hay una sesión gráfica (ni X11 ni Wayland) donde abrir la ventana del juego. Iniciá el launcher desde tu escritorio, no desde una consola de texto ni por SSH."],
   report_consent_required: () => ["Tick the box that says you agree to send the report.", "Marcá la casilla que dice que aceptás enviar el reporte."],
   report_draft_expired: () => ["The preview is too old. Open it again to review it.", "La vista previa venció. Abrila de nuevo para revisarla."],

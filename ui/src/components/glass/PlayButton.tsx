@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReportScope } from "../../lib/types";
 import type { CSSProperties } from "react";
 import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
@@ -7,7 +8,7 @@ import { ipc, toAppError } from "../../lib/ipc";
 import { codeText, exitCommand } from "../../lib/errorText";
 import { copyText } from "../../lib/clipboard";
 import { ReportDialog } from "../report/ReportDialog";
-import { FIX_LABEL, LINUX_HELP_URL, VCREDIST_URL, isRust, vulkanHelpUrl, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
+import { FIX_LABEL, VCREDIST_URL, distroHelpUrl, isRust, vulkanHelpUrl, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { RustReinstall } from "../instances/RustReinstall";
 import { Button } from "./Glass";
 import { DownloadControls, DownloadStatus } from "./DownloadStatus";
@@ -24,13 +25,14 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   const phase = launch.phase;
   const pct = launch.phase === "idle" ? 0 : Math.round(launch.progress * 100);
   const [helping, setHelping] = useState(false);
-  const [reporting, setReporting] = useState(false);
+  const [reporting, setReporting] = useState<{ reason?: string; exitCode?: number } | null>(null);
+  const reportScope = useMemo<ReportScope>(() => ({ kind: "instance", id: instanceId }), [instanceId]);
   const [cmdCopied, setCmdCopied] = useState(false);
   const inst = instances.find((i) => i.id === instanceId);
   const name = inst?.name ?? "";
   // A Rust instance plays only with the Litoral account in use: the Play screen says so and offers the way out.
   const rustNoAccount = !!inst && isRust(inst) && !useLitoral;
-  const advice = rustExitAdvice(failed?.code);
+  const advice = rustExitAdvice(failed?.code, undefined, failed?.detail);
   // One convention in every Rust error: the main recovery first (button), secondary links after, the Console last.
   const primaryRetry = advice?.fixes[0] === "retry";
   // The Rust client is being downloaded or reinstalled: playing now would race with it.
@@ -146,9 +148,9 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
             {advice.fixes.filter((f) => f !== "reinstall" && !(primaryRetry && f === "retry")).map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
             ) : f === "report" ? (
-              <button key={f} type="button" className="link link-err" onClick={() => setReporting(true)}>{tx(language, FIX_LABEL.report[0], FIX_LABEL.report[1])}</button>
+              <button key={f} type="button" className="link link-err" onClick={() => setReporting({ reason: failed.code ?? undefined, exitCode: failed.exitCode })}>{tx(language, FIX_LABEL.report[0], FIX_LABEL.report[1])}</button>
             ) : f === "vcredist" || f === "vulkan" || f === "distro-help" ? (
-              <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : f === "vulkan" ? vulkanHelpUrl() : LINUX_HELP_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
+              <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : f === "vulkan" ? vulkanHelpUrl() : distroHelpUrl(failed.code, failed.detail))}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
             ) : (
               <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
             ))}
@@ -177,7 +179,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </span>
         </p>
       )}
-      {reporting && failed && <ReportDialog scope={{ kind: "instance", id: instanceId }} reason={failed.code ?? undefined} exitCode={failed.exitCode} onClose={() => setReporting(false)} />}
+      {reporting && <ReportDialog scope={reportScope} reason={reporting.reason} exitCode={reporting.exitCode} onClose={() => setReporting(null)} />}
       {helping && <HelpDialog target={{ kind: "instance", id: instanceId, name }} onClose={() => setHelping(false)} />}
     </div>
   );

@@ -31,7 +31,8 @@ test("Vulkan and library texts name the command of the distribution", () => {
   assert.equal(libraryCommand("libnope.so", "debian"), "");
   assert.match(codeText("rust_missing_library", "distro=fedora lib=libxkbcommon.so.0", false), /libxkbcommon\.so\.0.*sudo dnf install libxkbcommon/);
   assert.match(codeText("rust_missing_library", "", false), /Visual C\+\+/);
-  assert.match(codeText("rust_glibc_too_old", "need=GLIBC_2.38", true), /GLIBC_2\.38/);
+  assert.match(codeText("rust_glibc_too_old", "need=GLIBC_2.38", true), /glibc 2\.35/);
+  assert.doesNotMatch(codeText("rust_glibc_too_old", "need=GLIBC_2.38", false), /2\.38/);
   assert.match(codeText("rust_spawn_failed", "reason=noexec", false), /noexec/);
   assert.match(codeText("report_rate_limited", "retry_after=1800", true), /30 min/);
 });
