@@ -156,6 +156,10 @@ jobs:
     runs-on: ubuntu-latest
     # Built inside the oldest distribution we support, so the binary runs on it and on everything newer.
     container: ubuntu:22.04
+    # The container default shell is sh (dash), which has no `set -o pipefail`: every run step uses bash.
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 120
     env:
       CARGO_HOME: ${{ github.workspace }}/.ci-cache/cargo
