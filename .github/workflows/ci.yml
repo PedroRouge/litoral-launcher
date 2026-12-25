@@ -225,7 +225,7 @@ jobs:
         run: |
           for f in scripts/*.mjs scripts/lib/*.mjs scripts/test/*.mjs; do node --check "$f"; done
       - name: Tests of the catalog scripts
-        run: node --test scripts/test/
+        run: node --test scripts/test/*.test.mjs
       - name: The embedded catalog is well formed (platform presence is checked at release time)
         run: node scripts/rust-catalog-check.mjs --no-require
       - name: shellcheck (rust-client and scripts, shell)

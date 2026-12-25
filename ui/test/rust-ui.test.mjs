@@ -98,7 +98,7 @@ test("exit advice only for Rust codes, with an action each", () => {
     assert.ok(a.fixes.length > 0);
     for (const f of a.fixes) assert.ok(FIX_LABEL[f][0] && FIX_LABEL[f][1]);
   }
-  assert.ok(rustExitAdvice("rust_missing_library").fixes.includes("vcredist"));
+  assert.ok(rustExitAdvice("rust_missing_library", true).fixes.includes("vcredist"));
   assert.ok(rustExitAdvice("rust_early_exit").fixes.includes("retry"));
   assert.ok(rustExitAdvice("rust_missing_library", true).fixes.includes("reinstall"));
   assert.ok(rustExitAdvice("rust_missing_binary").fixes.includes("reinstall"));

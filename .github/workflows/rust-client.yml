@@ -108,7 +108,7 @@ jobs:
         with:
           node-version: 22
       - name: Catalog scripts tests
-        run: node --test scripts/test/
+        run: node --test scripts/test/*.test.mjs
 
   build-windows:
     name: Build windows-x86_64
