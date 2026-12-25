@@ -1,7 +1,7 @@
 From 0bc16d3b5693c39a3a797d4802a854ad157f3849 Mon Sep 17 00:00:00 2001
 From: Litoral Labs <dev@litoral.invalid>
 Date: Thu, 24 Dec 2026 17:55:30 -0300
-Subject: [PATCH 9/9] Exit code 4 when no Vulkan renderer can be created
+Subject: [PATCH 09/10] Exit code 4 when no Vulkan renderer can be created
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---

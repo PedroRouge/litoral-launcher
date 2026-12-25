@@ -1,8 +1,8 @@
 From 964954106a6ff4f50c0ea2524f7e56c53031f12e Mon Sep 17 00:00:00 2001
 From: Litoral Labs <dev@litoral.invalid>
 Date: Thu, 24 Dec 2026 17:39:56 -0300
-Subject: [PATCH 8/9] Exit with code 0: skip Vulkan teardown at process exit on
- Windows
+Subject: [PATCH 08/10] Exit with code 0: skip Vulkan teardown at process exit
+ on Windows
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---

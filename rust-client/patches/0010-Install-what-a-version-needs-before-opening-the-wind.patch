@@ -1,0 +1,32 @@
+From 1f9ac3878897977cfdc501eab58e7f97ed9eda10 Mon Sep 17 00:00:00 2001
+From: Litoral Labs <dev@litoral.invalid>
+Date: Thu, 24 Dec 2026 23:08:47 -0300
+Subject: [PATCH 10/10] Install what a version needs before opening the window
+ (in-window install crashed with 0xC000041D)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ pomme-client/src/lib.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/pomme-client/src/lib.rs b/pomme-client/src/lib.rs
+index 8bd4096..7be9e9e 100644
+--- a/pomme-client/src/lib.rs
++++ b/pomme-client/src/lib.rs
+@@ -263,6 +263,13 @@ pub fn run(mut args: LaunchArgs, platform: Platform) {
+         drop(_guard);
+         std::process::exit(code);
+     }
++    // Installing inside the boot window crashes the process with 0xC000041D on
++    // Windows (seen with the Intel Arc driver), so what a version needs is
++    // downloaded up front without a window. If that fails the boot screen's
++    // retry flow still runs below.
++    if data_dirs.needs_assets(version) && install_only(&data_dirs, version, &rt) != 0 {
++        tracing::warn!("Pre-install failed, falling back to the boot screen");
++    }
+ 
+     let quick_play = args.quick_play().or_else(|| {
+         args.chunk_bench.map(|_| {
+-- 
+2.56.0.windows.4
+

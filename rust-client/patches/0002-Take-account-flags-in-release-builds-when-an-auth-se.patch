@@ -1,8 +1,8 @@
 From 7390b30179faf5f7a1647fb0a678fef7c29ec5ea Mon Sep 17 00:00:00 2001
 From: Litoral Labs <dev@litoral.invalid>
 Date: Thu, 24 Dec 2026 12:45:50 -0300
-Subject: [PATCH 2/9] Take account flags in release builds when an auth server
- is set
+Subject: [PATCH 02/10] Take account flags in release builds when an auth
+ server is set
 
 ---
  pomme-client/src/lib.rs  |  8 +++++++-
