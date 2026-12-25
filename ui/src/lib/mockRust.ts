@@ -9,7 +9,7 @@
  *   fail         the catalog request fails (`rust_catalog_unreachable`)
  *   hash         the install ends with `rust_hash_mismatch`
  *   slow         the download takes about 12 s instead of 3 s
- * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `early`, `crashed`, `assets` (game exits) and
+ * Game exits (`sessionStorage.mockRustExit`): `vulkan`, `library`, `library-linux`, `early`, `crashed`, `assets`, `glibc`, `display`, `noexec` (game exits; the Linux ones carry `GameExit.detail`) and
  * `binary`, `hash`, `zip`, `spawn` (Play refuses before the game starts).
  * Without a Litoral account (`online` false) a Rust instance refuses to start with `rust_needs_litoral_account`.
  */
@@ -135,7 +135,18 @@ export function createMockRust(host: Host) {
     /** The reason of the game exit the mock should report (Rust instances only). */
     exitReason: (): string | undefined => {
       const code = window.sessionStorage.getItem("mockRustExit");
-      return code ? ({ vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", crashed: "rust_crashed", assets: "rust_assets_download_failed" } as Record<string, string>)[code] : undefined;
+      return code ? ({ vulkan: "rust_no_vulkan", library: "rust_missing_library", early: "rust_early_exit", "library-linux": "rust_missing_library", crashed: "rust_crashed", assets: "rust_assets_download_failed", glibc: "rust_glibc_too_old", display: "rust_no_display", noexec: "rust_spawn_failed" } as Record<string, string>)[code] : undefined;
+    },
+    /** `GameExit.detail` for each failure, as a Linux backend would send it (`sessionStorage.mockRustDistro` picks the family, default debian). */
+    exitDetail: (reason: string): string | undefined => {
+      const distro = window.sessionStorage.getItem("mockRustDistro") || "debian";
+      const lib = window.sessionStorage.getItem("mockRustExit") === "library-linux" ? " lib=libasound.so.2" : "";
+      return ({
+        rust_no_vulkan: `distro=${distro}`,
+        rust_missing_library: lib ? `distro=${distro}${lib}` : undefined,
+        rust_glibc_too_old: "need=GLIBC_2.38",
+        rust_spawn_failed: window.sessionStorage.getItem("mockRustExit") === "noexec" ? "reason=noexec" : undefined,
+      } as Record<string, string | undefined>)[reason];
     },
     /** The error `play` rejects with before launching, when the flag asks for one of the start-up failures. */
     startError: (): string | undefined => {
@@ -156,6 +167,8 @@ export function createMockRust(host: Host) {
       rust_missing_library: ["error: could not load VCRUNTIME140_1.dll (the specified module was not found)"],
       rust_early_exit: ["Reading the client config"],
       rust_assets_download_failed: ["Assets: 12 files could not be downloaded (connection reset)"],
+      rust_glibc_too_old: ["./litoral-rust-client: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found"],
+      rust_no_display: ["neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set."],
       rust_crashed: ["thread 'main' panicked at 'index out of bounds'", "note: run with RUST_BACKTRACE=1"],
     } as Record<string, string[]>)[reason] ?? [],
     reset: (): void => {

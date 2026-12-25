@@ -129,7 +129,7 @@ export function rustBlockReason(
 }
 
 /** What the player can do after a Rust client ended badly. */
-export type ExitFix = "log" | "vcredist" | "vulkan" | "retry" | "reinstall";
+export type ExitFix = "log" | "vcredist" | "vulkan" | "retry" | "reinstall" | "report" | "distro-help";
 
 export interface RustExitAdvice {
   code: string;
@@ -138,21 +138,35 @@ export interface RustExitAdvice {
 }
 
 const EXITS: Record<string, ExitFix[]> = {
-  rust_no_vulkan: ["retry", "vulkan", "log"],
-  rust_missing_library: ["reinstall", "vcredist", "log"],
+  rust_no_vulkan: ["retry", "vulkan", "report", "log"],
+  rust_missing_library: ["reinstall", "vcredist", "report", "log"],
   rust_missing_binary: ["reinstall", "retry", "log"],
   rust_hash_mismatch: ["reinstall", "retry", "log"],
   rust_zip_unsafe: ["reinstall", "retry", "log"],
-  rust_spawn_failed: ["reinstall", "log"],
-  rust_early_exit: ["retry", "log"],
-  rust_crashed: ["retry", "log"],
+  rust_spawn_failed: ["reinstall", "report", "log"],
+  rust_early_exit: ["retry", "report", "log"],
+  rust_crashed: ["retry", "report", "log"],
   rust_assets_download_failed: ["retry", "log"],
+  rust_glibc_too_old: ["distro-help", "report", "log"],
+  rust_no_display: ["distro-help", "retry", "log"],
 };
 
-/** `GameExit.reason` -> advice; null for anything that is not a Rust client failure. */
-export function rustExitAdvice(reason: string | undefined | null): RustExitAdvice | null {
+/** The fix buttons that only make sense on one system. `windows`: the launcher runs on Windows. */
+function forSystem(fixes: ExitFix[], windows: boolean): ExitFix[] {
+  return fixes.filter((f) => (f === "vcredist" ? windows : f === "distro-help" ? !windows : true));
+}
+
+/** True when the page runs on Windows (the WebView says so; false on Linux and anything else). */
+export const onWindows = (): boolean => typeof navigator !== "undefined" && /win/i.test(navigator.platform || "");
+
+/**
+ * `GameExit.reason` -> advice; null for anything that is not a Rust client failure.
+ * `windows` defaults to the system of the WebView: the Visual C++ button is only for Windows, the
+ * "distribution help" one (opens `LINUX_HELP_URL`) only for the others.
+ */
+export function rustExitAdvice(reason: string | undefined | null, windows: boolean = onWindows()): RustExitAdvice | null {
   if (!reason || !(reason in EXITS)) return null;
-  return { code: reason, fixes: EXITS[reason]! };
+  return { code: reason, fixes: forSystem(EXITS[reason]!, windows) };
 }
 
 export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
@@ -161,6 +175,8 @@ export const FIX_LABEL: Record<ExitFix, [en: string, es: string]> = {
   vulkan: ["Update the graphics driver", "Actualizar el driver de video"],
   vcredist: ["Get the Visual C++ runtime", "Obtener el runtime de Visual C++"],
   retry: ["Try again", "Reintentar"],
+  report: ["Send log", "Enviar registro"],
+  "distro-help": ["How to fix it on Linux", "Cómo arreglarlo en Linux"],
 };
 
 /** True when the error text of a launch is the "needs a Litoral account" refusal. */
@@ -168,6 +184,11 @@ export const needsLitoralAccount = (code: string | null | undefined): boolean =>
 
 /** Official page of the Visual C++ runtime, for `rust_missing_library`. */
 export const VULKAN_URL = "https://www.vulkan.org/tools#vulkan-gpu-resources";
+/** Vulkan and library help for each distribution. */
+export const LINUX_HELP_URL = "https://github.com/PedroRouge/litoral-launcher/blob/main/docs/LINUX.md";
+export const LINUX_VULKAN_URL = `${LINUX_HELP_URL}#vulkan`;
+/** The page that helps with a missing Vulkan: the one of the system the launcher runs on. */
+export const vulkanHelpUrl = (windows: boolean = onWindows()): string => (windows ? VULKAN_URL : LINUX_VULKAN_URL);
 export const VCREDIST_URL = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
 
 /** Asks the sidebar to open the account menu (sign in, or pick the Litoral account). */

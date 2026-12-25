@@ -105,7 +105,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 /// Crash reports and Java's own `hs_err` files, newest first.
-fn crash_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn crash_files(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<(SystemTime, PathBuf)> = Vec::new();
     for (sub, prefix, ext) in [("crash-reports", "", "txt"), ("", "hs_err_pid", "log")] {
         let Ok(rd) = fs::read_dir(dir.join(sub)) else { continue };
@@ -121,7 +121,7 @@ fn crash_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// `hs_err` files list the environment variables: that part is not needed.
-fn crash_text(path: &Path) -> String {
+pub(crate) fn crash_text(path: &Path) -> String {
     let text = tail(path);
     match text.find("Environment Variables:") {
         Some(at) => text[..at].to_string(),

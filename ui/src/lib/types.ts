@@ -97,6 +97,11 @@ export interface GameExit {
   code: number | null;
   /** Why a Rust client ended badly: a `rust_*` code (see `RustExitReason`). Absent for a clean exit or a Java game. */
   reason?: string;
+  /**
+   * Facts about `reason` as `key=value` words, never a path or a name: `distro=debian|fedora|suse|arch|other`,
+   * `lib=libasound.so.2`, `need=GLIBC_2.38`, `reason=noexec`. Absent when there are none.
+   */
+  detail?: string;
 }
 
 export type JvmPreset = "aikar" | "zgc" | "custom";
@@ -1155,4 +1160,95 @@ export type RustExitReason =
   | "rust_early_exit"
   | "rust_crashed"
   | "rust_spawn_failed"
-  | "rust_assets_download_failed";
+  | "rust_assets_download_failed"
+  | "rust_glibc_too_old"
+  | "rust_no_display";
+
+/* ------------------------------------------------------------------ */
+/* Send log (failure report)                                           */
+/* ------------------------------------------------------------------ */
+
+export type ReportScope = { kind: "instance"; id: string } | { kind: "launcher" };
+
+export type ReportSectionName = "system" | "launcher_log" | "game_log" | "crash";
+
+export interface ReportSystem {
+  launcherVersion: string;
+  os: "windows" | "linux" | "macos" | string;
+  osVersion?: string;
+  arch: string;
+  distro?: string;
+  session?: "wayland" | "x11" | "none";
+  pkg?: "appimage" | "deb" | "rpm" | "exe" | "dev";
+  gpu?: string;
+  lang: "es" | "en";
+  kind: "rust" | "java" | "launcher";
+  reason?: string;
+  exitCode?: number;
+  mcVersion?: string;
+  clientTag?: string;
+}
+
+export interface ReportSection {
+  name: ReportSectionName;
+  label: LocalizedText;
+  lines: number;
+  bytes: number;
+  /** Cleaned text, exactly what is sent. */
+  text: string;
+  included: boolean;
+}
+
+export interface ReportPreview {
+  draftId: string;
+  /** ms epoch; the draft lives 10 minutes. */
+  expiresAt: number;
+  system: ReportSystem;
+  /** `system` first (always sent); empty sections are not listed. */
+  sections: ReportSection[];
+  totalBytes: number;
+  maxBytes: number;
+  /** How many things were removed from the text. */
+  redactions: number;
+}
+
+export interface ReportPreviewArgs {
+  scope: ReportScope;
+  /** A `rust_*` code of the exit that led here. */
+  reason?: string;
+  exitCode?: number;
+  /** Language of the player (default "es"). */
+  lang?: "es" | "en";
+  /** Lines of the console as the window shows them (`[launcher]` ones become the launcher log). */
+  lines?: string[];
+}
+
+export interface ReportSendArgs {
+  draftId: string;
+  /** Sections to send besides `system` (always sent). */
+  include: ReportSectionName[];
+  /** At most 500 characters; cleaned before it goes. */
+  comment?: string;
+  /** Must be true: the box the player ticks. */
+  consent: boolean;
+}
+
+/** The key to erase a report never reaches the interface. */
+export interface ReportReceipt {
+  /** `LR-XXXXXXXX` */
+  code: string;
+  retentionDays: number;
+  sentAt: number;
+  canErase: boolean;
+}
+
+/** Error codes of the report commands (`code: detail`). Texts in `errorText.ts`. */
+export type ReportErrorCode =
+  | "report_consent_required"
+  | "report_draft_expired"
+  | "report_too_large"
+  | "report_unsafe"
+  | "report_offline"
+  | "report_rate_limited"
+  | "report_disabled"
+  | "report_server_error";

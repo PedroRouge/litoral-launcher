@@ -2,6 +2,38 @@
 
 type Text = (detail: string) => [en: string, es: string];
 
+/** `distro=debian lib=x` -> `field(d, "lib")` = "x"; "" when it is not there. */
+const field = (detail: string, key: string): string => new RegExp(`(?:^|\\s)${key}=(\\S+)`).exec(detail)?.[1] ?? "";
+
+/** Command that installs the Vulkan loader and the drivers of Mesa, by family of distribution. */
+export const VULKAN_COMMAND: Record<string, string> = {
+  debian: "sudo apt install libvulkan1 mesa-vulkan-drivers",
+  fedora: "sudo dnf install vulkan-loader mesa-vulkan-drivers",
+  suse: "sudo zypper install libvulkan1 libvulkan_radeon libvulkan_intel",
+  arch: "sudo pacman -S vulkan-icd-loader vulkan-radeon vulkan-intel",
+};
+
+/** Package that holds a library the client needs, by family: [debian, fedora, suse, arch]. */
+const LIB_PACKAGE: Record<string, [string, string, string, string]> = {
+  "libasound.so.2": ["libasound2", "alsa-lib", "libasound2", "alsa-lib"],
+  "libxkbcommon.so.0": ["libxkbcommon0", "libxkbcommon", "libxkbcommon0", "libxkbcommon"],
+  "libudev.so.1": ["libudev1", "systemd-libs", "libudev1", "systemd-libs"],
+  "libdbus-1.so.3": ["libdbus-1-3", "dbus-libs", "libdbus-1-3", "dbus"],
+};
+const INSTALL: Record<string, [string, number]> = {
+  debian: ["sudo apt install", 0],
+  fedora: ["sudo dnf install", 1],
+  suse: ["sudo zypper install", 2],
+  arch: ["sudo pacman -S", 3],
+};
+
+/** `sudo apt install libasound2` for a library of the client on that distribution, or "" when it is not known. */
+export function libraryCommand(lib: string, family: string): string {
+  const pkg = LIB_PACKAGE[lib];
+  const how = INSTALL[family];
+  return pkg && how ? `${how[0]} ${pkg[how[1]]}` : "";
+}
+
 const COPY: Record<string, Text> = {
   experimental_build: () => [
     "There is no stable build for that version yet. Allow experimental builds to continue.",
@@ -57,11 +89,52 @@ const COPY: Record<string, Text> = {
   rust_zip_unsafe: () => ["The downloaded file has an unsafe layout and was discarded.", "El archivo descargado tiene una estructura insegura y se descartó."],
   rust_download_too_large: () => ["The download is bigger than expected and was stopped.", "La descarga es más grande de lo esperado y se detuvo."],
   rust_missing_binary: () => ["The Rust client program is missing. Reinstall it (an antivirus may have removed it).", "Falta el programa del cliente Rust. Reinstalalo (puede que un antivirus lo haya quitado)."],
-  rust_spawn_failed: () => ["The Rust client could not start.", "El cliente Rust no pudo iniciarse."],
+  rust_spawn_failed: (d) =>
+    field(d, "reason") === "noexec" || d.startsWith("reason=noexec")
+      ? ["The system will not let the Rust client run: the folder is mounted without permission to run programs (noexec) or the file lost its execute permission. Reinstall the client, or move the launcher data to another drive.", "El sistema no deja ejecutar el cliente Rust: la carpeta está montada sin permiso para ejecutar programas (noexec) o el archivo perdió el permiso de ejecución. Reinstalá el cliente, o mové los datos del launcher a otro disco."]
+      : ["The Rust client could not start.", "El cliente Rust no pudo iniciarse."],
   rust_auth_server_invalid: () => ["The account server of your Litoral account is not safe to use with the Rust client.", "El servidor de tu cuenta Litoral no es seguro para usar con el cliente Rust."],
   rust_account_invalid: () => ["Your Litoral session has an invalid value. Sign out and in again.", "Tu sesión Litoral tiene un valor inválido. Cerrá sesión y volvé a entrar."],
-  rust_no_vulkan: () => ["Your graphics card or its driver does not offer Vulkan, which the Rust client needs. Update the graphics driver and try again.", "Tu placa de video o su driver no ofrece Vulkan, que el cliente Rust necesita. Actualizá el driver de video y probá de nuevo."],
-  rust_missing_library: () => ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."],
+  rust_no_vulkan: (d) => {
+    const cmd = VULKAN_COMMAND[field(d, "distro")];
+    if (!cmd) return ["Your graphics card or its driver does not offer Vulkan, which the Rust client needs. Update the graphics driver and try again.", "Tu placa de video o su driver no ofrece Vulkan, que el cliente Rust necesita. Actualizá el driver de video y probá de nuevo."];
+    return [
+      `Vulkan is missing or not working, and the Rust client needs it. Install the loader and a driver: ${cmd} (NVIDIA: the proprietary driver of your distribution). Check it with: vulkaninfo --summary`,
+      `Falta Vulkan o no funciona, y el cliente Rust lo necesita. Instalá el loader y un driver: ${cmd} (NVIDIA: el driver propietario de tu distribución). Comprobalo con: vulkaninfo --summary`,
+    ];
+  },
+  rust_missing_library: (d) => {
+    const lib = field(d, "lib");
+    if (!lib) return ["The Rust client could not load a library it needs. Reinstall the client, or install the Visual C++ runtime.", "El cliente Rust no pudo cargar una librería que necesita. Reinstalá el cliente, o instalá el runtime de Visual C++."];
+    const cmd = libraryCommand(lib, field(d, "distro"));
+    return [
+      `The Rust client needs the library ${lib} and your system does not have it.${cmd ? ` Install it: ${cmd}` : " Install the package that provides it."}`,
+      `El cliente Rust necesita la librería ${lib} y tu sistema no la tiene.${cmd ? ` Instalala: ${cmd}` : " Instalá el paquete que la incluye."}`,
+    ];
+  },
+  rust_glibc_too_old: (d) => {
+    const need = field(d, "need");
+    return [
+      `Your Linux is too old for the Rust client (it needs ${need || "a newer glibc"}; Ubuntu 22.04, Debian 12, Fedora 36 or newer work). Update your distribution.`,
+      `Tu Linux es demasiado viejo para el cliente Rust (necesita ${need || "una glibc más nueva"}; funciona en Ubuntu 22.04, Debian 12, Fedora 36 o más nuevos). Actualizá tu distribución.`,
+    ];
+  },
+  rust_no_display: () => ["There is no graphical session (neither X11 nor Wayland) to open the game window in. Start the launcher from your desktop, not from a text console or SSH.", "No hay una sesión gráfica (ni X11 ni Wayland) donde abrir la ventana del juego. Iniciá el launcher desde tu escritorio, no desde una consola de texto ni por SSH."],
+  report_consent_required: () => ["Tick the box that says you agree to send the report.", "Marcá la casilla que dice que aceptás enviar el reporte."],
+  report_draft_expired: () => ["The preview is too old. Open it again to review it.", "La vista previa venció. Abrila de nuevo para revisarla."],
+  report_too_large: () => ["The report is too big. Untick a section or shorten the comment.", "El reporte es muy grande. Destildá alguna sección o acortá el comentario."],
+  report_unsafe: () => ["The log could not be cleaned safely, so nothing was sent. Use Copy and review it first.", "No se pudo limpiar el registro de forma segura, así que no se envió nada. Usá Copiar y revisalo antes."],
+  report_offline: () => ["No connection to the report server. Copy the log, save it to a file, or try again.", "Sin conexión con el servidor de reportes. Copiá el registro, guardalo en un archivo o reintentá."],
+  report_rate_limited: (d) => {
+    const secs = Number(field(d, "retry_after")) || 0;
+    const mins = Math.ceil(secs / 60);
+    return [
+      `You already sent several reports. Try again ${mins > 0 ? `in about ${mins} min` : "later"}.`,
+      `Ya enviaste varios reportes. Probá de nuevo ${mins > 0 ? `en unos ${mins} min` : "más tarde"}.`,
+    ];
+  },
+  report_disabled: () => ["Reports are turned off right now.", "Los reportes están desactivados por ahora."],
+  report_server_error: () => ["The report server had a problem. Try again later or copy the log.", "El servidor de reportes tuvo un problema. Probá más tarde o copiá el registro."],
   rust_early_exit: () => ["The Rust client closed right after starting. Open the Console to see why.", "El cliente Rust se cerró apenas arrancó. Abrí la Consola para ver el motivo."],
   rust_crashed: () => ["The Rust client stopped with an error. Open the Console to see why.", "El cliente Rust se detuvo con un error. Abrí la Consola para ver el motivo."],
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],

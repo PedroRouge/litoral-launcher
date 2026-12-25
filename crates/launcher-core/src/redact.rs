@@ -21,6 +21,14 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     re(r#"(?i)((?:--(?:accesstoken|uuid|xuid|clientid|username|session)[\s=,]+)|(?:(?:token|secret(?:[_\-]?key)?|passw(?:or)?d|api[_\-]?key|authorization|cookie|session(?:[_\-]?id)?|credential|management-server-secret)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?))([^\s"',;&}\]]+)"#)
 });
 static SESSION: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\(Session ID is [^)]*\)"));
+/// Linux places that name a person or are random per run: the runtime folder of the session, the
+/// mount of an AppImage, drives mounted under the user's name, and the shares of WSL.
+static RUN_USER: LazyLock<Regex> = LazyLock::new(|| re(r"(/run/user/)\d+"));
+static APPIMAGE_MOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"/tmp/\.mount_[A-Za-z0-9]+"));
+static MEDIA_USER: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"((?:/run)?/media/)[^/\s\\"'<>|:;,)\]]+(?:/[^/\s\\"'<>|:;,)\]]+)?"#));
+static WSL_SHARE: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"(?i)(\\\\wsl(?:\$|\.localhost)[\\/]+)[^\\/\s"'<>|:;,)\]]+"#));
 static BEARER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(bearer|agent-key)\s+[a-z0-9._\-+/=]{8,}"));
 static JWT: LazyLock<Regex> = LazyLock::new(|| re(r"eyJ[A-Za-z0-9_\-]{6,}(?:\.[A-Za-z0-9_\-]+)*"));
 /// CurseForge keys.
@@ -92,9 +100,14 @@ impl Redactor {
 
     /// Knows the Windows user and computer names, plus `extra` (account and player names).
     pub fn from_env(extra: impl IntoIterator<Item = String>) -> Self {
-        let env = ["USERNAME", "USER", "COMPUTERNAME", "USERDOMAIN"].into_iter().filter_map(|k| std::env::var(k).ok());
+        let env = ["USERNAME", "USER", "LOGNAME", "COMPUTERNAME", "USERDOMAIN", "HOSTNAME"].into_iter().filter_map(|k| std::env::var(k).ok());
         let home = dirs::home_dir().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned()));
         Self::new(env.chain(home).chain(extra))
+    }
+
+    /// Adds a name to remove everywhere (the computer's name, an instance).
+    pub fn add_name(&mut self, name: &str) {
+        self.add(name);
     }
 
     fn add(&mut self, name: &str) {
@@ -118,6 +131,10 @@ impl Redactor {
     /// Only user paths and known names: for file names and mod lists, where versions look like IPs.
     pub fn names_only(&self, text: &str) -> String {
         let mut out = USER_PATH.replace_all(text, "${1}<user>").into_owned();
+        out = RUN_USER.replace_all(&out, "${1}<user>").into_owned();
+        out = APPIMAGE_MOUNT.replace_all(&out, "/tmp/.mount_<appimage>").into_owned();
+        out = MEDIA_USER.replace_all(&out, "${1}<user>").into_owned();
+        out = WSL_SHARE.replace_all(&out, "${1}<user>").into_owned();
         // Longest first, so "Ana Maria" goes before "Ana".
         let mut names: Vec<&String> = self.names.iter().collect();
         names.sort_by_key(|n| std::cmp::Reverse(n.len()));
@@ -257,5 +274,25 @@ mod tests {
             assert!(!out.contains(gone), "{gone} in {out}");
         }
         assert!(out.contains("AppData\\Roaming\\LitoralLauncher"), "{out}");
+    }
+
+    #[test]
+    fn linux_paths_and_the_machine_go_away() {
+        let mut r = Redactor::new(["lapto-de-ana".to_string(), "ana".to_string()]);
+        r.add_name("workstation7");
+        let out = r.text(
+            "cwd /home/ana/.local/share/litoral-launcher/x\n\
+             /var/home/ana/Games /root/.cache\n\
+             socket /run/user/1000/wayland-0 and /run/user/1000/pulse/native\n\
+             lib /tmp/.mount_LitoraAbc123/usr/lib/libwebkit.so\n\
+             disk /run/media/ana/USB-STICK/mc and /media/ana/DATA/x\n\
+             wsl \\\\wsl$\\Ubuntu\\home\\ana\\x and \\\\wsl.localhost\\Debian\\tmp\n\
+             host lapto-de-ana and workstation7 as ana",
+        );
+        for gone in ["ana/", "1000", "LitoraAbc123", "USB-STICK", "DATA", "lapto-de-ana", "workstation7", "Ubuntu", "Debian", " ana"] {
+            assert!(!out.contains(gone), "{gone} in {out}");
+        }
+        assert!(out.contains("/root/.cache") && out.contains("libwebkit.so"), "{out}");
+        assert!(!holds_secret(&out), "{out}");
     }
 }

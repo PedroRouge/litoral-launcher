@@ -587,6 +587,61 @@ mod tests {
         }
     }
 
+    const LINUX_URL: &str = "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/litoral-rust-client-linux-x86_64.zip";
+    const LINUX_HASH: &str = "11aa33e8127cec15b41c4f1a3e881bf1e1e83b4c2fcff1a8f14325c7ba0efb17";
+
+    fn both_platforms() -> serde_json::Value {
+        let mut v = catalog_json(GOOD_URL, HASH, "v1");
+        v["clients"][0]["builds"] = serde_json::json!([
+            { "os": "windows", "arch": "x86_64", "url": GOOD_URL, "sha256": HASH, "size": 1000, "exe": "litoral-rust-client/litoral-rust-client.exe" },
+            { "os": "linux", "arch": "x86_64", "url": LINUX_URL, "sha256": LINUX_HASH, "size": 2000, "exe": "litoral-rust-client/litoral-rust-client" }
+        ]);
+        v
+    }
+
+    #[test]
+    fn a_release_with_a_build_for_each_system_keeps_both_and_each_system_takes_its_own() {
+        let (c, issues) = parse(both_platforms().to_string().as_bytes(), &release()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        let client = &c.clients[0];
+        assert_eq!(client.builds.len(), 2);
+        let win = super::super::install::pick_build(client, "windows", "x86_64").unwrap();
+        let lin = super::super::install::pick_build(client, "linux", "x86_64").unwrap();
+        assert_eq!((win.sha256.as_str(), win.exe.as_str()), (HASH, "litoral-rust-client/litoral-rust-client.exe"));
+        assert_eq!((lin.sha256.as_str(), lin.exe.as_str(), lin.size), (LINUX_HASH, "litoral-rust-client/litoral-rust-client", 2000));
+        for (os, arch) in [("linux", "aarch64"), ("macos", "aarch64"), ("windows", "aarch64")] {
+            assert!(super::super::install::pick_build(client, os, arch).is_none(), "{os} {arch}");
+        }
+    }
+
+    #[test]
+    fn a_linux_build_is_checked_like_the_windows_one() {
+        let bad = |field: &str, value: serde_json::Value| {
+            let mut v = both_platforms();
+            v["clients"][0]["builds"][1][field] = value;
+            let (c, issues) = parse(v.to_string().as_bytes(), &release()).unwrap();
+            (c.clients[0].builds.len(), issues)
+        };
+        for (field, value) in [
+            ("sha256", serde_json::json!("nothex")),
+            ("exe", serde_json::json!("../litoral-rust-client")),
+            ("exe", serde_json::json!("/usr/bin/litoral-rust-client")),
+            ("url", serde_json::json!("https://evil.example/litoral-rust-client-linux.zip")),
+            ("url", serde_json::json!("http://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v1/c.zip")),
+            ("size", serde_json::json!(0)),
+            ("arch", serde_json::json!("aarch64")),
+        ] {
+            let (n, issues) = bad(field, value.clone());
+            assert_eq!(n, 1, "{field}={value}: only the Windows build is left");
+            assert!(issues.iter().any(|i| i.contains("linux")), "{field}={value}: {issues:?}");
+        }
+        // Two Linux files: the first one wins.
+        let mut v = both_platforms();
+        let dup = v["clients"][0]["builds"][1].clone();
+        v["clients"][0]["builds"].as_array_mut().unwrap().push(dup);
+        assert_eq!(parse(v.to_string().as_bytes(), &release()).unwrap().0.clients[0].builds.len(), 2);
+    }
+
     #[test]
     fn the_embedded_catalog_is_valid_and_its_address_matches_its_tag() {
         let e = embedded(&release()).expect("embedded");
@@ -602,7 +657,8 @@ mod tests {
             assert!(b.url.starts_with(&format!("https://github.com/{RELEASES_REPO}/releases/download/{RELEASE_TAG_PREFIX}")));
             assert_eq!(b.sha256.len(), 64);
             assert!(b.size > 1_000_000 && b.size < MAX_ARTIFACT_BYTES, "size {}", b.size);
-            assert_eq!(b.exe, "litoral-rust-client/litoral-rust-client.exe");
+            let want = if b.os == "linux" { "litoral-rust-client/litoral-rust-client" } else { "litoral-rust-client/litoral-rust-client.exe" };
+            assert_eq!(b.exe, want, "{} build", b.os);
         }
         assert!(!client.builds.is_empty(), "the beta ships with its Windows build");
     }

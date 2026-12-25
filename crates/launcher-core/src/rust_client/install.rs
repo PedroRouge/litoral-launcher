@@ -78,6 +78,9 @@ fn status_for(paths: &Paths, client: &Client, os: &str, arch: &str) -> InstallSt
     if client.builds.is_empty() {
         return InstallStatus::Unavailable;
     }
+    if super::platform::Platform::of(os, arch) == super::platform::Platform::Unsupported {
+        return InstallStatus::Unsupported;
+    }
     let Some(build) = pick_build(client, os, arch) else { return InstallStatus::Unsupported };
     let (Ok(exe), mark) = (exe_path(paths, client, build), install_dir(paths, client).join(VERIFIED)) else {
         return InstallStatus::NotInstalled;
@@ -344,8 +347,17 @@ pub(crate) fn extract_zip(zip: &Path, dest: &Path) -> Result<()> {
         if raw.contains('\\') || rel_str.contains(':') || rel_str.starts_with('/') {
             return Err(unsafe_zip(format!("odd path: {raw}")));
         }
-        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+        let mode = entry.unix_mode();
+        if mode.is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(unsafe_zip(format!("link inside the file: {raw}")));
+        }
+        // Only plain files and folders: no device, pipe or socket, and nothing that would run as
+        // somebody else (setuid, setgid) or stick around (sticky).
+        if mode.is_some_and(|m| !matches!(m & 0o170000, 0 | 0o100000 | 0o040000)) {
+            return Err(unsafe_zip(format!("special file inside the file: {raw}")));
+        }
+        if mode.is_some_and(|m| m & 0o7000 != 0) {
+            return Err(unsafe_zip(format!("file with special permissions inside the file: {raw}")));
         }
         if !seen.insert(rel_str.to_ascii_lowercase()) {
             return Err(unsafe_zip(format!("repeated path: {raw}")));
@@ -353,6 +365,8 @@ pub(crate) fn extract_zip(zip: &Path, dest: &Path) -> Result<()> {
         let target = Paths::join_safe(dest, &rel_str).map_err(|_| unsafe_zip(format!("path leaves the folder: {raw}")))?;
         if entry.is_dir() {
             std::fs::create_dir_all(&target)?;
+            #[cfg(unix)]
+            set_unix_mode(&target, 0o755)?;
             continue;
         }
         if entry.size() > budget {
@@ -368,7 +382,19 @@ pub(crate) fn extract_zip(zip: &Path, dest: &Path) -> Result<()> {
             return Err(unsafe_zip("it unpacks to more than allowed"));
         }
         budget -= written;
+        drop(out);
+        // The execute bit of the zip is kept (the client and its libraries need it), nothing else of the
+        // permissions it carries is: readable by all, writable by the owner.
+        #[cfg(unix)]
+        set_unix_mode(&target, if mode.is_some_and(|m| m & 0o111 != 0) { 0o755 } else { 0o644 })?;
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_unix_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
@@ -599,6 +625,84 @@ mod tests {
         let refs: Vec<(&str, &[u8])> = many.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
         let (r, dir) = extract(&refs);
         assert!(r.unwrap_err().is_rust("rust_zip_unsafe"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A zip whose entries carry the given unix modes (the writer cannot make a setuid or a device).
+    fn zip_with_modes(files: &[(&str, u32)]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, _) in files {
+            w.start_file(*name, SimpleFileOptions::default()).unwrap();
+            w.write_all(b"x").unwrap();
+        }
+        let mut bytes = w.finish().unwrap().into_inner();
+        let mut at = 0;
+        let mut index = 0;
+        while let Some(pos) = bytes[at..].windows(4).position(|w| w == [0x50, 0x4b, 0x01, 0x02]) {
+            let h = at + pos;
+            bytes[h + 5] = 3; // made by: Unix
+            bytes[h + 38..h + 42].copy_from_slice(&(files[index].1 << 16).to_le_bytes());
+            let name_len = u16::from_le_bytes([bytes[h + 28], bytes[h + 29]]) as usize;
+            let extra_len = u16::from_le_bytes([bytes[h + 30], bytes[h + 31]]) as usize;
+            let comment_len = u16::from_le_bytes([bytes[h + 32], bytes[h + 33]]) as usize;
+            at = h + 46 + name_len + extra_len + comment_len;
+            index += 1;
+            if index == files.len() {
+                break;
+            }
+        }
+        assert_eq!(index, files.len());
+        bytes
+    }
+
+    fn extract_modes(files: &[(&str, u32)]) -> (Result<()>, PathBuf) {
+        let dir = tmp("modes");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("m.zip"), zip_with_modes(files)).unwrap();
+        (extract_zip(&dir.join("m.zip"), &dir.join("out")), dir)
+    }
+
+    #[test]
+    fn special_files_and_special_permissions_are_refused() {
+        for (what, mode) in [
+            ("setuid", 0o104755),
+            ("setgid", 0o102755),
+            ("sticky", 0o101755),
+            ("device", 0o020644),
+            ("block device", 0o060644),
+            ("pipe", 0o010644),
+            ("socket", 0o140644),
+            ("link", 0o120777),
+        ] {
+            let (r, dir) = extract_modes(&[("litoral-rust-client", 0o100755), ("evil", mode)]);
+            assert!(r.unwrap_err().is_rust("rust_zip_unsafe"), "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // The usual modes of a Linux package are fine.
+        let (r, dir) = extract_modes(&[("litoral-rust-client", 0o100755), ("libopenal.so", 0o100755), ("LICENSE", 0o100644), ("licenses/MIT.txt", 0o100644)]);
+        r.expect("plain files and folders");
+        assert!(dir.join("out/libopenal.so").is_file());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_execute_bit_survives_and_nothing_else_does() {
+        use std::os::unix::fs::PermissionsExt;
+        let (r, dir) = extract_modes(&[
+            ("litoral-rust-client", 0o100755),
+            ("libopenal.so", 0o100755),
+            ("LICENSE", 0o100664),
+            ("secret.txt", 0o100600),
+            ("licenses/x.txt", 0o100666),
+        ]);
+        r.unwrap();
+        let mode = |p: &str| std::fs::metadata(dir.join("out").join(p)).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode("litoral-rust-client"), 0o755);
+        assert_eq!(mode("libopenal.so"), 0o755);
+        assert_eq!(mode("LICENSE"), 0o644);
+        assert_eq!(mode("secret.txt"), 0o644);
+        assert_eq!(mode("licenses/x.txt"), 0o644);
         let _ = std::fs::remove_dir_all(dir);
     }
 

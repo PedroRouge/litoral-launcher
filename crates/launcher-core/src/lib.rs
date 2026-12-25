@@ -14,6 +14,7 @@ pub mod curseforge;
 pub mod diagnosis;
 pub mod help;
 pub mod redact;
+pub mod report;
 pub mod download;
 pub mod error;
 pub mod forward;

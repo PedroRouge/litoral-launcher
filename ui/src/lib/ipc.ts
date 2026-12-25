@@ -9,6 +9,7 @@ import type { SharedChoice, SharedJoined, SharedList, SharedPreview, SharedProgr
 import { createMockCf } from "./mockCf";
 import { createMockImport } from "./mockImport";
 import { createMockRust } from "./mockRust";
+import { createMockReport } from "./mockReport";
 import { mockScreenshots } from "./mockScreenshots";
 import { createMockInvites } from "./mockInvites";
 import { mockChat } from "./mockChat";
@@ -110,6 +111,11 @@ import type {
   RustInstallProgress,
   RustInstallStatus,
   RustVersion,
+  ReportPreview,
+  ReportPreviewArgs,
+  ReportReceipt,
+  ReportSectionName,
+  ReportSendArgs,
 } from "./types";
 
 export interface GameSettingsPayload {
@@ -404,6 +410,8 @@ const mockImport = createMockImport({
   },
 });
 
+const mockReport = createMockReport({ delay: mockDelay });
+
 const mockRust = createMockRust({
   delay: mockDelay,
   emit: (event, payload) => mockBus.emit<RustInstallProgress>(event, payload),
@@ -633,7 +641,7 @@ const mockBackend = {
             pushLog(`[launcher] Game exited with code ${code > 255 ? `0x${code.toString(16).toUpperCase()}` : code}`, "error");
             mockRunning = null;
             setMockLanPort(null);
-            mockBus.emit<GameExit>("game-exit", { instanceId, code, reason: failure });
+            mockBus.emit<GameExit>("game-exit", { instanceId, code, reason: failure, ...(mockRust.exitDetail(failure) ? { detail: mockRust.exitDetail(failure) } : {}) });
           });
           return;
         }
@@ -695,7 +703,7 @@ const mockBackend = {
       mockRunning = null;
       setMockLanPort(null);
       const reason = inst.runtime === "rust" ? mockRust.exitReason() : undefined;
-      mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason } : { instanceId, code: 0 });
+      mockBus.emit<GameExit>("game-exit", reason ? { instanceId, code: 1, reason, ...(mockRust.exitDetail(reason) ? { detail: mockRust.exitDetail(reason) } : {}) } : { instanceId, code: 0 });
     });
   },
   killGame: async (): Promise<void> => {
@@ -712,6 +720,12 @@ const mockBackend = {
   importScan: (folder?: string) => mockImport.scan(folder),
   importPreview: (origin: string, path: string) => mockImport.preview(origin, path),
   importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
+  reportPreview: (args: ReportPreviewArgs) => mockReport.preview(args),
+  reportText: (draftId: string, include: ReportSectionName[], comment?: string) => mockReport.text(draftId, include, comment),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => mockReport.saveFile(draftId, include, comment, dest),
+  reportSend: (args: ReportSendArgs) => mockReport.send(args),
+  reportList: () => mockReport.list(),
+  reportErase: (code: string) => mockReport.erase(code),
   rustCatalog: (refresh?: boolean) => mockRust.catalog(refresh),
   rustListVersions: (client: string) => mockRust.listVersions(client),
   rustStatus: (client: string) => mockRust.status(client),
@@ -1209,6 +1223,13 @@ const real = {
   importScan: (folder?: string) => tauriInvoke<ImportScan>("import_scan", { folder }),
   importPreview: (origin: string, path: string) => tauriInvoke<ImportPreview>("import_preview", { origin, path }),
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
+  reportPreview: (args: ReportPreviewArgs) => tauriInvoke<ReportPreview>("report_preview", { args }),
+  reportText: (draftId: string, include: ReportSectionName[], comment?: string) => tauriInvoke<string>("report_text", { args: { draftId, include, comment } }),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) =>
+    tauriInvoke<void>("report_save_file", { args: { draftId, include, comment, dest } }),
+  reportSend: (args: ReportSendArgs) => tauriInvoke<ReportReceipt>("report_send", { args }),
+  reportList: () => tauriInvoke<ReportReceipt[]>("report_list"),
+  reportErase: (code: string) => tauriInvoke<void>("report_erase", { code }),
   rustCatalog: (refresh?: boolean) => tauriInvoke<RustCatalog>("rust_catalog", { refresh }),
   rustListVersions: (client: string) => tauriInvoke<RustVersion[]>("rust_list_versions", { client }),
   rustStatus: (client: string) => tauriInvoke<RustInstallStatus>("rust_status", { client }),
@@ -1651,6 +1672,22 @@ export const ipc = {
   importScan: wrap((folder?: string) => backend().importScan(folder)),
   importPreview: wrap((origin: string, path: string) => backend().importPreview(origin, path)),
   importRun: wrap((origin: string, path: string, name?: string) => backend().importRun(origin, path, name)),
+  /**
+   * "Send log". Nothing is ever sent by itself: `reportPreview` builds a cleaned draft (10 minutes) and
+   * returns its exact text; `reportSend` sends THAT draft, only with `consent: true`. Errors (code: detail):
+   * report_consent_required, report_draft_expired, report_too_large, report_unsafe, report_offline,
+   * report_rate_limited (`retry_after=<seconds>`), report_disabled, report_server_error.
+   */
+  reportPreview: wrap((args: ReportPreviewArgs) => backend().reportPreview(args)),
+  /** The exact text that would be sent for those sections (to copy to the clipboard). `system` is always in. */
+  reportText: wrap((draftId: string, include: ReportSectionName[], comment?: string) => backend().reportText(draftId, include, comment)),
+  /** Writes that same text to `dest` (a path the player chose). */
+  reportSaveFile: wrap((draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => backend().reportSaveFile(draftId, include, comment, dest)),
+  reportSend: wrap((args: ReportSendArgs) => backend().reportSend(args)),
+  /** Reports this computer sent, newest first. The key to erase them never leaves the backend. */
+  reportList: wrap(() => backend().reportList()),
+  /** Asks the server to erase the report and forgets it here. An already-expired one is forgotten too. */
+  reportErase: wrap((code: string) => backend().reportErase(code)),
   /** Catalog of Rust clients. Never fails for lack of network (it falls back to the built-in list); `refresh` asks for a fresh copy now. */
   rustCatalog: wrap((refresh?: boolean) => backend().rustCatalog(refresh)),
   rustListVersions: wrap((client: string) => backend().rustListVersions(client)),

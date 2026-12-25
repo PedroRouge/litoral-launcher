@@ -13,6 +13,7 @@ mod hosting_offer;
 mod ingame;
 mod invite_links;
 mod model;
+mod report;
 mod rust_client;
 mod server_copies;
 mod server_extras;
@@ -125,6 +126,12 @@ pub fn run() {
             rust_client::rust_status,
             rust_client::rust_install,
             rust_client::rust_reinstall,
+            report::report_preview,
+            report::report_text,
+            report::report_save_file,
+            report::report_send,
+            report::report_list,
+            report::report_erase,
             commands::list_instances,
             commands::create_instance,
             commands::delete_instance,
