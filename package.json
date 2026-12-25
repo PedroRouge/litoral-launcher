@@ -1,1 +1,1 @@
-{"name":"litoral-launcher","private":true,"license":"MIT","version":"0.1.38","scripts":{"dev":"npm --prefix ui run dev","build":"npm --prefix ui run build","tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"^2.13.1"}}
+{"name":"litoral-launcher","private":true,"license":"MIT","version":"0.1.39","scripts":{"dev":"npm --prefix ui run dev","build":"npm --prefix ui run build","tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"^2.13.1"}}
