@@ -1,0 +1,18 @@
+# DT_NEEDED libraries the Linux binary of the Litoral Rust Client may link against (checked by verify-linux.sh).
+# Anything else fails the build: a new dynamic dependency is a decision, not an accident, because users must
+# have it installed (docs/LINUX.md lists the packages). One soname per line.
+#
+# libc and friends: always present.
+libc.so.6
+libm.so.6
+libgcc_s.so.1
+libdl.so.2
+libpthread.so.0
+librt.so.1
+ld-linux-x86-64.so.2
+libstdc++.so.6
+# Provided by the desktop (see the package table in docs/LINUX.md); everything else is loaded with dlopen.
+libasound.so.2
+libxkbcommon.so.0
+libudev.so.1
+libdbus-1.so.3

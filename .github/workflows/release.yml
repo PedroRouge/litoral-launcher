@@ -8,6 +8,9 @@ name: Release
 # The Linux job builds deb, rpm and AppImage on its own and keeps them as a workflow artifact. The last job
 # (finalize) uploads them and writes latest.json once more with the Linux entries added, after checking that the
 # Windows entry is untouched. If Linux fails, finalize is skipped and the published Windows release is unchanged.
+# Before anything is built, client-gate refuses the release unless the Rust client catalog (branch rust-catalog,
+# written by rust-client.yml) offers windows-x86_64 AND linux-x86_64 with downloadable, hash-checked assets; that
+# catalog is then the one embedded in both builds (copied over catalog.json, not committed).
 
 on:
   push:
@@ -23,8 +26,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  client-gate:
+    name: Rust client has every platform
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The catalog the launchers read at run time is the one on the branch rust-catalog. It is read with git
+      # (not raw.githubusercontent.com) so there is no cache delay after a client release.
+      - name: Check the Rust client catalog (both platforms, assets downloadable, hashes equal)
+        env:
+          SKIP: ${{ vars.SKIP_CLIENT_GATE }}
+        run: |
+          set -euo pipefail
+          mkdir -p client-catalog
+          if [ "$SKIP" = "true" ]; then
+            echo "::warning::SKIP_CLIENT_GATE is set: this release embeds the catalog of the repository as it is, without the platform check."
+            cp crates/launcher-core/src/rust_client/catalog.json client-catalog/catalog.json
+            exit 0
+          fi
+          if ! git fetch --depth 1 origin rust-catalog 2>/dev/null; then
+            echo "::error::The branch rust-catalog does not exist: no Rust client has been published with Linux yet. Run the workflow 'Rust client' (publish) first."
+            exit 1
+          fi
+          git show FETCH_HEAD:catalog.json > client-catalog/catalog.json
+          if ! node scripts/rust-catalog-check.mjs --catalog client-catalog/catalog.json --require windows-x86_64,linux-x86_64 --verify-download; then
+            echo "::error::The Rust client is not ready for this release (see the list above). Fix it with the workflow 'Rust client' and run this one again."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-catalog
+          path: client-catalog/catalog.json
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Build and publish (Windows)
+    needs: client-gate
     runs-on: windows-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -58,6 +103,17 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
           exit 0
+
+      - uses: actions/download-artifact@v4
+        if: env.RELEASE_EXISTS == 'false'
+        with:
+          name: client-catalog
+          path: client-catalog
+
+      # The Rust client catalog that was just checked becomes the embedded one (build input only, not committed).
+      - name: Embed the checked Rust client catalog
+        if: env.RELEASE_EXISTS == 'false'
+        run: Copy-Item client-catalog/catalog.json crates/launcher-core/src/rust_client/catalog.json -Force
 
       - uses: actions/setup-node@v4
         if: env.RELEASE_EXISTS == 'false'
@@ -165,7 +221,7 @@ jobs:
 
   linux:
     name: Build Linux packages
-    needs: release
+    needs: [release, client-gate]
     # The oldest runner still offered: packages built here run on newer distributions, not the other way round.
     runs-on: ubuntu-22.04
     permissions:
@@ -179,6 +235,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-catalog
+          path: client-catalog
+
+      - name: Embed the checked Rust client catalog
+        run: cp client-catalog/catalog.json crates/launcher-core/src/rust_client/catalog.json
 
       - name: Install system libraries
         run: |

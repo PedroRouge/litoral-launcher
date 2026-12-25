@@ -44,6 +44,19 @@ if ($SkipBuild) { Write-Host "Arbol parcheado en $fork"; return }
 git -C $fork submodule update --init --recursive
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo traer el submodulo SteelMC.' }
 
+# The fork pins a nightly in rust-toolchain.toml. Install exactly that one (minimal profile) and force it, so rustup
+# does not depend on its auto-install (off by default since rustup 1.28) nor download clippy/rust-analyzer for a release.
+$toolchainFile = Join-Path $fork 'rust-toolchain.toml'
+if ((Test-Path $toolchainFile) -and (Get-Command rustup -ErrorAction SilentlyContinue)) {
+  $m = Select-String -Path $toolchainFile -Pattern '^\s*channel\s*=\s*"([^"]+)"' | Select-Object -First 1
+  if ($m) {
+    $channel = $m.Matches[0].Groups[1].Value
+    rustup toolchain install $channel --profile minimal --no-self-update
+    if ($LASTEXITCODE -ne 0) { throw "rustup no pudo instalar $channel." }
+    $env:RUSTUP_TOOLCHAIN = $channel
+  }
+}
+
 Push-Location $fork
 try {
   cargo build --release -p pomme-client --features litoral-only

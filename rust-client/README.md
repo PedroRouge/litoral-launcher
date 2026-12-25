@@ -8,8 +8,8 @@ Litoral Labs y como reconstruirlo.
 | Archivo | Que es |
 |---|---|
 | `patches/0001..0009` | Los cambios de Litoral sobre Pomme, en orden (`git format-patch`). |
-| `build.ps1` | Baja Pomme en el tag exacto, aplica los parches con `git am`, compila y empaqueta. |
-| `package.ps1` | Arma el zip (binario + OpenAL + licencias + `SOURCE.txt`) y `sha256sums.txt`. |
+| `build.ps1` / `package.ps1` | Windows: baja Pomme en el tag exacto, aplica los parches con `git am`, compila y arma el zip (binario + OpenAL.dll + licencias + `SOURCE.txt`). |
+| `build.sh` / `package.sh` | Linux x86_64: lo mismo (zip con `libopenal.so`). `install-build-deps-ubuntu.sh` instala las dependencias (apt); `verify-linux.sh` y `linux-needed-allowlist.txt` son los gates de libs y glibc. |
 | `LICENSE` | GPL-3.0 (Pomme y los parches). |
 | `THIRD_PARTY_LICENSES.md`, `licenses/` | Avisos y textos de AGPL-3.0 (SteelMC) y LGPL (OpenAL Soft). |
 | `SOURCE.txt` | Version de Pomme que se usa (tag y commit) y como pedir/obtener el codigo. |
@@ -36,7 +36,7 @@ git checkout rust-client-v0.2.16-litoral.1      # el tag del release que quieras
 
 El script clona Pomme en `rust-client/work/fork` en el tag `client-v0.2.16+26.3`, aplica los 9 parches, trae el
 submodulo SteelMC fijado por ese tag, ejecuta `cargo build --release -p pomme-client --features litoral-only` y arma
-`rust-client/dist/litoral-rust-client-<version>-windows-x64.zip`. `-SkipBuild` solo clona y aplica los parches
+`rust-client/dist/litoral-rust-client-<version>-windows-x64.zip` (en Linux: `rust-client/build.sh --version <v>`, que deja `...-linux-x86_64.zip`). `-SkipBuild` / `--skip-build` solo clona y aplica los parches
 (comprobacion rapida, sin compilar). `work/` y `dist/` no se versionan.
 
 `OpenAL.dll` no se compila aqui: `tools/fetch_openal.py` de Pomme lo extrae del jar oficial de LWJGL con el sha256

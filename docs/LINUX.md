@@ -67,3 +67,60 @@ smoke test ran only in CI.
 It is still the Windows release script: it builds on Windows and writes a `latest.json` with the Windows entry
 only. A release published by hand with it gets its Linux packages when the workflow runs for the same tag
 (push the tag, or change the version in `tauri.conf.json` on `main`).
+
+## Rust client (beta) on Linux
+
+The **Litoral Rust Client** (a Rust instance, see the README) is published for Windows x64 **and** Linux x86_64 in
+the same release, built from the same patches in the same workflow
+([`rust-client.yml`](../.github/workflows/rust-client.yml), procedure in [RUST_CLIENT_RELEASE.md](RUST_CLIENT_RELEASE.md)).
+The launcher downloads the zip that matches your system the first time you play a Rust instance; nothing to install by hand
+except what your graphics stack may be missing (below). The launcher release itself is refused by CI unless the client
+catalog offers both platforms.
+
+Supported (built on Ubuntu 22.04, glibc 2.35 or newer):
+
+| Distribution | Notes |
+|---|---|
+| Ubuntu 22.04, 24.04 and newer, Linux Mint 21+, Pop!_OS 22.04+ | tested in CI containers |
+| Debian 12 and newer | tested in CI containers |
+| Fedora (current) | tested in CI containers |
+| openSUSE Tumbleweed and Leap 15.6 | tested in CI containers |
+| Arch, Manjaro, EndeavourOS | tested in CI containers (Arch) |
+| SteamOS 3 (Steam Deck) | Arch based; not tested on the device |
+
+Not supported: Debian 11, Ubuntu 20.04, RHEL/Alma/Rocky 8 (glibc older than 2.35), Alpine (musl), NixOS without `nix-ld`,
+ARM (aarch64) and macOS. The launcher shows a message instead of failing silently.
+
+### What the client needs from the system {#vulkan}
+
+A GPU and driver with **Vulkan 1.2**. The client loads the Vulkan loader at run time: without it, or without a driver, it
+exits with code 4 and the launcher says "no Vulkan". Check with `vulkaninfo --summary`.
+
+| Need | Debian / Ubuntu / Mint | Fedora | openSUSE | Arch / SteamOS |
+|---|---|---|---|---|
+| Vulkan loader | `libvulkan1` | `vulkan-loader` | `libvulkan1` | `vulkan-icd-loader` |
+| AMD / Intel driver | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `libvulkan_radeon` / `libvulkan_intel` | `vulkan-radeon` / `vulkan-intel` |
+| NVIDIA | proprietary driver of the distribution | `akmod-nvidia` (RPM Fusion) | NVIDIA repository driver | `nvidia-utils` |
+| No GPU (slow, software) | `mesa-vulkan-drivers` (lavapipe) | `mesa-vulkan-drivers` | `libvulkan_lvp` | `vulkan-swrast` |
+| Shared libraries the binary links | `libxkbcommon0 libasound2 libudev1 libdbus-1-3` | `libxkbcommon alsa-lib systemd-libs dbus-libs` | `libxkbcommon0 libasound2 libudev1 libdbus-1-3` | `libxkbcommon alsa-lib systemd-libs dbus` |
+
+Every desktop already has the last row. The list of linked libraries is enforced at build time
+(`rust-client/linux-needed-allowlist.txt`; the build fails if it grows). X11/Wayland, PipeWire/PulseAudio and
+Vulkan are loaded with `dlopen`, not linked. The zip carries `libopenal.so` (OpenAL Soft, LGPL, replaceable) next to the
+program, exactly like `OpenAL.dll` on Windows; the client looks beside its own executable first, then in the system.
+
+### What CI checks, and what only a person can
+
+CI builds inside `ubuntu:22.04` and fails the release if the binary links a library outside the allowlist or needs a
+glibc symbol newer than 2.35. The same zip is then unpacked in Ubuntu 22.04/24.04, Debian 12, Fedora, Arch and openSUSE
+(Tumbleweed and Leap 15.6): it must link without missing libraries, answer `--help` and, with no Vulkan, exit with code
+4 under a virtual display. A software-Vulkan run (lavapipe) is tried too but does not block a release yet.
+Only a person can check a real GPU (NVIDIA, AMD, Intel, hybrid), Wayland versus X11, the Steam Deck and sound through
+PipeWire; report problems from the console of the launcher.
+
+### Building it yourself
+
+`rust-client/build.sh --version X.Y.Z-litoral.N` (needs git, python3, zip, cmake, ninja, a C/C++ toolchain, rustup and
+`libvulkan-dev libxkbcommon-dev libwayland-dev libasound2-dev libudev-dev libdbus-1-dev`; on Ubuntu,
+`rust-client/install-build-deps-ubuntu.sh` installs all of it). It leaves `rust-client/dist/litoral-rust-client-<v>-linux-x86_64.zip`.
+`rust-client/verify-linux.sh <binary>` runs the same gates as CI.
