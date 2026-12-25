@@ -1,25 +1,33 @@
 {
   "schema": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "clients": [
     {
       "id": "litoral-rust-client",
       "name": "Litoral Rust Client",
       "license": "GPL-3.0-or-later",
       "homepage": "https://github.com/PedroRouge/litoral-launcher",
-      "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.1/rust-client",
+      "sourceUrl": "https://github.com/PedroRouge/litoral-launcher/tree/rust-client-v0.2.16-litoral.3/rust-client",
       "basedOn": "Pomme (PommeMC/Client)",
-      "tag": "v0.2.16-litoral.1",
+      "tag": "v0.2.16-litoral.3",
       "stability": "experimental",
       "needsLitoralAccount": true,
       "builds": [
         {
           "os": "windows",
           "arch": "x86_64",
-          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.1/litoral-rust-client-0.2.16-litoral.1-windows-x64.zip",
-          "sha256": "c826dfe88cb59da6d3e65daa7d50406453150b00063f5d4ca130366576b80603",
-          "size": 34511074,
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.3/litoral-rust-client-0.2.16-litoral.3-windows-x64.zip",
+          "sha256": "8d335d3efc84228de947cceb10abee80bb545dbe12eadc2a684d5f57546d305d",
+          "size": 35793070,
           "exe": "litoral-rust-client/litoral-rust-client.exe"
+        },
+        {
+          "os": "linux",
+          "arch": "x86_64",
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.2.16-litoral.3/litoral-rust-client-0.2.16-litoral.3-linux-x86_64.zip",
+          "sha256": "98729ef319f1990d42a1c37a906cb0a88332020dc7e7bc60a235ce69eaa7c966",
+          "size": 36343612,
+          "exe": "litoral-rust-client/litoral-rust-client"
         }
       ],
       "versions": [
