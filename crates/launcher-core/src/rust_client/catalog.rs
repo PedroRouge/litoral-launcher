@@ -664,6 +664,29 @@ mod tests {
     }
 
     #[test]
+    fn the_embedded_versions_are_split_by_what_was_actually_tested() {
+        let e = embedded(&release()).expect("embedded");
+        let vs = &e.catalog.clients[0].versions;
+        let of = |s: Support| -> Vec<&str> { vs.iter().filter(|v| v.support == s).map(|v| v.mc.as_str()).collect() };
+        assert_eq!(of(Support::Native), ["26.3"]);
+        let mut translated = of(Support::Translated);
+        translated.sort();
+        let mut want = vec!["1.21.11", "1.21.10", "1.21.8", "1.21.6", "1.21.5", "1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.2", "1.20.1"];
+        want.sort();
+        assert_eq!(translated, want);
+        for mc in ["26.4", "26.2", "26.1.2", "1.21.9", "1.21.7", "1.21.2", "1.21", "1.20.5", "1.20.3", "1.20"] {
+            assert!(of(Support::Untested).contains(&mc), "{mc} stays untested");
+        }
+        // An untested version always says why, in both languages; the one flaky verified version says so too.
+        for v in vs.iter().filter(|v| v.support == Support::Untested || v.mc == "1.21.10") {
+            let c = v.caveat.as_ref().unwrap_or_else(|| panic!("{} needs a caveat", v.mc));
+            assert!(!c.es.is_empty() && !c.en.is_empty(), "{}", v.mc);
+        }
+        let mut seen = std::collections::HashSet::new();
+        assert!(vs.iter().all(|v| seen.insert(v.mc.as_str())), "no duplicated version");
+    }
+
+    #[test]
     fn redirects_only_go_to_github_hosts_over_https() {
         let u = |s: &str| reqwest::Url::parse(s).unwrap();
         for ok in [

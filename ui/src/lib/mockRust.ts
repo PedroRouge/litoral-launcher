@@ -37,14 +37,68 @@ const CLIENT: RustClientInfo = {
   buildUrl: "https://github.com/Mates-Labs/litoral-rust-client/releases/download/v0.2.16-litoral.1/litoral-rust-client-windows-x86_64.zip",
   versions: [
     V("26.3", "native"),
-    V("26.2", "translated"),
-    V("26.1.2", "translated"),
-    V("1.21.11", "untested"),
-    V("1.21.1", "untested"),
-    V("1.20.6", "untested"),
-    V("1.20.1", "translated", {
-      es: "Probada contra un servidor Litoral: el cliente puede desconectarse por un error de traducción de protocolo.",
-      en: "Tested against a Litoral server: the client may drop the connection because of a protocol translation bug.",
+    V("26.4", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.2", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1.2", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1.1", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("26.1", "untested", {
+      es: "Sin probar: no hubo servidor de prueba para esta versión.",
+      en: "Untested: no test server was available for this version.",
+    }),
+    V("1.21.11", "translated"),
+    V("1.21.10", "translated", {
+      es: "Verificada. En una corrida falló una vez al colocar un bloque a los ~5 min; no se repitió.",
+      en: "Verified. In one run a block placement failed once at ~5 min; it did not repeat.",
+    }),
+    V("1.21.9", "untested", {
+      es: "Sin probar: mismo protocolo (773) que 1.21.10, no probada por separado.",
+      en: "Untested: same protocol (773) as 1.21.10, not tested separately.",
+    }),
+    V("1.21.8", "translated"),
+    V("1.21.7", "untested", {
+      es: "Sin probar: mismo protocolo (772) que 1.21.8, no probada por separado.",
+      en: "Untested: same protocol (772) as 1.21.8, not tested separately.",
+    }),
+    V("1.21.6", "translated"),
+    V("1.21.5", "translated"),
+    V("1.21.4", "translated"),
+    V("1.21.3", "translated"),
+    V("1.21.2", "untested", {
+      es: "Sin probar: mismo protocolo (768) que 1.21.3, no probada por separado.",
+      en: "Untested: same protocol (768) as 1.21.3, not tested separately.",
+    }),
+    V("1.21.1", "translated"),
+    V("1.21", "untested", {
+      es: "Sin probar: mismo protocolo (767) que 1.21.1, no probada por separado.",
+      en: "Untested: same protocol (767) as 1.21.1, not tested separately.",
+    }),
+    V("1.20.6", "translated"),
+    V("1.20.5", "untested", {
+      es: "Sin probar: mismo protocolo (766) que 1.20.6, no probada por separado.",
+      en: "Untested: same protocol (766) as 1.20.6, not tested separately.",
+    }),
+    V("1.20.4", "translated"),
+    V("1.20.3", "untested", {
+      es: "Sin probar: mismo protocolo (765) que 1.20.4, no probada por separado.",
+      en: "Untested: same protocol (765) as 1.20.4, not tested separately.",
+    }),
+    V("1.20.2", "translated"),
+    V("1.20.1", "translated"),
+    V("1.20", "untested", {
+      es: "Sin probar: mismo protocolo (763) que 1.20.1, no probada por separado.",
+      en: "Untested: same protocol (763) as 1.20.1, not tested separately.",
     }),
   ],
   notes: {
