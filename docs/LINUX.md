@@ -91,23 +91,51 @@ Supported (built on Ubuntu 22.04, glibc 2.35 or newer):
 Not supported: Debian 11, Ubuntu 20.04, RHEL/Alma/Rocky 8 (glibc older than 2.35), Alpine (musl), NixOS without `nix-ld`,
 ARM (aarch64) and macOS. The launcher shows a message instead of failing silently.
 
-### What the client needs from the system {#vulkan}
+### Vulkan
 
-A GPU and driver with **Vulkan 1.2**. The client loads the Vulkan loader at run time: without it, or without a driver, it
-exits with code 4 and the launcher says "no Vulkan". Check with `vulkaninfo --summary`.
+<a id="vulkan"></a>
 
-| Need | Debian / Ubuntu / Mint | Fedora | openSUSE | Arch / SteamOS |
+**ES.** El cliente Rust necesita un driver con Vulkan 1.2. Si el launcher dice "sin Vulkan", instala el cargador y el driver de tu GPU y vuelve a jugar:
+
+| Familia | Comando |
+|---|---|
+| Debian, Ubuntu, Mint (apt) | `sudo apt install libvulkan1 mesa-vulkan-drivers` |
+| Fedora (dnf) | `sudo dnf install vulkan-loader mesa-vulkan-drivers` |
+| openSUSE (zypper) | `sudo zypper install libvulkan1 Mesa-vulkan-drivers` |
+| Arch, SteamOS (pacman) | `sudo pacman -S vulkan-icd-loader` + el driver de tu GPU: `vulkan-radeon` (AMD), `vulkan-intel` (Intel) o `nvidia-utils` (NVIDIA) |
+
+NVIDIA en Debian/Ubuntu/Fedora/openSUSE: usa el driver propietario de tu distribucion. Verifica con `vulkaninfo --summary` (paquete `vulkan-tools`): debe listar tu GPU con Vulkan 1.2 o superior.
+
+**EN.** The Rust client needs a Vulkan 1.2 driver. If the launcher says "no Vulkan", install the loader and your GPU driver (commands above), then play again. NVIDIA on Debian/Ubuntu/Fedora/openSUSE: use your distribution's proprietary driver. Verify with `vulkaninfo --summary` (package `vulkan-tools`): it must list your GPU with Vulkan 1.2 or newer.
+
+### glibc too old / glibc demasiado vieja
+
+**ES.** El cliente exige glibc 2.35 o mas nueva (Ubuntu 22.04+, Debian 12+, Fedora, openSUSE Leap 15.6/Tumbleweed, Arch, Mint 21+, SteamOS 3). En Debian 11, Ubuntu 20.04 o RHEL/Alma/Rocky 8 no arranca (`version 'GLIBC_2.xx' not found`): actualiza la distribucion.
+**EN.** The client needs glibc 2.35 or newer (the distributions above). On Debian 11, Ubuntu 20.04 or RHEL/Alma/Rocky 8 it will not start (`version 'GLIBC_2.xx' not found`): upgrade the distribution.
+
+### No display / sin pantalla
+
+**ES.** El cliente abre una ventana: necesita una sesion grafica (X11 o Wayland), es decir `DISPLAY` o `WAYLAND_DISPLAY` definidos. Por SSH, en una consola de texto o en un contenedor sin pantalla no funciona; inicia el launcher desde el escritorio.
+**EN.** The client opens a window, so it needs a graphical session (X11 or Wayland): `DISPLAY` or `WAYLAND_DISPLAY` must be set. It does not work over plain SSH, on a text console or in a container without a display; start the launcher from the desktop.
+
+### What the client needs from the system
+
+A GPU and driver with **Vulkan 1.2** (section above). Besides that, a normal desktop already has everything; the real
+dependency list of the 0.2.16-litoral.1 binary (`readelf -d`) is only `libc`, `libm`, `libgcc_s`, `libudev` and `libdbus-1`.
+Everything else is loaded with `dlopen` when needed, so a missing one shows up at run time, not at start:
+
+| Loaded at run time | Debian / Ubuntu / Mint | Fedora | openSUSE | Arch / SteamOS |
 |---|---|---|---|---|
 | Vulkan loader | `libvulkan1` | `vulkan-loader` | `libvulkan1` | `vulkan-icd-loader` |
-| AMD / Intel driver | `mesa-vulkan-drivers` | `mesa-vulkan-drivers` | `libvulkan_radeon` / `libvulkan_intel` | `vulkan-radeon` / `vulkan-intel` |
-| NVIDIA | proprietary driver of the distribution | `akmod-nvidia` (RPM Fusion) | NVIDIA repository driver | `nvidia-utils` |
-| No GPU (slow, software) | `mesa-vulkan-drivers` (lavapipe) | `mesa-vulkan-drivers` | `libvulkan_lvp` | `vulkan-swrast` |
-| Shared libraries the binary links | `libxkbcommon0 libasound2 libudev1 libdbus-1-3` | `libxkbcommon alsa-lib systemd-libs dbus-libs` | `libxkbcommon0 libasound2 libudev1 libdbus-1-3` | `libxkbcommon alsa-lib systemd-libs dbus` |
+| X11 (winit) | `libx11-6 libxcursor1 libxi6 libxrandr2 libxcb1 libxkbcommon-x11-0` | `libX11 libXcursor libXi libXrandr libxcb libxkbcommon-x11` | `libX11-6 libXcursor1 libXi6 libXrandr2 libxcb1 libxkbcommon-x11-0` | `libx11 libxcursor libxi libxrandr libxcb libxkbcommon-x11` |
+| Wayland, xkb | `libwayland-client0 libxkbcommon0` | `libwayland-client libxkbcommon` | `libwayland-client0 libxkbcommon0` | `wayland libxkbcommon` |
+| Sound (OpenAL Soft) | `libasound2` / PipeWire / PulseAudio | `alsa-lib` | `libasound2` | `alsa-lib` |
+| Linked: udev, dbus | `libudev1 libdbus-1-3` | `systemd-libs dbus-libs` | `libudev1 libdbus-1-3` | `systemd-libs dbus` |
 
-Every desktop already has the last row. The list of linked libraries is enforced at build time
-(`rust-client/linux-needed-allowlist.txt`; the build fails if it grows). X11/Wayland, PipeWire/PulseAudio and
-Vulkan are loaded with `dlopen`, not linked. The zip carries `libopenal.so` (OpenAL Soft, LGPL, replaceable) next to the
-program, exactly like `OpenAL.dll` on Windows; the client looks beside its own executable first, then in the system.
+(Without X11 libraries the client stops with "Failed to load one of xlib's shared libraries": install the X11 row.)
+The linked list is enforced at build time (`rust-client/linux-needed-allowlist.txt`; the build fails if it grows). The zip
+carries `libopenal.so` (OpenAL Soft, LGPL, replaceable) next to the program, like `OpenAL.dll` on Windows; the client looks
+beside its own executable first, then in the system. The client logs the graphics adapter at start (`GPU: <name> (Vulkan x.y.z)`).
 
 ### What CI checks, and what only a person can
 

@@ -33,7 +33,7 @@ Jobs, en orden:
 4. `smoke-linux` (bloqueante): el mismo zip en contenedores de Ubuntu 22.04 y 24.04, Debian 12, Fedora, Arch,
    openSUSE Tumbleweed y Leap 15.6: enlaza, `--help` sale 0 y **sin Vulkan sale con codigo 4** (lo que el launcher
    convierte en `rust_no_vulkan`). `smoke-lavapipe` (Xvfb + Vulkan por software) corre aparte y **no bloquea**
-   (`continue-on-error`): no esta verificado en runners de GitHub; cuando salga verde varias veces, se quita.
+   (`continue-on-error`): en Docker local (Ubuntu 24.04) funciona y el cliente informa `GPU: llvmpipe`, pero no esta verificado en runners de GitHub; cuando salga verde varias veces, se quita.
 5. `publish`: arma `catalog.json` con **una entrada por plataforma** (`scripts/rust-client-catalog.mjs`), crea el
    pre-release con ambos zips + `sha256sums.txt`, **vuelve a descargar los assets publicados y compara hash y tamano**
    (`scripts/rust-catalog-check.mjs --verify-download`) y comprueba que sigue siendo pre-release y que `latest` no cambio.

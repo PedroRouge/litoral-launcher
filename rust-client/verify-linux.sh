@@ -31,7 +31,7 @@ fi
 
 # Highest version of each symbol family the binary imports.
 dyn="$(objdump -T "$bin" 2>/dev/null || true)"
-highest() { echo "$dyn" | grep -oE "$1_[0-9][0-9.]*" | sed "s/^$1_//" | LC_ALL=C sort -V | tail -n1; }
+highest() { { echo "$dyn" | grep -oE "$1_[0-9][0-9.]*" || true; } | sed "s/^$1_//" | LC_ALL=C sort -V | tail -n1; }
 newer() { [ "$(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort -V | tail -n1)" != "$2" ]; }  # true when $1 > $2
 g="$(highest GLIBC)"; gx="$(highest GLIBCXX)"
 echo "Highest GLIBC symbol:    ${g:-none}  (limit $max_glibc)"

@@ -24,7 +24,7 @@ install_pkgs() {
     apt-get update -qq >/dev/null
     apt-get install -y -qq --no-install-recommends "$@" >/dev/null
   elif command -v dnf >/dev/null; then dnf install -y -q "$@" >/dev/null
-  elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed "$@" >/dev/null
+  elif command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed "$@" >/dev/null
   elif command -v zypper >/dev/null; then zypper --non-interactive -q install --no-recommends "$@" >/dev/null
   else echo "No supported package manager." >&2; exit 2; fi
 }
@@ -41,19 +41,19 @@ case "$fam" in
   apt)
     apt-get update -qq >/dev/null
     asound=libasound2; apt-cache show libasound2t64 >/dev/null 2>&1 && asound=libasound2t64
-    runtime=(libxkbcommon0 "$asound" libudev1 libdbus-1-3 libstdc++6)
+    runtime=(libxkbcommon0 libxkbcommon-x11-0 "$asound" libudev1 libdbus-1-3 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxrandr2)
     tools=(unzip xvfb xauth procps ca-certificates)
     vkloader=(libvulkan1); vkdriver=(mesa-vulkan-drivers) ;;
   dnf)
-    runtime=(libxkbcommon alsa-lib systemd-libs dbus-libs libstdc++)
+    runtime=(libxkbcommon libxkbcommon-x11 alsa-lib systemd-libs dbus-libs libX11 libX11-xcb libxcb libXcursor libXi libXrandr)
     tools=(unzip xorg-x11-server-Xvfb xorg-x11-xauth procps-ng)
     vkloader=(vulkan-loader); vkdriver=(mesa-vulkan-drivers) ;;
   pacman)
-    runtime=(libxkbcommon alsa-lib systemd-libs dbus gcc-libs)
+    runtime=(libxkbcommon libxkbcommon-x11 alsa-lib systemd-libs dbus libx11 libxcb libxcursor libxi libxrandr)
     tools=(unzip xorg-server-xvfb xorg-xauth procps-ng)
     vkloader=(vulkan-icd-loader); vkdriver=(vulkan-swrast) ;;
   zypper)
-    runtime=(libxkbcommon0 libasound2 libudev1 libdbus-1-3 libstdc++6)
+    runtime=(libxkbcommon0 libxkbcommon-x11-0 libasound2 libudev1 libdbus-1-3 libX11-6 libX11-xcb1 libxcb1 libXcursor1 libXi6 libXrandr2)
     tools=(unzip xvfb-run xauth procps)
     vkloader=(libvulkan1); vkdriver=(libvulkan_lvp) ;;
 esac
@@ -85,13 +85,16 @@ run_xvfb() {  # run_xvfb <seconds> <command...>: exit code of the command, 124 =
 
 if [ "$stage" = "vulkan-missing" ]; then
   echo "-- no Vulkan"
-  has_loader=0; ldconfig -p | grep -q 'libvulkan\.so' && has_loader=1
-  echo "  (libvulkan loader present before: $has_loader)"
-  set +e
-  run_xvfb 90 env -u VK_DRIVER_FILES "$bin" "${args[@]}" >"$work/novk.log" 2>&1; code=$?
-  set -e
-  tail -n 5 "$work/novk.log" | sed 's/^/    | /'
-  if [ "$code" -eq 4 ]; then ok "no loader/driver -> exit 4"; else bad "no loader/driver: exit $code (expected 4)"; fi
+  # The test tools (xvfb) can pull Mesa's software Vulkan in (openSUSE does): then there is no "no loader" case.
+  if ldconfig -p | grep -q 'libvulkan\.so'; then
+    echo "  skip: the Vulkan loader came with the test tools on this distribution"
+  else
+    set +e
+    run_xvfb 90 env -u VK_DRIVER_FILES "$bin" "${args[@]}" >"$work/novk.log" 2>&1; code=$?
+    set -e
+    tail -n 5 "$work/novk.log" | sed 's/^/    | /'
+    if [ "$code" -eq 4 ]; then ok "no loader/driver -> exit 4"; else bad "no loader/driver: exit $code (expected 4)"; fi
+  fi
 
   echo "-- loader without driver"
   install_pkgs "${vkloader[@]}"
