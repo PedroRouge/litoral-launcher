@@ -129,3 +129,16 @@ test("CLI: the generator and the gate work together on local assets", () => {
   assert.match(emb.stderr, /missing platform linux-x86_64/);
   assert.equal(spawnSync(process.execPath, [join(scripts, "rust-catalog-check.mjs"), "--no-require"], { encoding: "utf8" }).status, 0);
 });
+
+test("rust-catalog-branch.sh pushes to the remote with GH_TOKEN set and never prints the token", () => {
+  const bare = join(mkdtempSync(join(tmpdir(), "rc-bare-")), "remote.git").replace(/\\/g, "/");
+  assert.equal(spawnSync("git", ["init", "--bare", "--quiet", bare], { encoding: "utf8" }).status, 0);
+  const r = spawnSync("bash", [join(scripts, "rust-catalog-branch.sh"), "--seed", "--push"], {
+    encoding: "utf8",
+    env: { ...process.env, REMOTE_URL: bare, GH_TOKEN: "ghs_FAKE_TOKEN_FOR_TEST_0123456789" },
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(!(r.stdout + r.stderr).includes("FAKE_TOKEN"));
+  const ref = spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "refs/heads/rust-catalog"], { encoding: "utf8" });
+  assert.equal(ref.status, 0);
+});

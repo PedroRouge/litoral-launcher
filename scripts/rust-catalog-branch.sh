@@ -80,7 +80,15 @@ if git diff --cached --quiet; then echo "The branch already has this catalog: no
 git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "$message"
 git --no-pager log --stat -1 --format='%h %s'
 if [ "$push" -eq 1 ]; then
-  git push "$remote" "HEAD:refs/heads/$branch"
+  # In CI the temporary clone has no credentials: authenticate this one push with GH_TOKEN (never printed;
+  # the header is passed through the environment, not through the command line).
+  if [ -n "${GH_TOKEN:-}" ] && [[ "$url" == https://github.com/* ]]; then
+    basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" \
+      git push "$remote" "HEAD:refs/heads/$branch"
+  else
+    git push "$remote" "HEAD:refs/heads/$branch"
+  fi
   echo "Pushed $remote/$branch."
 else
   echo "Dry run: not pushed (add --push)."
