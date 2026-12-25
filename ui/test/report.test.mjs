@@ -78,3 +78,9 @@ test("mock report flags", async () => {
   }
   store.delete("mockReport");
 });
+
+test("X11 libraries get a command per family", () => {
+  assert.equal(libraryCommand("libX11", "debian"), "sudo apt install libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0");
+  assert.equal(libraryCommand("libX11", "arch"), "sudo pacman -S libx11 libxcursor libxi libxrandr libxkbcommon-x11");
+  assert.match(codeText("rust_missing_library", "distro=suse lib=libX11", false), /zypper install libX11-6/);
+});

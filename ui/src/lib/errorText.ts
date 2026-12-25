@@ -19,6 +19,7 @@ const LIB_PACKAGE: Record<string, [string, string, string, string]> = {
   "libxkbcommon.so.0": ["libxkbcommon0", "libxkbcommon", "libxkbcommon0", "libxkbcommon"],
   "libudev.so.1": ["libudev1", "systemd-libs", "libudev1", "systemd-libs"],
   "libdbus-1.so.3": ["libdbus-1-3", "dbus-libs", "libdbus-1-3", "dbus"],
+  libX11: ["libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0", "libX11 libXcursor libXi libXrandr libxkbcommon-x11", "libX11-6 libXcursor1 libXi6 libXrandr2 libxkbcommon-x11-0", "libx11 libxcursor libxi libxrandr libxkbcommon-x11"],
 };
 const INSTALL: Record<string, [string, number]> = {
   debian: ["sudo apt install", 0],

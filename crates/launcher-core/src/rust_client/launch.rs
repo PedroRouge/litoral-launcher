@@ -249,6 +249,9 @@ const DISPLAY_HINTS: &[&str] = &[
     "could not connect to display",
 ];
 
+/// The client loads X11 with dlopen and says this (no ld.so message) when one of the libraries is missing.
+const XLIB_HINT: &str = "failed to load one of xlib's shared libraries";
+
 static LOADER_LIBRARY: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"error while loading shared libraries: ([A-Za-z0-9._+\-]{1,64}):").expect("valid pattern"));
 static GLIBC_NEEDED: std::sync::LazyLock<regex::Regex> =
@@ -314,6 +317,9 @@ pub fn classify_exit_on(host: &Host, code: Option<i32>, secs: u64, tail: &[Strin
         if let Some(c) = LOADER_LIBRARY.captures(&text) {
             let lib = &c[1];
             return Some(if lib.starts_with("libvulkan") { no_vulkan(host, Some(lib)) } else { MISSING_LIBRARY.with([distro_word(host), Some(format!("lib={lib}"))].into_iter().flatten().collect::<Vec<_>>().join(" ")) });
+        }
+        if lower.contains(XLIB_HINT) {
+            return Some(MISSING_LIBRARY.with([distro_word(host), Some("lib=libX11".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" ")));
         }
         if DISPLAY_HINTS.iter().any(|h| lower.contains(h)) {
             return Some(NO_DISPLAY);
@@ -846,6 +852,11 @@ mod tests {
         assert_eq!(
             issue(&DEBIAN, Some(1), 0, &["/lib64/libstdc++.so.6: version `GLIBCXX_3.4.30' not found"]),
             ("rust_glibc_too_old", Some("need=GLIBCXX_3.4.30".into()))
+        );
+        // X11 libraries loaded by the client itself.
+        assert_eq!(
+            issue(&DEBIAN, Some(1), 1, &["Failed to load one of xlib's shared libraries"]),
+            ("rust_missing_library", Some("distro=debian lib=libX11".into()))
         );
         // No window to open.
         assert_eq!(

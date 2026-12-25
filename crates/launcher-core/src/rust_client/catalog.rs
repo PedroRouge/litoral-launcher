@@ -28,7 +28,7 @@ pub const RELEASES_REPO: &str = "PedroRouge/litoral-launcher";
 pub const RELEASE_TAG_PREFIX: &str = "rust-client-v";
 /// Where the published catalog is read from (best effort: offline or missing, the built-in one is used).
 pub const DEFAULT_REMOTE: &str =
-    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/main/crates/launcher-core/src/rust_client/catalog.json";
+    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json";
 
 /// Files may only come from a client release of the launcher's own repository: fixed host, fixed repository,
 /// a tag that starts with `rust-client-v`, and exactly `<tag>/<file>` after that. One entry per allowed place.
