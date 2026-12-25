@@ -4,8 +4,10 @@ import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
 import { LOADER_LABEL } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
-import { codeText } from "../../lib/errorText";
-import { FIX_LABEL, VCREDIST_URL, VULKAN_URL, isRust, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
+import { codeText, exitCommand } from "../../lib/errorText";
+import { copyText } from "../../lib/clipboard";
+import { ReportDialog } from "../report/ReportDialog";
+import { FIX_LABEL, LINUX_HELP_URL, VCREDIST_URL, isRust, vulkanHelpUrl, rustJobTitle, needsLitoralAccount, openAccountMenu, rustExitAdvice } from "../../lib/rust";
 import { RustReinstall } from "../instances/RustReinstall";
 import { Button } from "./Glass";
 import { DownloadControls, DownloadStatus } from "./DownloadStatus";
@@ -22,6 +24,8 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   const phase = launch.phase;
   const pct = launch.phase === "idle" ? 0 : Math.round(launch.progress * 100);
   const [helping, setHelping] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [cmdCopied, setCmdCopied] = useState(false);
   const inst = instances.find((i) => i.id === instanceId);
   const name = inst?.name ?? "";
   // A Rust instance plays only with the Litoral account in use: the Play screen says so and offers the way out.
@@ -47,7 +51,8 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
   let detail = "";
   let tone: "ready" | "busy" | "run" = "ready";
   // Rust errors keep only the reason code: the text is translated at render so a language change updates it.
-  const failedText = failed ? ((failed.code && codeText(failed.code, "", language === "es")) || failed.message) : "";
+  const command = failed ? exitCommand(failed.code, failed.detail) : "";
+  const failedText = failed ? ((failed.code && codeText(failed.code, failed.detail ?? "", language === "es")) || failed.message) : "";
   if (failed) { status = failedText; tone = "ready"; }
   if (busyElsewhere) status = tx(language, "Another instance is running", "Hay otra instancia en ejecución");
   else if (mine && phase === "verifying") { label = tx(language, "VERIFYING", "VERIFICANDO"); status = messageText(language, launch.message); tone = "busy"; }
@@ -119,7 +124,19 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           <p className="play-status play-status-err" data-tone="err">
             <i /> <span className="clamp3" title={status}>{firstSentence(status)}</span>
           </p>
-          {advice.fixes.includes("reinstall") && inst?.rustClient && (
+          {command && (
+            <button
+              type="button"
+              className="play-cmd mono"
+              title={command}
+              aria-label={tx(language, `Copy the command: ${command}`, `Copiar el comando: ${command}`)}
+              onClick={() => void copyText(command).then((ok) => { setCmdCopied(ok); window.setTimeout(() => setCmdCopied(false), 2000); })}
+            >
+              <code>{command}</code>
+              <span aria-live="polite">{cmdCopied ? tx(language, "Copied", "Copiado") : tx(language, "Copy", "Copiar")}</span>
+            </button>
+          )}
+          {advice.fixes.includes("reinstall") && !command && inst?.rustClient && (
             <RustReinstall client={inst.rustClient} primary className="play-reinstall" />
           )}
           {primaryRetry && (
@@ -128,8 +145,10 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           <div className="play-fail-links">
             {advice.fixes.filter((f) => f !== "reinstall" && !(primaryRetry && f === "retry")).map((f) => f === "log" ? (
               <button key={f} type="button" className="link link-err" onClick={() => setView("console")}>{tx(language, FIX_LABEL.log[0], FIX_LABEL.log[1])} <ArrowRight /></button>
-            ) : f === "vcredist" || f === "vulkan" ? (
-              <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : VULKAN_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
+            ) : f === "report" ? (
+              <button key={f} type="button" className="link link-err" onClick={() => setReporting(true)}>{tx(language, FIX_LABEL.report[0], FIX_LABEL.report[1])}</button>
+            ) : f === "vcredist" || f === "vulkan" || f === "distro-help" ? (
+              <button key={f} type="button" className="link link-err" onClick={() => openUrl(f === "vcredist" ? VCREDIST_URL : f === "vulkan" ? vulkanHelpUrl() : LINUX_HELP_URL)}>{tx(language, FIX_LABEL[f][0], FIX_LABEL[f][1])}</button>
             ) : (
               <button key={f} type="button" className="link link-err" onClick={() => void play(instanceId)}>{tx(language, FIX_LABEL.retry[0], FIX_LABEL.retry[1])}</button>
             ))}
@@ -158,6 +177,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
           </span>
         </p>
       )}
+      {reporting && failed && <ReportDialog scope={{ kind: "instance", id: instanceId }} reason={failed.code ?? undefined} exitCode={failed.exitCode} onClose={() => setReporting(false)} />}
       {helping && <HelpDialog target={{ kind: "instance", id: instanceId, name }} onClose={() => setHelping(false)} />}
     </div>
   );

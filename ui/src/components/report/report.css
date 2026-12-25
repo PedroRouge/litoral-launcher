@@ -1,0 +1,76 @@
+/* "Send log" dialog */
+.rp-dialog .dialog-foot { row-gap: 8px; }
+.rp { display: flex; flex-direction: column; gap: 12px; }
+.rp-lead { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.rp-not { margin: -4px 0 0; }
+.rp-clean { margin: 0; font-size: 12.5px; }
+.rp-sec { display: flex; flex-direction: column; gap: 6px; }
+.rp-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rp-check { align-items: center; min-height: 28px; }
+.rp-check input { margin-top: 0; accent-color: var(--green); width: 16px; height: 16px; flex: none; }
+.rp-check input:disabled { opacity: 0.7; cursor: not-allowed; }
+.rp-check b { font-size: 13.5px; font-weight: 650; }
+.rp-meta { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rp-box { margin: 0; max-height: 116px; overflow: auto; padding: 9px 11px; border-radius: 10px; background: rgba(0, 0, 0, 0.34); border: 1px solid var(--line-soft); font-size: 11.5px; line-height: 1.5; white-space: pre; user-select: text; overflow-wrap: normal; word-break: normal; }
+.rp-box:focus-visible { outline: none; border-color: rgba(212, 255, 0, 0.6); box-shadow: 0 0 0 3px rgba(212, 255, 0, 0.18); }
+.rp-sec[data-off] .rp-box { max-height: 38px; opacity: 0.45; transition: max-height 0.25s var(--ease), opacity 0.2s; }
+.rp-size { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rp-size b { color: var(--ink); font-weight: 650; }
+.rp-size small { color: var(--warn); }
+.rp-size[data-over] small, .rp-size[data-over] b { color: var(--err); }
+.rp-bar { flex: 1 1 120px; height: 6px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.12); }
+.rp-bar i { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width 0.3s var(--ease), background 0.2s; }
+.rp-size[data-near] .rp-bar i { background: var(--warn); }
+.rp-size[data-over] .rp-bar i { background: var(--err); }
+.rp-comment { min-height: 64px; font-size: 16px; }
+.rp-count { display: flex; justify-content: space-between; gap: 10px; margin: 0; }
+.rp-count[data-over] { color: var(--err); }
+.rp-num { font-variant-numeric: tabular-nums; }
+.rp-consent { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line-soft); font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.rp-consent .check-row input { accent-color: var(--green); width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.rp-privacy { align-self: flex-start; font-size: 12.5px; margin-left: 26px; }
+.rp-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; }
+.rp-sub { margin-top: 4px; color: var(--ink-2); }
+.rp-why { flex: 1 0 100%; margin: 0 0 2px; text-align: right; font-size: 12.5px; color: var(--warn); line-height: 1.35; }
+.rp-skel { display: flex; flex-direction: column; gap: 10px; }
+.rp-skel-text { font-size: 12.5px; color: var(--ink-3); }
+.rp-spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(11, 11, 13, 0.3); border-top-color: var(--on-green); display: inline-block; vertical-align: -2px; animation: rp-turn 0.7s linear infinite; }
+@keyframes rp-turn { to { transform: rotate(360deg); } }
+.rp-done { display: flex; flex-direction: column; gap: 12px; }
+.rp-done-lead { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.rp-code { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border-radius: 14px; background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(212, 255, 0, 0.28); }
+.rp-code[data-erased] { border-color: var(--line-soft); opacity: 0.55; }
+.rp-code[data-erased] .rp-code-text { text-decoration: line-through; }
+.rp-code-text { font-family: var(--font-display); font-variation-settings: "wdth" 118; font-size: 32px; font-weight: 760; letter-spacing: 0.06em; color: var(--green-ink); user-select: text; overflow-wrap: anywhere; }
+.btn[data-state="fail"] { color: var(--err); }
+.btn[data-state="ok"] { color: var(--green-ink); }
+@media (prefers-reduced-motion: reduce) { .rp-spin { animation-duration: 2s; } .rp-sec[data-off] .rp-box, .rp-bar i { transition: none; } }
+
+/* Command to copy under a Linux exit error (Play screen) */
+.play-cmd { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 100%; margin-top: 6px; padding: 5px 6px 5px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.34); color: var(--ink-2); cursor: pointer; text-align: left; transition: border-color 0.15s, background 0.15s, transform 0.12s var(--ease); }
+.play-cmd code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; user-select: text; }
+.play-cmd span { flex: none; font-family: var(--font-sans); font-size: 11.5px; font-weight: 650; color: var(--green-ink); padding: 3px 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); }
+.play-cmd:hover { border-color: rgba(212, 255, 0, 0.4); background: rgba(0, 0, 0, 0.45); }
+.play-cmd:active { transform: scale(0.985); }
+.play-cmd:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+/* Settings -> Help: my reports */
+.rp-mine { display: block; }
+.rp-mine-body { display: flex; flex-direction: column; gap: 8px; max-width: none; width: 100%; }
+.rp-mine-body small { max-width: none; }
+.rp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rp-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.rp-item:first-child { border-top: 0; }
+.rp-item-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-item-code { font-size: 14px; font-weight: 650; color: var(--green-ink); letter-spacing: 0.04em; user-select: text; }
+.rp-item-hint { max-width: 22ch; text-align: right; color: var(--ink-3); }
+.rp-sec:first-of-type .rp-box { max-height: 78px; }
+
+/* Tighter error block when the Play screen has a command and three exits to show (900x580 hero must not clip) */
+.play-fail .play-cmd { margin-top: 0; padding: 2px 4px 2px 9px; font-size: 11px; }
+.play-fail .play-cmd span { padding: 1px 7px; }
+.play-fail .play-reinstall { margin: 4px 0 0; }
+.play-fail .play-fail-links { margin-top: 2px; gap: 2px 12px; }
+.play-fail .play-fail-links .link { line-height: 1.3; }
+.play-fail .play-fail-links { gap: 0 12px; }
+.rp-item .form-err { color: var(--err); }

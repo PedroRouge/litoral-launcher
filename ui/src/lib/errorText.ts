@@ -123,7 +123,7 @@ const COPY: Record<string, Text> = {
   report_consent_required: () => ["Tick the box that says you agree to send the report.", "Marcá la casilla que dice que aceptás enviar el reporte."],
   report_draft_expired: () => ["The preview is too old. Open it again to review it.", "La vista previa venció. Abrila de nuevo para revisarla."],
   report_too_large: () => ["The report is too big. Untick a section or shorten the comment.", "El reporte es muy grande. Destildá alguna sección o acortá el comentario."],
-  report_unsafe: () => ["The log could not be cleaned safely, so nothing was sent. Use Copy and review it first.", "No se pudo limpiar el registro de forma segura, así que no se envió nada. Usá Copiar y revisalo antes."],
+  report_unsafe: () => ["We found something that looks like sensitive data, so nothing is sent. Copy the log and review it yourself.", "Detectamos algo que parece un dato sensible; no se envía. Copiá el registro y revisalo."],
   report_offline: () => ["No connection to the report server. Copy the log, save it to a file, or try again.", "Sin conexión con el servidor de reportes. Copiá el registro, guardalo en un archivo o reintentá."],
   report_rate_limited: (d) => {
     const secs = Number(field(d, "retry_after")) || 0;
@@ -143,4 +143,12 @@ const COPY: Record<string, Text> = {
 export function codeText(code: string, detail: string, es: boolean): string | null {
   const found = COPY[code];
   return found ? found(detail)[es ? 1 : 0] : null;
+}
+
+/** The shell command that fixes a Rust exit on Linux (`sudo apt install ...`), or "" when there is none to offer. */
+export function exitCommand(code: string | null | undefined, detail: string | null | undefined): string {
+  const d = detail ?? "";
+  if (code === "rust_no_vulkan") return VULKAN_COMMAND[field(d, "distro")] ?? "";
+  if (code === "rust_missing_library") return libraryCommand(field(d, "lib"), field(d, "distro"));
+  return "";
 }

@@ -8,6 +8,8 @@ export interface InstallJob {
   instanceId: string | null;
   /** The caller shows a failure itself, so no error toast. */
   quiet?: boolean;
+  /** An import of another launcher's instance: its cancel question says "import", not "download". */
+  kind?: "import";
 }
 
 interface Entry {
@@ -53,10 +55,10 @@ export function useInstallQueue(execute: Execute, onDropped: () => Error) {
   }, [publish]);
 
   const enqueue = useCallback(
-    <T,>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean): Promise<T> =>
+    <T,>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean, kind?: "import"): Promise<T> =>
       new Promise<T>((resolve, reject) => {
         waiting.current.push({
-          job: { id: nextId.current++, title, pack, instanceId, quiet },
+          job: { id: nextId.current++, title, pack, instanceId, quiet, kind },
           run,
           // `execute` hands back exactly what `run` resolved to.
           resolve: (value) => resolve(value as T),

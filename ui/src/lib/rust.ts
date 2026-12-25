@@ -139,7 +139,7 @@ export interface RustExitAdvice {
 
 const EXITS: Record<string, ExitFix[]> = {
   rust_no_vulkan: ["retry", "vulkan", "report", "log"],
-  rust_missing_library: ["reinstall", "vcredist", "report", "log"],
+  rust_missing_library: ["reinstall", "vcredist", "distro-help", "report", "log"],
   rust_missing_binary: ["reinstall", "retry", "log"],
   rust_hash_mismatch: ["reinstall", "retry", "log"],
   rust_zip_unsafe: ["reinstall", "retry", "log"],
@@ -148,7 +148,7 @@ const EXITS: Record<string, ExitFix[]> = {
   rust_crashed: ["retry", "report", "log"],
   rust_assets_download_failed: ["retry", "log"],
   rust_glibc_too_old: ["distro-help", "report", "log"],
-  rust_no_display: ["distro-help", "retry", "log"],
+  rust_no_display: ["retry", "distro-help", "report", "log"],
 };
 
 /** The fix buttons that only make sense on one system. `windows`: the launcher runs on Windows. */

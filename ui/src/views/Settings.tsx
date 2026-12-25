@@ -2,6 +2,7 @@ import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
 import { CallSettings } from "../components/call/CallSettings";
 import { ExternalLink } from "../components/cf/ExternalLink";
+import { MyReports } from "../components/report/MyReports";
 import { Button, Segmented, Toggle } from "../components/glass/Glass";
 import { useLauncher } from "../hooks/useLauncher";
 import { useUpdater } from "../hooks/useUpdater";
@@ -163,6 +164,10 @@ export function SettingsView() {
           <CallSettings />
         </section>
         <UpdatesGroup />
+        <section className="group enter" style={{ "--i": 6 } as CSSProperties} aria-labelledby="g-help">
+          <h2 id="g-help">{tx(language, "Help", "Ayuda")}</h2>
+          <MyReports />
+        </section>
         <AboutGroup />
       </div>
     </div>

@@ -799,6 +799,7 @@ const mockBackend = {
     return 5;
   },
   saveZip: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
+  saveText: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
   ramAdvice: async (kind: TargetKind, id: string): Promise<RamAdvice> => {
     devFail("ram_advice");
     const total = await mockBackend.systemRamMb();
@@ -1266,6 +1267,11 @@ const real = {
   diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
   diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], dest: string) =>
     tauriInvoke<number>("diag_export", { kind, id, lines, names, dest }),
+  saveText: async (defaultName: string): Promise<string | null> => {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const r = await save({ defaultPath: defaultName, filters: [{ name: "Text", extensions: ["txt"] }] });
+    return typeof r === "string" ? r : null;
+  },
   saveZip: async (defaultName: string): Promise<string | null> => {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const r = await save({ defaultPath: defaultName, filters: [{ name: "Zip", extensions: ["zip"] }] });
@@ -1493,6 +1499,8 @@ export const ipc = {
   diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
   saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
+  /** Asks where to save a plain text file (the report). */
+  saveText: wrap((defaultName: string) => backend().saveText(defaultName)),
   ramAdvice: wrap((kind: TargetKind, id: string) => backend().ramAdvice(kind, id)),
   serverSetRam: wrap((id: string, ramMb: number) => backend().serverSetRam(id, ramMb)),
   listInstances: wrap(() => backend().listInstances()),

@@ -48,6 +48,10 @@ export interface LaunchError {
   message: string;
   /** Stable backend code (`rust_needs_litoral_account`, `rust_no_vulkan`...) when there is one. */
   code?: string | null;
+  /** `GameExit.detail` of a Rust exit (`distro=debian lib=...`): picks the command shown. */
+  detail?: string;
+  /** Exit code of the process, for the report. */
+  exitCode?: number;
 }
 
 export type View = "news" | "play" | "instances" | "mods" | "friends" | "communities" | "servers" | "settings" | "console" | "chat";
@@ -135,7 +139,7 @@ interface LauncherCtx {
   failures: Record<string, FailedFile[]>;
   setFailures: (instanceId: string, files: FailedFile[]) => void;
   /** Queues an install that survives closing its dialog; reports the outcome with a toast. */
-  runInstall: <T>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean) => Promise<T>;
+  runInstall: <T>(title: string, pack: boolean, instanceId: string | null, run: () => Promise<T>, quiet?: boolean, kind?: "import") => Promise<T>;
   /** Latest `install-progress` of the running install; never goes backwards. */
   install: InstallProgress | null;
   resetInstall: () => void;
@@ -453,9 +457,9 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       setLaunch({ phase: "idle" });
       ipc.listInstances().then(setInstances).catch(() => undefined);
       // A Rust client that ended badly says why: show that instead of "exited with code 1".
-      const rustWhy = e.reason ? codeText(e.reason, "", languageRef.current === "es") : null;
+      const rustWhy = e.reason ? codeText(e.reason, e.detail ?? "", languageRef.current === "es") : null;
       if (e.reason && rustWhy) {
-        setLaunchError({ instanceId: e.instanceId, message: rustWhy, code: e.reason });
+        setLaunchError({ instanceId: e.instanceId, message: rustWhy, code: e.reason, detail: e.detail, exitCode: e.code ?? undefined });
         flash(rustWhy, "err");
         return;
       }
