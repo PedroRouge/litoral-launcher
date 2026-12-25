@@ -4,7 +4,7 @@ import { now } from "./util";
 export const AUDIT_KEEP_SECONDS = 180 * 24 * 3600;
 
 /** `detail` is a short technical note (a duration, a switch): never text a person wrote. */
-export async function audit(env: Env, actorId: number, action: string, target: { type: "user" | "community" | "news"; id: number } | null = null, detail: string | null = null): Promise<void> {
+export async function audit(env: Env, actorId: number, action: string, target: { type: "user" | "community" | "news" | "report"; id: number } | null = null, detail: string | null = null): Promise<void> {
   await env.DB.prepare("INSERT INTO admin_audit (at, actor_id, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(now(), actorId, action, target?.type ?? null, target?.id ?? null, detail)
     .run();

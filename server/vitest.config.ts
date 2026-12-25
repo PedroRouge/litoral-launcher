@@ -18,7 +18,7 @@ export default defineWorkersConfig(async () => {
         workers: {
           singleWorker: true,
           wrangler: { configPath: "./wrangler.toml" },
-          miniflare: { bindings: { TEST_MIGRATIONS: migrations, SETUP_CODE: "setup-secret-123", OPEN_REGISTRATION: "false", SUPABASE_URL: "https://sb.test", SUPABASE_SERVICE_KEY: "sb_secret_test", YGG_PRIVATE_KEY: keys.privateKey, YGG_PUBLIC_KEY: keys.publicKey } },
+          miniflare: { bindings: { TEST_MIGRATIONS: migrations, SETUP_CODE: "setup-secret-123", OPEN_REGISTRATION: "false", SUPABASE_URL: "https://sb.test", SUPABASE_SERVICE_KEY: "sb_secret_test", YGG_PRIVATE_KEY: keys.privateKey, YGG_PUBLIC_KEY: keys.publicKey, REPORT_SALT: "test-report-salt-0123456789" } },
         },
       },
     },

@@ -14,6 +14,7 @@ import * as gameInvites from "./gameinvites";
 import * as messages from "./messages";
 import * as news from "./news";
 import * as relay from "./relay";
+import * as reports from "./reports";
 import * as sanctions from "./sanctions";
 import { disabled, publicStatus, requireVersion, type Settings } from "./settings";
 import { cleanup as sharedCleanup } from "./shared/mailbox";
@@ -83,6 +84,10 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (sk && m === "GET") return skins.serve(env, sk[1]!);
 
   if (!pathname.startsWith("/v1/")) throw new ApiError(404, "not_found", "Not found.");
+  // Anonymous on purpose: no token is read, so a report is never tied to an account.
+  if (pathname === "/v1/reports" && m === "POST") return reports.create(req, env);
+  const rep = /^\/v1\/reports\/([^/]{1,40})$/.exec(pathname);
+  if (rep && m === "DELETE") return reports.erase(req, env, rep[1]!);
   // Open to anyone holding a code. A token, when sent, only adds how that account relates to the inviter.
   if (pathname === "/v1/friend-invites/lookup" && m === "POST") {
     await requireVersion(req, env);
@@ -182,5 +187,6 @@ export default {
     await audit.cleanup(env);
     await sanctions.cleanup(env);
     await friendInvites.cleanup(env);
+    await reports.cleanup(env);
   },
 } satisfies ExportedHandler<Env>;

@@ -9,7 +9,7 @@ import { ApiError, type Env, now } from "./util";
 
 export const CACHE_SECONDS = 30;
 
-export const FEATURES = ["voice", "sharing", "uploads", "communities"] as const;
+export const FEATURES = ["voice", "sharing", "uploads", "communities", "reports"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const MB = 1024 * 1024;

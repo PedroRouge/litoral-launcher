@@ -22,6 +22,8 @@ export interface Env {
   LIVEKIT_URL?: string;
   LIVEKIT_API_KEY?: string;
   LIVEKIT_API_SECRET?: string;
+  /** Secret (16+ characters) that derives the daily hash of an IP in error reports. Without it reports answer 503 reports_off. */
+  REPORT_SALT?: string;
 }
 
 export class ApiError extends Error {
