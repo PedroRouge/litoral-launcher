@@ -1,6 +1,7 @@
 # cargo-audit configuration (CI job `audit` and weekly audit.yml). Only warnings with NO fixed version are ignored,
 # each with its reason and the date to look at it again. Real vulnerabilities are never ignored here: they stay
 # visible in the (informative) job until the dependency is bumped.
+# Warnings are not denied: a yanked crate (field-offset, via Tauri) has no RUSTSEC id to ignore, and the job is informative.
 [advisories]
 ignore = [
   # chrono: marked unmaintained, no replacement upgrade exists. Review 2027-03.
