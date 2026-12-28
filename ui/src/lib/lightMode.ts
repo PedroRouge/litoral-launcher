@@ -8,7 +8,7 @@ const KEY = "mcl.lightmode.v1";
 /** Polling intervals are multiplied by this while light mode is on. */
 export const LIGHT_POLL_FACTOR = 3;
 /** Presence ping: fixed, never stretched. The server marks a friend offline after 200 s without one. */
-export const PRESENCE_MS = 100_000;
+export const PRESENCE_MS = 120_000;
 
 interface Probe { deviceMemory?: number; hardwareConcurrency?: number }
 interface Store { getItem(key: string): string | null; setItem(key: string, value: string): void }
