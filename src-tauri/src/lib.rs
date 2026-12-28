@@ -8,6 +8,7 @@ mod chat;
 mod communities;
 mod commands;
 mod events;
+mod external;
 mod help;
 mod hosting_offer;
 mod ingame;
@@ -126,6 +127,7 @@ pub fn run() {
             rust_client::rust_status,
             rust_client::rust_install,
             rust_client::rust_reinstall,
+            external::open_external,
             report::report_preview,
             report::report_text,
             report::report_save_file,
@@ -183,6 +185,7 @@ pub fn run() {
             commands::list_loader_versions,
             commands::set_game_settings,
             commands::validate_java,
+            commands::probe_java_path,
             commands::cf_set_key,
             commands::cf_key_status,
             commands::cf_search,

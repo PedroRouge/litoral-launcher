@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import { ipc, prefs, toAppError } from "../../lib/ipc";
 import { dashed } from "../../lib/inviteCode";
 import { inviteStore, useInviteCode } from "../../lib/inviteStore";
@@ -117,7 +118,8 @@ function InviteDialog({ code, onJoin, onLater }: { code: string; onJoin: (friend
  * signed in it asks before anything is redeemed.
  */
 export function InviteHost() {
-  const { litoral, notify } = useLauncher();
+  const { litoral } = useLauncher();
+  const openLink = useOpenExternal();
   const { language } = useLanguage();
   const t = (en: string, es: string) => tx(language, en, es);
   const code = useInviteCode();
@@ -136,7 +138,7 @@ export function InviteHost() {
   const openWeb = () => {
     const server = (prefs.loadLitoralServer() || DEFAULT_LITORAL_SERVER).replace(/\/+$/, "").replace(/\/yggdrasil$/, "");
     const url = /^https?:\/\//i.test(server) ? server : `https://${server}`;
-    ipc.openExternal(`${url}/i/${dashed(code!)}`).catch((e) => notify(toAppError(e).message, "err"));
+    void openLink(`${url}/i/${dashed(code!)}`);
   };
 
   return (

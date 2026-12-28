@@ -1,11 +1,10 @@
 //! Commands of "Send log". Thin: the work (draft, cleaning, sending, receipts) is in `launcher_core::report`.
 //! Nothing here sends by itself; the window calls `report_send` after the player agreed.
 
-use std::path::PathBuf;
-
 use launcher_core::report::{PreviewArgs, ReportPreview, ReportReceipt, ReportScope};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::servers::core;
 use crate::state::{lock, AppState};
@@ -34,8 +33,6 @@ pub struct TextCmd {
     #[serde(default)]
     include: Vec<String>,
     comment: Option<String>,
-    /// `report_save_file` only.
-    dest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,11 +62,21 @@ pub async fn report_text(app: AppHandle, args: TextCmd) -> CmdResult<String> {
     core(&app).report_text(&args.draft_id, &args.include, args.comment.as_deref()).map_err(err)
 }
 
-/// Writes that text to a file the player chose.
+/// Writes that text to a file the player chooses. The path comes from the system dialog, never from the page.
+/// Returns false when they cancel.
 #[tauri::command]
-pub async fn report_save_file(app: AppHandle, args: TextCmd) -> CmdResult<()> {
-    let dest = args.dest.ok_or_else(|| "report_server_error: no destination".to_string())?;
-    core(&app).report_save_file(&args.draft_id, &args.include, args.comment.as_deref(), &PathBuf::from(dest)).await.map_err(err)
+pub async fn report_save_file(app: AppHandle, args: TextCmd) -> CmdResult<bool> {
+    // Fail before asking where to save when the draft is gone or the sections are invalid.
+    core(&app).report_text(&args.draft_id, &args.include, args.comment.as_deref()).map_err(err)?;
+    let name = format!("litoral-log-{}.txt", chrono::Local::now().format("%Y-%m-%d"));
+    let dialog = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.dialog().file().set_file_name(name).add_filter("Text", &["txt"]).blocking_save_file())
+        .await
+        .map_err(|e| format!("save_failed: {e}"))?;
+    let Some(path) = picked else { return Ok(false) };
+    let path = path.into_path().map_err(|e| format!("save_failed: {e}"))?;
+    core(&app).report_save_file(&args.draft_id, &args.include, args.comment.as_deref(), &path).await.map_err(err)?;
+    Ok(true)
 }
 
 /// Sends the previewed draft. Refused without `consent: true`.

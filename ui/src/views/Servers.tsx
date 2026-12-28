@@ -19,6 +19,7 @@ import { TunnelRelink } from "../components/cf/TunnelRelink";
 import { CopyIcon, PlusIcon, TrashIcon } from "../components/glass/Icons";
 import { RamSlider } from "../components/glass/RamSlider";
 import { useLauncher } from "../hooks/useLauncher";
+import { useOpenExternal } from "../hooks/useOpenExternal";
 import { useUpdater } from "../hooks/useUpdater";
 import { LOADER_LABEL, formatClock, formatGb } from "../lib/format";
 import { sharedError } from "../lib/sharedText";
@@ -122,6 +123,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
     : !eula ? t("Accept the Minecraft EULA to continue.", "Aceptá el EULA de Minecraft para continuar.")
     : null;
   const eulaBox = useRef<HTMLInputElement>(null);
+  const openLink = useOpenExternal();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
@@ -217,7 +219,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
           <input ref={eulaBox} type="checkbox" checked={eula} disabled={busy} onChange={(e) => setEula(e.target.checked)} />
           <span>
             {t("I accept the ", "Acepto el ")}
-            <button type="button" className="link" onClick={() => void ipc.openExternal("https://aka.ms/MinecraftEULA").catch(() => undefined)}>
+            <button type="button" className="link" onClick={() => void openLink("https://aka.ms/MinecraftEULA")}>
               Minecraft EULA
             </button>
           </span>

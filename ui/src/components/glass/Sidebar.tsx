@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { ComponentType, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode, SVGProps } from "react";
 import { useHostedServers } from "../../hooks/useHostedServers";
 import { useLauncher } from "../../hooks/useLauncher";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import type { View } from "../../hooks/useLauncher";
 import { ChevronUpDown, ConsoleIcon, ServerIcon, InstancesIcon, ModsIcon, FriendsIcon, CommunityIcon, PlayIcon, NewsIcon, PlusIcon, SettingsIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 import { DownloadsDialog, DownloadStatus } from "./DownloadStatus";
-import { AppError, ipc, prefs } from "../../lib/ipc";
+import { AppError, prefs } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 import { communityBadge } from "../../lib/community";
 import { skinImage, skinReady } from "../../lib/skinImage";
@@ -107,6 +108,7 @@ export const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
   const { accounts, setAccount, addAccount, litoral, litoralSkin, useLitoral, chooseLitoral, signInLitoral, signOutLitoral } = useLauncher();
+  const openLink = useOpenExternal();
   const { language } = useLanguage();
   const [draft, setDraft] = useState("");
   const [server, setServer] = useState(() => prefs.loadLitoralServer() || DEFAULT_LITORAL_SERVER);
@@ -209,7 +211,7 @@ function AccountMenu({ onClose }: { onClose: (refocus?: boolean) => void }) {
           {loginErr && <p className="field-hint field-hint-err" role="alert">{loginErr}</p>}
           <button type="submit" className="menu-primary menu-primary-wide" disabled={busy}>{busy ? tx(language, "Signing in…", "Entrando…") : tx(language, "Sign in", "Entrar")}</button>
           <div className="menu-login-actions">
-            <button type="button" className="menu-link" onClick={() => { void ipc.openExternal(DEFAULT_LITORAL_SERVER + "/").catch(() => undefined); }}>{tx(language, "Create account", "Crear cuenta")}</button>
+            <button type="button" className="menu-link" onClick={() => { void openLink(DEFAULT_LITORAL_SERVER + "/"); }}>{tx(language, "Create account", "Crear cuenta")}</button>
             <button type="button" className="menu-link" onClick={() => setAdvanced((a) => !a)}>{advanced ? tx(language, "Hide advanced", "Ocultar avanzado") : tx(language, "Advanced", "Avanzado")}</button>
           </div>
         </form>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import { ipc } from "../../lib/ipc";
 import { LOADER_LABEL } from "../../lib/format";
 import { tx, useLanguage } from "../../lib/language";
@@ -9,6 +10,7 @@ import { TransferStatus } from "./SharedProgress";
 
 export function SharedInviteCard({ invite, mine }: { invite: SharedInvite; mine: boolean }) {
   const { language } = useLanguage();
+  const openLink = useOpenExternal();
   const t = (en: string, es: string) => tx(language, en, es);
   const [eula, setEula] = useState(false);
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "err">("idle");
@@ -43,7 +45,7 @@ export function SharedInviteCard({ invite, mine }: { invite: SharedInvite; mine:
             <input type="checkbox" checked={eula} disabled={phase === "busy"} onChange={(e) => setEula(e.target.checked)} />
             <span>
               {t("I accept the ", "Acepto el ")}
-              <button type="button" className="link" onClick={() => void ipc.openExternal("https://aka.ms/MinecraftEULA").catch(() => undefined)}>Minecraft EULA</button>
+              <button type="button" className="link" onClick={() => void openLink("https://aka.ms/MinecraftEULA")}>Minecraft EULA</button>
               {t(" and trust who sent it: its mods run on my PC.", " y confío en quien lo envía: sus mods se ejecutan en mi PC.")}
             </span>
           </label>

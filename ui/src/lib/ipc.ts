@@ -16,7 +16,7 @@ import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockFlags, mockNews, mockRefusal, mockStatus } from "./mockServer";
 import { refusalText, serverStore } from "./server";
-import { codeText } from "./errorText";
+import { codeText, splitCode } from "./errorText";
 import { mockCalls } from "./mockCalls";
 import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
@@ -141,6 +141,7 @@ export const isCancelled = (e: unknown): boolean => toAppError(e).code === "canc
 const COPY: Record<string, string> = {
   cancelled: "Download cancelled.",
   java_not_found: "Java executable not found",
+  java_invalid: "That file is not a working Java",
   curseforge_key_missing: "Add your CurseForge API key in Settings to use the catalog.",
   curseforge_key_invalid: "CurseForge rejected that API key. Check that you copied all of it.",
   curseforge_unavailable: "CurseForge is not reachable right now. Check your connection and try again.",
@@ -153,15 +154,18 @@ const COPY: Record<string, string> = {
 export function toAppError(e: unknown): AppError {
   if (e instanceof AppError) return e;
   const raw = e instanceof Error ? e.message : String(e);
-  const m = /^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(raw);
+  const m = splitCode(raw);
   if (m) {
-    const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
-    if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
+    const http = /^curseforge_http_(\d{3})$/.exec(m.code);
+    if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m.code);
     const es = window.localStorage.getItem("mcl.language.v1") === "es";
-    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!, m[2]!);
+    return new AppError(refusalText(m.code, m.detail, es) ?? codeText(m.code, m.detail, es) ?? COPY[m.code] ?? (m.detail || m.code), m.code, m.detail);
   }
   return new AppError(raw, null);
 }
+
+/** Network (`\\host`, `//host`, `/\host`) and device (`\\?\`, `\\.\`, `\??\`) paths, which the real backend refuses before touching the disk. */
+const isNetworkPath = (p: string): boolean => /^[\\/]{2}/.test(p.trim()) || /^\\\?\?\\/.test(p.trim());
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" &&
@@ -609,7 +613,7 @@ const mockBackend = {
     if (inst.runtime === "rust") {
       const refusal = mockRust.startError();
       if (refusal) {
-        await new Promise((r) => window.setTimeout(r, 600));
+    await new Promise((r) => window.setTimeout(r, 600));
         throw new Error(refusal);
       }
     }
@@ -730,7 +734,7 @@ const mockBackend = {
   importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
   reportPreview: (args: ReportPreviewArgs) => mockReport.preview(args),
   reportText: (draftId: string, include: ReportSectionName[], comment?: string) => mockReport.text(draftId, include, comment),
-  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => mockReport.saveFile(draftId, include, comment, dest),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined) => mockReport.saveFile(draftId, include, comment),
   reportSend: (args: ReportSendArgs) => mockReport.send(args),
   reportList: () => mockReport.list(),
   reportErase: (code: string) => mockReport.erase(code),
@@ -747,9 +751,26 @@ const mockBackend = {
   listVersions: async (loader?: Loader): Promise<string[]> =>
     FALLBACK_VERSIONS.filter((v) => !loader || loader === "vanilla" || mockLoaderVersions(loader, v).length > 0),
   setGameSettings: async (): Promise<void> => undefined,
+  openExternal: async (url: string): Promise<void> => {
+    let u: URL;
+    try { u = new URL(url); } catch { throw new Error("external_url_invalid: not a valid URL"); }
+    if (u.protocol !== "https:") throw new Error("external_url_invalid: only https links can be opened");
+    // Dev stand-ins for the native confirmation: *.blocked.test cannot show it, *.cancel.test is declined.
+    if (/(^|\.)blocked\.test$/i.test(u.hostname)) throw new Error(`external_host_blocked: ${u.hostname}`);
+    if (/(^|\.)cancel\.test$/i.test(u.hostname)) throw new Error("external_cancelled: cancelled");
+    window.open(u.href, "_blank", "noopener,noreferrer");
+  },
   validateJava: async (path: string): Promise<void> => {
     const p = path.trim();
+    if (isNetworkPath(p)) throw new Error("java_invalid: not a working Java (network and device paths are not accepted)");
+    if (/bad$/i.test(p)) throw new Error("java_invalid: not a working Java (mock)");
     if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
+  },
+  probeJavaPath: async (path: string): Promise<number> => {
+    if (isNetworkPath(path)) throw new Error("java_invalid: not a working Java (network and device paths are not accepted)");
+    await new Promise((r) => window.setTimeout(r, 600));
+    if (/bad$/i.test(path.trim())) throw new Error("java_invalid: not a working Java (mock)");
+    return /8/.test(path) ? 8 : 21;
   },
   // A browser has no native dialogs (and `window.prompt` throws in embedded views): answer with a plausible path.
   pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
@@ -807,7 +828,6 @@ const mockBackend = {
     return 5;
   },
   saveZip: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
-  saveText: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
   ramAdvice: async (kind: TargetKind, id: string): Promise<RamAdvice> => {
     devFail("ram_advice");
     const total = await mockBackend.systemRamMb();
@@ -1234,8 +1254,8 @@ const real = {
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
   reportPreview: (args: ReportPreviewArgs) => tauriInvoke<ReportPreview>("report_preview", { args }),
   reportText: (draftId: string, include: ReportSectionName[], comment?: string) => tauriInvoke<string>("report_text", { args: { draftId, include, comment } }),
-  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) =>
-    tauriInvoke<void>("report_save_file", { args: { draftId, include, comment, dest } }),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined) =>
+    tauriInvoke<boolean>("report_save_file", { args: { draftId, include, comment } }),
   reportSend: (args: ReportSendArgs) => tauriInvoke<ReportReceipt>("report_send", { args }),
   reportList: () => tauriInvoke<ReportReceipt[]>("report_list"),
   reportErase: (code: string) => tauriInvoke<void>("report_erase", { code }),
@@ -1256,6 +1276,8 @@ const real = {
   listLoaderVersions: (loader: Loader, mcVersion: string) =>
     tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
   setGameSettings: (s: GameSettingsPayload) => tauriInvoke<void>("set_game_settings", { settings: s }),
+  openExternal: (url: string) => tauriInvoke<void>("open_external", { url }),
+  probeJavaPath: (path: string) => tauriInvoke<number>("probe_java_path", { path }),
   validateJava: (path: string) => tauriInvoke<void>("validate_java", { path }),
   pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1275,11 +1297,6 @@ const real = {
   diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
   diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], dest: string) =>
     tauriInvoke<number>("diag_export", { kind, id, lines, names, dest }),
-  saveText: async (defaultName: string): Promise<string | null> => {
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const r = await save({ defaultPath: defaultName, filters: [{ name: "Text", extensions: ["txt"] }] });
-    return typeof r === "string" ? r : null;
-  },
   saveZip: async (defaultName: string): Promise<string | null> => {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const r = await save({ defaultPath: defaultName, filters: [{ name: "Zip", extensions: ["zip"] }] });
@@ -1508,7 +1525,6 @@ export const ipc = {
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
   saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
   /** Asks where to save a plain text file (the report). */
-  saveText: wrap((defaultName: string) => backend().saveText(defaultName)),
   ramAdvice: wrap((kind: TargetKind, id: string) => backend().ramAdvice(kind, id)),
   serverSetRam: wrap((id: string, ramMb: number) => backend().serverSetRam(id, ramMb)),
   listInstances: wrap(() => backend().listInstances()),
@@ -1530,7 +1546,7 @@ export const ipc = {
   },
   listLoaderVersions: wrap((loader: Loader, mcVersion: string) => backend().listLoaderVersions(loader, mcVersion)),
   setGameSettings: wrap((s: GameSettingsPayload) => backend().setGameSettings(s)),
-  /** Resolves when the path is valid (or empty = automatic); rejects with `java_not_found`. */
+  /** Resolves when the path is valid (or empty = automatic); rejects with `java_not_found` (no such file) or `java_invalid` (it exists but is not a working Java). */
   validateJava: wrap((path: string) => backend().validateJava(path)),
   /** Native folder/file picker; null when cancelled. */
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
@@ -1661,20 +1677,14 @@ export const ipc = {
     backend().cfInstallModpack(projectId, fileId, name)),
   cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),
   importMrpack: wrap((path: string, name?: string) => backend().importMrpack(path, name)),
-  /** Opens an https link in the system browser (scoped to curseforge.com by the Tauri capability). */
-  openExternal: async (url: string): Promise<void> => {
-    if (!/^https:\/\//i.test(url)) throw new AppError("Only https links can be opened", null);
-    try {
-      if (isTauri()) {
-        const { openUrl } = await import("@tauri-apps/plugin-opener");
-        await openUrl(url);
-      } else {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-    } catch (e) {
-      throw toAppError(e);
-    }
-  },
+  /**
+   * Opens a link in the system browser, validated by the backend (https and a host it knows; any other https host
+   * is confirmed by the backend in a native dialog). Errors: external_url_invalid, external_host_blocked (`<host>`),
+   * external_cancelled (the player declined: not a failure), external_open_failed.
+   */
+  openExternal: wrap((url: string) => backend().openExternal(url)),
+  /** Runs the chosen Java with `-version` and resolves its major version. Only on an explicit press, never while typing. */
+  probeJavaPath: wrap((path: string) => backend().probeJavaPath(path)),
   getLogs: wrap(() => backend().getLogs()),
   lanPort: wrap(() => backend().lanPort()),
   friendInviteTake: wrap(() => backend().friendInviteTake()),
@@ -1697,8 +1707,8 @@ export const ipc = {
   reportPreview: wrap((args: ReportPreviewArgs) => backend().reportPreview(args)),
   /** The exact text that would be sent for those sections (to copy to the clipboard). `system` is always in. */
   reportText: wrap((draftId: string, include: ReportSectionName[], comment?: string) => backend().reportText(draftId, include, comment)),
-  /** Writes that same text to `dest` (a path the player chose). */
-  reportSaveFile: wrap((draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => backend().reportSaveFile(draftId, include, comment, dest)),
+  /** Same text, saved through the backend's own save dialog. Resolves `false` when the player cancelled. */
+  reportSaveFile: wrap((draftId: string, include: ReportSectionName[], comment: string | undefined) => backend().reportSaveFile(draftId, include, comment)),
   reportSend: wrap((args: ReportSendArgs) => backend().reportSend(args)),
   /** Reports this computer sent, newest first. The key to erase them never leaves the backend. */
   reportList: wrap(() => backend().reportList()),

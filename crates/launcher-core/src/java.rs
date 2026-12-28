@@ -76,6 +76,65 @@ async fn probe(path: PathBuf) -> Option<JavaInstall> {
     parse_major(&text).map(|major| JavaInstall { path, major })
 }
 
+/// Windows treats `\\host\share`, `//host/share`, `/\host`, `\/host` (any two separators) as network paths,
+/// and `\\?\`, `\\.\`, `\??\` as device/raw namespaces. Touching one would contact that host, so this runs
+/// BEFORE any disk access. `/` and `\` are treated alike on every platform.
+pub fn is_network_or_device_path(text: &str) -> bool {
+    let n: String = text.trim().chars().map(|c| if c == '/' { '\\' } else { c }).collect();
+    n.starts_with("\\\\") || n.starts_with("\\??\\")
+}
+
+/// Looks at a Java path the player typed WITHOUT running anything: not a network path (UNC), a real
+/// file, named `java`/`javaw` (with or without `.exe`, any case). Errors: `java_not_found`, `java_invalid`.
+pub fn check_java_path(path: &Path) -> Result<()> {
+    if is_network_or_device_path(&path.to_string_lossy()) {
+        return Err(Error::rust("java_invalid", "not a working Java (network and device paths are not accepted)"));
+    }
+    if !path.is_file() {
+        return Err(Error::rust("java_not_found", "Java executable not found"));
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !matches!(name.as_str(), "java" | "javaw" | "java.exe" | "javaw.exe") {
+        return Err(Error::rust("java_invalid", "not a working Java (the file must be java or javaw)"));
+    }
+    Ok(())
+}
+
+/// Runs a Java the player chose (an explicit "Test" press): the path must pass [`check_java_path`],
+/// then it must answer `-version` like a JVM within `limit`. No shell, no window, killed on timeout.
+/// Returns the major version. Errors: `java_not_found: ...`, `java_invalid: ...`.
+pub async fn probe_java(path: &Path, limit: Duration) -> Result<u32> {
+    check_java_path(path)?;
+    probe_exec(path, limit).await
+}
+
+async fn probe_exec(path: &Path, limit: Duration) -> Result<u32> {
+    if !path.is_file() {
+        return Err(Error::rust("java_not_found", "Java executable not found"));
+    }
+    let invalid = |why: &str| Error::rust("java_invalid", format!("not a working Java ({why})"));
+    let mut cmd = tokio::process::Command::new(path);
+    cmd.arg("-version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    no_window(&mut cmd);
+    let child = cmd.spawn().map_err(|_| invalid("it does not start"))?;
+    let out = tokio::time::timeout(limit, child.wait_with_output())
+        .await
+        .map_err(|_| invalid("it did not answer in time"))?
+        .map_err(|_| invalid("it did not finish"))?;
+    if !out.status.success() {
+        return Err(invalid("it exited with an error"));
+    }
+    // A JVM prints the version on stderr; only the start of the output is looked at.
+    let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stdout));
+    let head: String = text.chars().take(4096).collect();
+    parse_major(&head).ok_or_else(|| invalid("no Java version in its output"))
+}
+
 fn candidate_paths(paths: &Paths) -> Vec<PathBuf> {
     let mut homes: Vec<PathBuf> = Vec::new();
 
@@ -366,6 +425,125 @@ mod tests {
         assert_eq!(parse_major("java version \"1.8.0_391\""), Some(8));
         assert_eq!(parse_major("openjdk version \"21\" 2023-09-19"), Some(21));
         assert_eq!(parse_major("garbage"), None);
+    }
+
+    /// A script that stands in for `java` (a `.cmd` on Windows, `sh` elsewhere).
+    fn fake_java(tag: &str, body_win: &str, body_unix: &str) -> PathBuf {
+        let dir = crate::util::scratch(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (name, body) = if cfg!(windows) { ("java.cmd", format!("@echo off\r\n{body_win}\r\n")) } else { ("java", format!("#!/bin/sh\n{body_unix}\n")) };
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+
+    const LIMIT: Duration = Duration::from_secs(5);
+
+    #[tokio::test]
+    async fn probe_rejects_a_missing_file_and_a_folder() {
+        let dir = crate::util::scratch("probe-missing");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(probe_exec(&dir.join("nope"), LIMIT).await.unwrap_err().is_rust("java_not_found"));
+        assert!(probe_exec(&dir, LIMIT).await.unwrap_err().is_rust("java_not_found"));
+    }
+
+    #[test]
+    fn check_rejects_unc_and_wrong_names_without_running_anything() {
+        for p in ["\\\\host\\share\\bin\\java.exe", "//host/share/bin/java", "\\\\?\\UNC\\host\\s\\java.exe"] {
+            assert!(check_java_path(Path::new(p)).unwrap_err().is_rust("java_invalid"), "{p}");
+        }
+        let dir = crate::util::scratch("check-name");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(check_java_path(&dir.join("nope.exe")).unwrap_err().is_rust("java_not_found"));
+        let marker = dir.join("ran.txt");
+        let evil = dir.join("evil.exe");
+        std::fs::write(&evil, "x").unwrap();
+        assert!(check_java_path(&evil).unwrap_err().is_rust("java_invalid"));
+        for ok in ["java", "JAVA.EXE", "javaw.exe", "Javaw"] {
+            let f = dir.join(ok);
+            std::fs::write(&f, "not run").unwrap();
+            assert!(check_java_path(&f).is_ok(), "{ok}");
+        }
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn every_network_or_device_spelling_is_refused_before_touching_the_disk() {
+        for p in [
+            r"\\h\s\java.exe",
+            "//h/s/java.exe",
+            r"/\h\s\java.exe",
+            r"\/h\s\java.exe",
+            r"\\?\C:\jdk\bin\java.exe",
+            r"\\.\C:\jdk\bin\java.exe",
+            r"\??\C:\jdk\bin\java.exe",
+            "  //h/s/java.exe",
+        ] {
+            assert!(is_network_or_device_path(p), "{p}");
+            assert!(check_java_path(Path::new(p)).unwrap_err().is_rust("java_invalid"), "{p}");
+        }
+        assert!(!is_network_or_device_path(r"C:\jdk\bin\java.exe"));
+        assert!(!is_network_or_device_path("/usr/lib/jvm/bin/java"));
+    }
+
+    #[tokio::test]
+    async fn probe_java_refuses_network_paths_without_running() {
+        assert!(probe_java(Path::new("//h/s/java.exe"), LIMIT).await.unwrap_err().is_rust("java_invalid"));
+        assert!(probe_java(Path::new(r"\/h\s\javaw.exe"), LIMIT).await.unwrap_err().is_rust("java_invalid"));
+    }
+
+    #[tokio::test]
+    async fn probe_java_checks_the_name_before_running() {
+        let p = fake_java("probe-name", "echo openjdk version \"21\" 1>&2", "echo 'openjdk version \"21\"' >&2");
+        // On Windows `java.cmd` is already not a Java name; on Unix the fake is called `java`, so rename it.
+        #[cfg(unix)]
+        let p = {
+            let renamed = p.with_file_name("notjava");
+            std::fs::rename(&p, &renamed).unwrap();
+            renamed
+        };
+        assert!(probe_java(&p, LIMIT).await.unwrap_err().is_rust("java_invalid"));
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_a_file_that_is_not_an_executable() {
+        let dir = crate::util::scratch("probe-text");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("java.exe");
+        std::fs::write(&p, "just text").unwrap();
+        assert!(probe_exec(&p, LIMIT).await.unwrap_err().is_rust("java_invalid"));
+    }
+
+    #[tokio::test]
+    async fn probe_accepts_a_jvm_answer() {
+        let p = fake_java("probe-ok", "echo openjdk version \"21\" 2023-09-19 1>&2", "echo 'openjdk version \"21\" 2023-09-19' >&2");
+        assert_eq!(probe_exec(&p, LIMIT).await.unwrap(), 21);
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_a_program_that_is_not_java() {
+        let p = fake_java("probe-other", "echo hello", "echo hello");
+        assert!(probe_exec(&p, LIMIT).await.unwrap_err().is_rust("java_invalid"));
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_a_failing_exit_code() {
+        let p = fake_java("probe-exit", "echo openjdk version \"21\" 1>&2\r\nexit /b 1", "echo 'openjdk version \"21\"' >&2; exit 1");
+        assert!(probe_exec(&p, LIMIT).await.unwrap_err().is_rust("java_invalid"));
+    }
+
+    #[tokio::test]
+    async fn probe_gives_up_on_a_program_that_hangs() {
+        let p = fake_java("probe-hang", "ping -n 30 127.0.0.1 >nul", "sleep 30");
+        let started = std::time::Instant::now();
+        let e = probe_exec(&p, Duration::from_millis(500)).await.unwrap_err();
+        assert!(e.is_rust("java_invalid"));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

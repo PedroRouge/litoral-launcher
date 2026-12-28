@@ -88,7 +88,7 @@ export function ConsoleView() {
           <Button data-copy={copied ?? undefined} onClick={() => void copy()} disabled={shown.length === 0}>
             <CopyIcon width={16} height={16} /> <span role="status">{copied === "ok" ? tx(language, "Copied", "Copiado") : copied === "fail" ? tx(language, "Copy failed", "No se pudo copiar") : tx(language, "Copy", "Copiar")}</span>
           </Button>
-          <Button onClick={clearLogs} disabled={logs.length === 0} aria-label="Clear log">
+          <Button onClick={clearLogs} disabled={logs.length === 0} aria-label={tx(language, "Clear log", "Borrar registro")} title={tx(language, "Clear log", "Borrar registro")}>
             <TrashIcon width={16} height={16} />
           </Button>
         </div>

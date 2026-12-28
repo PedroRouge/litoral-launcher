@@ -138,18 +138,23 @@ pub fn set_game_settings(app: AppHandle, settings: GameSettings) {
     bridge::set_settings(&app, settings);
 }
 
-/// Checks a Java executable path typed in Settings. Empty = automatic, always valid.
+/// Checks a Java executable path typed in Settings. Empty = automatic, always valid. It never RUNS the
+/// file (this fires while the player types): it must exist, be named java/javaw and not be a network path.
+/// Errors: `java_not_found`, `java_invalid`.
 #[tauri::command]
-pub fn validate_java(path: String) -> CmdResult<()> {
+pub async fn validate_java(path: String) -> CmdResult<()> {
     let p = path.trim();
     if p.is_empty() {
         return Ok(());
     }
-    if std::path::Path::new(p).is_file() {
-        Ok(())
-    } else {
-        Err("java_not_found: Java executable not found".into())
-    }
+    launcher_core::java::check_java_path(std::path::Path::new(p)).map_err(|e| e.to_string())
+}
+
+/// Runs the chosen Java with `-version` (5 s limit) and returns its major version. Only for the explicit
+/// "Test" button in Settings, never while typing. Errors: `java_not_found`, `java_invalid`.
+#[tauri::command]
+pub async fn probe_java_path(path: String) -> CmdResult<u32> {
+    launcher_core::java::probe_java(std::path::Path::new(path.trim()), std::time::Duration::from_secs(5)).await.map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
