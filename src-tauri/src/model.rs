@@ -148,9 +148,12 @@ pub struct GameExit {
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum JvmPreset {
+    /// Picks `low` on a low-end PC (<= 3 GB of RAM or 1-2 cores), Aikar otherwise.
     #[default]
+    Auto,
     Aikar,
     Zgc,
+    Low,
     Custom,
 }
 
@@ -169,7 +172,7 @@ pub struct GameSettings {
 
 impl Default for GameSettings {
     fn default() -> Self {
-        GameSettings { java_path: String::new(), jvm_preset: JvmPreset::Aikar, jvm_flags: String::new(), auto_backup: true }
+        GameSettings { java_path: String::new(), jvm_preset: JvmPreset::Auto, jvm_flags: String::new(), auto_backup: true }
     }
 }
 

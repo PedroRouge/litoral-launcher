@@ -114,8 +114,10 @@ export function SettingsView() {
               value={settings.jvmPreset}
               onChange={setPreset}
               options={[
+                { value: "auto", label: tx(language, "Auto", "Automático") },
                 { value: "aikar", label: "Aikar (G1GC)" },
                 { value: "zgc", label: "ZGC" },
+                { value: "low", label: tx(language, "Low-end PC", "PC modesta") },
                 { value: "custom", label: tx(language, "Custom", "Personalizado") },
               ]}
             />

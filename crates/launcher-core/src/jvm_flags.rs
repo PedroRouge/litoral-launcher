@@ -11,6 +11,23 @@ pub enum JvmPreset {
     Zgc,
     /// Only memory flags + custom flags.
     None,
+    /// Low-end PCs (<= 3 GB of RAM or 1-2 cores): serial GC, C1 only, small stacks, small initial heap.
+    Low,
+}
+
+/// RAM (MiB) at or under which a PC counts as low-end.
+pub const LOW_END_RAM_MB: u64 = 3072;
+/// Logical cores at or under which a PC counts as low-end.
+pub const LOW_END_CORES: usize = 2;
+
+/// True when the machine is too small for G1: little RAM or one/two cores.
+pub fn is_low_end(total_ram_mb: u64, cores: usize) -> bool {
+    (total_ram_mb > 0 && total_ram_mb <= LOW_END_RAM_MB) || (cores > 0 && cores <= LOW_END_CORES)
+}
+
+/// Preset to use when the player did not pick one: `Low` on a low-end PC, otherwise Aikar.
+pub fn auto_preset(total_ram_mb: u64, cores: usize) -> JvmPreset {
+    if is_low_end(total_ram_mb, cores) { JvmPreset::Low } else { JvmPreset::Aikar }
 }
 
 /// Split a user-provided flag string into arguments (whitespace separated).
@@ -25,7 +42,7 @@ pub fn build_flags(ram_mb: u32, java_major: u32, preset: JvmPreset, custom: &[St
     let mut flags = Vec::new();
 
     if !custom.iter().any(|f| f.starts_with("-Xms")) {
-        let xms = (ram_mb / 2).clamp(512, ram_mb);
+        let xms = if preset == JvmPreset::Low { (ram_mb / 4).clamp(256, ram_mb) } else { (ram_mb / 2).clamp(512, ram_mb) };
         flags.push(format!("-Xms{xms}M"));
     }
     if !custom.iter().any(|f| f.starts_with("-Xmx")) {
@@ -36,6 +53,7 @@ pub fn build_flags(ram_mb: u32, java_major: u32, preset: JvmPreset, custom: &[St
         JvmPreset::Aikar => flags.extend(aikar(ram_mb)),
         JvmPreset::Zgc if java_major >= 21 => flags.extend(zgc(java_major)),
         JvmPreset::Zgc => flags.extend(aikar(ram_mb)),
+        JvmPreset::Low => flags.extend(low(&custom)),
         JvmPreset::None => {}
     }
 
@@ -70,6 +88,16 @@ fn aikar(ram_mb: u32) -> Vec<String> {
         "-XX:MaxTenuringThreshold=1".into(),
     ]
     .to_vec()
+}
+
+fn low(custom: &[String]) -> Vec<String> {
+    let mut f = vec!["-XX:+UseSerialGC".to_string(), "-XX:TieredStopAtLevel=1".into()];
+    if !custom.iter().any(|c| c.starts_with("-Xss")) {
+        f.push("-Xss1M".into());
+    }
+    f.push("-XX:+DisableExplicitGC".into());
+    f.push("-XX:+PerfDisableSharedMem".into());
+    f
 }
 
 fn zgc(java_major: u32) -> Vec<String> {
@@ -118,6 +146,39 @@ mod tests {
         assert!(!f.iter().any(|x| x == "-Xmx8192M"));
         assert_eq!(f.last().map(String::as_str), Some("-Dfoo=bar"));
         assert!(f.contains(&"-Xmx3G".to_string()));
+    }
+
+    #[test]
+    fn low_preset_is_serial_c1_small_heap() {
+        let f = build_flags(2048, 17, JvmPreset::Low, &[]);
+        assert!(f.contains(&"-Xmx2048M".to_string()));
+        assert!(f.contains(&"-Xms512M".to_string()));
+        assert!(f.contains(&"-XX:+UseSerialGC".to_string()));
+        assert!(f.contains(&"-XX:TieredStopAtLevel=1".to_string()));
+        assert!(f.contains(&"-Xss1M".to_string()));
+        assert!(!f.iter().any(|x| x.contains("G1") || x.contains("ZGC")));
+        let custom = parse_custom("-Xss2M -Xms1G");
+        let g = build_flags(2048, 17, JvmPreset::Low, &custom);
+        assert!(!g.contains(&"-Xss1M".to_string()));
+        assert!(!g.contains(&"-Xms512M".to_string()));
+    }
+
+    #[test]
+    fn low_end_detection() {
+        assert_eq!(auto_preset(2048, 8), JvmPreset::Low);
+        assert_eq!(auto_preset(3072, 8), JvmPreset::Low);
+        assert_eq!(auto_preset(16384, 2), JvmPreset::Low);
+        assert_eq!(auto_preset(16384, 1), JvmPreset::Low);
+        assert_eq!(auto_preset(4096, 4), JvmPreset::Aikar);
+        assert_eq!(auto_preset(16384, 8), JvmPreset::Aikar);
+        // unknown readings never force Low
+        assert_eq!(auto_preset(0, 0), JvmPreset::Aikar);
+    }
+
+    #[test]
+    fn low_serializes_lowercase() {
+        assert_eq!(serde_json::to_string(&JvmPreset::Low).unwrap(), "\"low\"");
+        assert_eq!(serde_json::from_str::<JvmPreset>("\"low\"").unwrap(), JvmPreset::Low);
     }
 
     #[test]

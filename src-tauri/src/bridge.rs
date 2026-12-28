@@ -256,6 +256,8 @@ async fn apply_settings(core: &LauncherCore, mut inst: CoreInstance, s: &GameSet
         }
     };
     let (preset, args) = match s.jvm_preset {
+        JvmPreset::Auto => (launcher_core::auto_preset(core.total_ram_mb(), launcher_core::cpu_cores()), None),
+        JvmPreset::Low => (CoreJvmPreset::Low, None),
         JvmPreset::Aikar => (CoreJvmPreset::Aikar, None),
         JvmPreset::Zgc => (CoreJvmPreset::Zgc, None),
         JvmPreset::Custom => {
@@ -265,7 +267,9 @@ async fn apply_settings(core: &LauncherCore, mut inst: CoreInstance, s: &GameSet
     };
     // A performance profile picks the GC preset unless the player changed the global one from the default.
     let preset = match (s.jvm_preset, inst.perf_profile) {
-        (JvmPreset::Aikar, Some(p)) => launcher_core::recommend(p, core.total_ram_mb(), inst.mod_count, launcher_core::java_major_for(&inst.mc_version)).preset,
+        // `auto` on a low-end PC stays `low`; on a normal PC it follows the profile like the default did.
+        (JvmPreset::Auto, Some(_)) if preset == CoreJvmPreset::Low => preset,
+        (JvmPreset::Auto | JvmPreset::Aikar, Some(p)) => launcher_core::recommend(p, core.total_ram_mb(), inst.mod_count, launcher_core::java_major_for(&inst.mc_version)).preset,
         _ => preset,
     };
     if inst.java_path == java_path && inst.jvm_preset == preset && inst.jvm_args == args {
