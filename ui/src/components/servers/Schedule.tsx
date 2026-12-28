@@ -5,6 +5,7 @@ import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { Language } from "../../lib/language";
 import type { RestartMode, ServerInfo, ServerSchedule, ServerScheduleView } from "../../lib/types";
+import { pollMs, useLightMode } from "../../lib/lightMode";
 import { Button, Dialog, Field, Segmented } from "../glass/Glass";
 
 /** "today 04:30", "tomorrow 04:30" or a short date with the time. */
@@ -186,6 +187,7 @@ export function ScheduleRow({ s }: { s: ServerInfo }) {
   const [view, setView] = useState<ServerScheduleView | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [lightMode] = useLightMode();
 
   useEffect(() => {
     let alive = true;
@@ -194,9 +196,9 @@ export function ScheduleRow({ s }: { s: ServerInfo }) {
       () => alive && setFailed(true),
     );
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
+    const timer = window.setInterval(() => !document.hidden && void load(), pollMs(60_000));
     return () => { alive = false; window.clearInterval(timer); };
-  }, [s.id, s.status]);
+  }, [s.id, s.status, lightMode]);
 
   const plan = view?.schedule;
   const summary = () => {

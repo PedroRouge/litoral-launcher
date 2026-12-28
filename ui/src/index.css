@@ -1145,3 +1145,22 @@ html[data-idle] .nav-dot, html[data-idle] .play-status i { animation: none; }
 .check-row .link { min-height: 32px; margin-block: 0; }
 /* News "Open this link?": host in the sentence, the full address apart so it can be read and copied. */
 .news-leaving-url { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+
+/* ---------- light mode (weak PCs: no blur, no decorative motion, flat shadows) ---------- */
+html.light-mode { --blur: 0px; }
+/* Same motion cut as prefers-reduced-motion; nothing decorative keeps running. */
+html.light-mode *, html.light-mode *::before, html.light-mode *::after {
+  animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+/* Glass panels become solid so text keeps its contrast without the blur behind them. */
+html.light-mode .glass, html.light-mode .group, html.light-mode .hero-bar, html.light-mode .sidebar { background: rgba(32, 30, 28, 0.96); }
+html.light-mode .window-bg img, html.light-mode .stage-wall img { filter: none; }
+html.light-mode .window { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.7); }
+html.light-mode .icard:hover, html.light-mode .play-btn:hover:not(:disabled) { box-shadow: none; transform: none; }
+/* "Working" indicators: a slow slide or spin, never a pulse. */
+html.light-mode .update-bar[data-indeterminate] > span { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+html.light-mode .rp-spin { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
+/* Pulsing dots become steady dots (the label next to them says the state). */
+html.light-mode .play-status[data-tone="busy"] i, html.light-mode .play-status[data-tone="run"] i, html.light-mode .conv-typing b { animation: none !important; opacity: 1; }
