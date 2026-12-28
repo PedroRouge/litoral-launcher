@@ -15,7 +15,7 @@ import { cache } from "../lib/cache";
 import { codeText } from "../lib/errorText";
 import { skinImage } from "../lib/skinImage";
 import { tx, useLanguage } from "../lib/language";
-import { pollMs, useLightMode } from "../lib/lightMode";
+import { PRESENCE_MS, pollMs, useLightMode } from "../lib/lightMode";
 import { useInstallQueue } from "./useInstallQueue";
 import type { InstallJob } from "./useInstallQueue";
 import type {
@@ -776,11 +776,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     let alive = true;
     const pull = () => ipc.friendsList().then((f) => alive && setFriends(f), () => undefined);
     const pullIfVisible = () => !document.hidden && void pull();
-    const ping = () => document.hidden ? Promise.resolve() : ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
+    // Presence is never paused or stretched: the server calls us offline after 200 s, and the window is usually hidden while playing.
+    const ping = () => ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
     ping().then(pull);
     const a = window.setInterval(pullIfVisible, pollMs(60_000));
-    const b = window.setInterval(ping, pollMs(120_000));
-    const onFocus = () => document.visibilityState === "visible" && pull();
+    const b = window.setInterval(ping, PRESENCE_MS);
+    const onFocus = () => { if (document.visibilityState === "visible") { void ping(); void pull(); } };
     document.addEventListener("visibilitychange", onFocus);
     return () => {
       alive = false;

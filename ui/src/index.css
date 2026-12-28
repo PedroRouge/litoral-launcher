@@ -1159,5 +1159,8 @@ html.light-mode .glass, html.light-mode .group, html.light-mode .hero-bar, html.
 html.light-mode .window-bg img, html.light-mode .stage-wall img { filter: none; }
 html.light-mode .window { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.7); }
 html.light-mode .icard:hover, html.light-mode .play-btn:hover:not(:disabled) { box-shadow: none; transform: none; }
-/* The one animation that says "working": a slow slide, not a pulse. */
+/* "Working" indicators: a slow slide or spin, never a pulse. */
 html.light-mode .update-bar[data-indeterminate] > span { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+html.light-mode .rp-spin { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
+/* Pulsing dots become steady dots (the label next to them says the state). */
+html.light-mode .play-status[data-tone="busy"] i, html.light-mode .play-status[data-tone="run"] i, html.light-mode .conv-typing b { animation: none !important; opacity: 1; }

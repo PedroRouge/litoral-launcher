@@ -7,16 +7,22 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 const KEY = "mcl.lightmode.v1";
 /** Polling intervals are multiplied by this while light mode is on. */
 export const LIGHT_POLL_FACTOR = 3;
+/** Presence ping: fixed, never stretched. The server marks a friend offline after 200 s without one. */
+export const PRESENCE_MS = 100_000;
 
 interface Probe { deviceMemory?: number; hardwareConcurrency?: number }
 interface Store { getItem(key: string): string | null; setItem(key: string, value: string): void }
 
-/** A machine that small starts in light mode; the player can still turn it off. */
+/**
+ * A machine that small starts in light mode; the player can still turn it off.
+ * Memory is <= 4 because browsers round and cap deviceMemory (WebView2 reports 4 for 3 GB), and the
+ * backend treats up to 3 GB as low-end.
+ */
 export function detectWeakDevice(nav: Probe | undefined): boolean {
   if (!nav) return false;
   const mem = nav.deviceMemory;
   const cores = nav.hardwareConcurrency;
-  return (typeof mem === "number" && mem > 0 && mem <= 2) || (typeof cores === "number" && cores > 0 && cores <= 2);
+  return (typeof mem === "number" && mem > 0 && mem <= 4) || (typeof cores === "number" && cores > 0 && cores <= 2);
 }
 
 /** The saved choice wins; with none, the hardware decides. */
@@ -75,7 +81,10 @@ export function usePolling(fn: () => void, baseMs: number, enabled = true) {
   ref.current = fn;
   useEffect(() => {
     if (!enabled) return;
-    const id = window.setInterval(() => { if (!document.hidden) ref.current(); }, scaleMs(baseMs, light));
-    return () => window.clearInterval(id);
+    const tick = () => { if (!document.hidden) ref.current(); };
+    const id = window.setInterval(tick, scaleMs(baseMs, light));
+    // Coming back to the window refreshes at once instead of waiting out the interval.
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, [baseMs, light, enabled]);
 }
