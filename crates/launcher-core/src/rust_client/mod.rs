@@ -5,6 +5,7 @@
 //! rewrites `instance.json` cannot lose the runtime.
 
 pub mod catalog;
+pub mod catalog_sig;
 pub mod install;
 pub mod launch;
 pub mod platform;

@@ -21,10 +21,15 @@ only Litoral servers and LAN worlds. No mods, no loaders, no Java.
 
 ## Catalog (schema 1)
 
-Order: fresh cache (< 6 h, `cache/rust-catalog.json`) -> remote (5 s timeout, 10 min back-off after a
+Order: fresh cache (< 6 h, `cache/rust-catalog.v2.json`) -> remote (5 s timeout, 10 min back-off after a
 failure) -> stale cache (`stale: true`) -> the copy embedded in the launcher (`catalog.json`).
+Everything but the embedded copy must be signed (minisign, the updater key; `catalog_sig.rs`): the remote needs
+`catalog.json.minisig` next to `catalog.json` and is verified on the raw bytes before parsing; the saved copy keeps
+`{catalog, sig}` and is verified again on every read. Unsigned, badly signed or older than the embedded one
+(`rust_catalog_unsigned` / `rust_catalog_bad_signature` / `rust_catalog_stale`) = not used, not saved, next source.
+See `docs/RUST_CLIENT_RELEASE.md`.
 The remote catalog is the `catalog.json` of the `rust-catalog` branch (written by CI after the release assets exist and verify), so there is no 404 window. Launchers 0.1.38 and older read `main` and keep a catalog without Linux until they update.
-`LITORAL_RUST_CATALOG` = path, `file:///` or https URL to use another catalog (development).
+`LITORAL_RUST_CATALOG` = path, `file:///` or https URL to use another catalog (development; **no signature check**).
 
 ```json
 {
@@ -59,7 +64,7 @@ The remote catalog is the `catalog.json` of the `rust-catalog` branch (written b
 `builds: []` = nothing published yet (status `unavailable`). The embedded catalog carries the real build of the beta
 (tag, URL, hash and size of the published zip); `scripts/rust-client-release.mjs` rewrites it when a new client is
 published (see `docs/RUST_CLIENT_RELEASE.md`). An example for development is in `tests/fixtures/catalog-dev.json`.
-The remote copy is `catalog.json` of `main` (`DEFAULT_REMOTE`); it goes through the same checks.
+The remote copy is `catalog.json` of the `rust-catalog` branch (`DEFAULT_REMOTE`, signature in `DEFAULT_REMOTE_SIG`); it goes through the same checks.
 
 Validation (a bad client is dropped and logged, a bad catalog is refused with `rust_catalog_invalid`):
 id `[a-z0-9-]`, 64-hex sha256, size > 0 and under 600 MiB, exe a relative path without `..`, versions

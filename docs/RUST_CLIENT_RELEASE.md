@@ -37,8 +37,9 @@ Jobs, en orden:
 5. `publish`: arma `catalog.json` con **una entrada por plataforma** (`scripts/rust-client-catalog.mjs`), crea el
    pre-release con ambos zips + `sha256sums.txt`, **vuelve a descargar los assets publicados y compara hash y tamano**
    (`scripts/rust-catalog-check.mjs --verify-download`) y comprueba que sigue siendo pre-release y que `latest` no cambio.
-6. `catalog`: **recien ahora** escribe el catalogo en la rama huerfana `rust-catalog`
-   (`scripts/rust-catalog-branch.sh`) y comprueba lo que sirve `raw.githubusercontent.com`.
+6. `catalog`: **recien ahora** firma el catalogo (`scripts/rust-catalog-sign.sh`), lo escribe con su firma en la rama
+   huerfana `rust-catalog` (`scripts/rust-catalog-branch.sh --sig ...`) y comprueba, con el mismo codigo que usa el
+   launcher, lo que sirve `raw.githubusercontent.com` (catalogo y firma).
 
 Orden garantizado: assets -> descarga verificada -> catalogo. Mientras tanto el catalogo viejo sigue valido: no hay
 ventana de 404.
@@ -69,6 +70,50 @@ Salida de emergencia (queda en el log como aviso): variable de repositorio `SKIP
 Los launchers ya instalados refrescan el catalogo remoto cada 6 horas. Los **0.1.38 y anteriores** leen el catalogo
 de `main`, que ya no se actualiza: siguen con el cliente Windows 0.2.16-litoral.1 hasta actualizarse a un launcher
 cuyo `DEFAULT_REMOTE` apunte a `rust-catalog` (cambio en `crates/launcher-core/src/rust_client/catalog.rs`).
+
+### Firma del catalogo (launchers 0.1.40 o mas nuevos)
+
+El catalogo decide que zip se descarga y se ejecuta, y viaja por una rama de GitHub: va firmado.
+
+* Archivo: `rust-catalog/catalog.json.minisig`, junto a `catalog.json`, en el mismo commit. Es lo que escribe
+  `tauri signer sign` (base64 de una firma minisign) sobre los **bytes exactos** de `catalog.json`. El contenido de
+  `catalog.json` no cambia ni lleva ningun campo de firma: los launchers 0.1.38 y 0.1.39 siguen leyendolo igual e
+  ignoran el `.minisig`.
+* Clave: la misma del updater del launcher. Privada = secretos `TAURI_SIGNING_PRIVATE_KEY` (y
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, si tiene) del repositorio; publica = `plugins.updater.pubkey` de
+  `src-tauri/tauri.conf.json`, copiada en `catalog_sig.rs` (`CATALOG_PUBKEY_B64`; un test falla si dejan de coincidir).
+  Un solo origen de confianza y nada nuevo que guardar. Contrapartida: si se filtra el secreto, se comprometen el updater y
+  el catalogo a la vez (ya era asi con el updater).
+* El comentario firmado (`trusted comment`) debe terminar en `file:catalog.json`: la firma de un instalador
+  (`file:...exe`) no sirve como firma de catalogo.
+* El job `catalog` **falla sin tocar la rama** si falta el secreto o si la firma no pasa la verificacion del propio
+  launcher (`cargo run -p launcher-core --example verify_catalog_sig -- catalog.json catalog.json.minisig`). Los
+  assets del release ya existen: al cargar el secreto basta con **Re-run job** del job `catalog`.
+  `rust-catalog-branch.sh --push` exige `--sig` (solo `--seed` puede ir sin firma).
+* Launcher nuevo: baja `catalog.json` y `.minisig`, verifica **antes** de parsear. Sin firma (404), firma invalida,
+  clave ajena, comentario de otro archivo o un catalogo mas viejo que el embebido (anti-rollback, por `tag` del cliente):
+  no se usa ni se guarda, se prueba la copia guardada (que se vuelve a verificar al leerla) y por ultimo el catalogo
+  embebido. El motivo queda en el log (`warn`) y en los `issues` del catalogo. La copia guardada ahora es
+  `cache/rust-catalog.v2.json` (catalogo + firma); `rust-catalog.json` de launchers viejos se ignora.
+  El catalogo embebido viaja dentro del binario firmado y no necesita firma propia.
+* `LITORAL_RUST_CATALOG` (solo desarrollo) **no verifica firma**: quien controla las variables de entorno de la maquina
+  ya puede ejecutar cualquier cosa como el usuario.
+* Desfase del CDN de `raw.githubusercontent.com` (catalogo y firma de commits distintos unos minutos): la verificacion falla,
+  el launcher usa su copia guardada o el embebido y reintenta pasados 10 minutos. Sin dano.
+
+**Firmar el catalogo ya publicado sin sacar cliente nuevo**: *Actions > Sign the Rust client catalog > Run workflow*
+(desde `main`; `sign-catalog.yml`). Toma el `catalog.json` vigente de `rust-catalog`, lo firma, lo verifica y agrega
+`catalog.json.minisig` en un commit nuevo sin tocar `catalog.json`. Hay que correrlo **una vez** despues de mergear la
+firma (el catalogo `0.2.16-litoral.3` se publico antes de que existiera) y tambien despues de rotar la clave o si el
+`.minisig` falta o no coincide.
+
+**Rotacion o perdida de la clave**: cambiar `plugins.updater.pubkey` y `CATALOG_PUBKEY_B64` a la vez deja a los
+launchers ya instalados sin poder verificar catalogos nuevos (y sin updater). Antes de rotar hay que publicar un launcher que
+acepte las dos claves. Hoy hay una sola.
+
+**Orden de salida**: (1) mergear la firma, (2) correr *Sign the Rust client catalog* (o publicar un `-litoral.N` nuevo), (3) recien
+entonces sacar el launcher. Si el launcher sale antes del paso 2 solo usa el catalogo embebido (igual al remoto vigente): sin
+dano, sin actualizaciones remotas del catalogo hasta que exista la firma.
 
 ## Procedimiento
 

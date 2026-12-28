@@ -141,3 +141,39 @@ test("rust-catalog-branch.sh pushes to the remote with GH_TOKEN set and never pr
   const ref = spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "refs/heads/rust-catalog"], { encoding: "utf8" });
   assert.equal(ref.status, 0);
 });
+
+test("rust-catalog-branch.sh publishes the signature with the catalog, and refuses a push without it", () => {
+  const bare = join(mkdtempSync(join(tmpdir(), "rc-bare-")), "remote.git").replace(/\\/g, "/");
+  assert.equal(spawnSync("git", ["init", "--bare", "--quiet", bare], { encoding: "utf8" }).status, 0);
+  const script = join(scripts, "rust-catalog-branch.sh");
+  const catalog = join(scripts, "../crates/launcher-core/src/rust_client/catalog.json");
+  const env = { ...process.env, REMOTE_URL: bare };
+  const run = (...args) => spawnSync("bash", [script, "--catalog", catalog, "--message", "t", ...args], { encoding: "utf8", env });
+  const show = (file) => spawnSync("git", ["--git-dir", bare, "show", `refs/heads/rust-catalog:${file}`], { encoding: "utf8" });
+  const dir = mkdtempSync(join(tmpdir(), "rc-sig-"));
+  const sig = join(dir, "catalog.json.minisig");
+  writeFileSync(sig, "BASE64-OF-A-SIGNATURE\n");
+
+  // No signature, no publication (and nothing was written to the remote).
+  const noSig = run("--push");
+  assert.equal(noSig.status, 2);
+  assert.match(noSig.stderr, /needs --sig/);
+  assert.notEqual(spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "refs/heads/rust-catalog"], { encoding: "utf8" }).status, 0);
+  // An empty signature file is not one.
+  writeFileSync(join(dir, "empty"), "");
+  assert.equal(run("--sig", join(dir, "empty"), "--push").status, 2);
+
+  // With it, both files land in the same commit, byte for byte.
+  const ok = run("--sig", sig, "--push");
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.equal(show("catalog.json.minisig").stdout, "BASE64-OF-A-SIGNATURE\n");
+  assert.equal(show("catalog.json").stdout.replace(/\r\n/g, "\n"), readFileSync(catalog, "utf8").replace(/\r\n/g, "\n"));
+  assert.match(show("README.md").stdout, /catalog\.json\.minisig/);
+
+  // Signing again the catalog that is already there (the sign-catalog workflow) is a new commit, not "nothing to do".
+  writeFileSync(sig, "A-NEW-SIGNATURE\n");
+  const again = run("--sig", sig, "--push");
+  assert.equal(again.status, 0, again.stderr + again.stdout);
+  assert.equal(show("catalog.json.minisig").stdout, "A-NEW-SIGNATURE\n");
+  assert.equal(spawnSync("git", ["--git-dir", bare, "rev-list", "--count", "refs/heads/rust-catalog"], { encoding: "utf8" }).stdout.trim(), "2");
+});
