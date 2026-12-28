@@ -201,6 +201,13 @@ fn extract_world(zip_path: &Path, world: &str, tmp: &Path) -> Result<()> {
         if rel.contains(':') {
             return Err(Error::Invalid(format!("unsafe path: {name}")));
         }
+        // A world only holds plain files: a link (or device, pipe, socket) could point outside the
+        // folder once unpacked, so it is refused. Bits are read as stored (zip >= 9 masks some of them).
+        let attrs = f.external_attributes() >> 16;
+        let mode = if f.system() == zip::System::Unix && attrs != 0 { Some(attrs) } else { f.unix_mode() };
+        if mode.is_some_and(|m| !matches!(m & 0o170000, 0 | 0o100000)) {
+            return Err(Error::Invalid(format!("unsafe entry type: {name}")));
+        }
         let out = Paths::join_safe(tmp, rel)?;
         if let Some(p) = out.parent() {
             fs::create_dir_all(p)?;
@@ -439,6 +446,40 @@ mod tests {
         let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
         assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
         assert!(!paths.game_dir("inst1").unwrap().join("saves").join(format!(".restore-{}", b.id)).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_backup_with_a_link_inside_is_refused_and_the_world_stays() {
+        let (root, paths) = setup();
+        let b = backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        let zp = dir(&paths, "inst1").unwrap().join(format!("{}.zip", b.id));
+        // Rebuild the zip with one entry marked as a symlink (Unix mode 0o120777).
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        w.start_file("Mi mundo/level.dat", o).unwrap();
+        w.write_all(b"LEVELX").unwrap();
+        w.start_file("Mi mundo/evil", o).unwrap();
+        w.write_all(b"../../outside").unwrap();
+        let mut bytes = w.finish().unwrap().into_inner();
+        let mut at = 0;
+        let mut index = 0;
+        while let Some(pos) = bytes[at..].windows(4).position(|x| x == [0x50, 0x4b, 0x01, 0x02]) {
+            let h = at + pos;
+            bytes[h + 5] = 3; // made by: Unix
+            let mode: u32 = if index == 1 { 0o120777 } else { 0o100644 };
+            bytes[h + 38..h + 42].copy_from_slice(&(mode << 16).to_le_bytes());
+            let name_len = u16::from_le_bytes([bytes[h + 28], bytes[h + 29]]) as usize;
+            let extra_len = u16::from_le_bytes([bytes[h + 30], bytes[h + 31]]) as usize;
+            let comment_len = u16::from_le_bytes([bytes[h + 32], bytes[h + 33]]) as usize;
+            at = h + 46 + name_len + extra_len + comment_len;
+            index += 1;
+        }
+        assert_eq!(index, 2);
+        fs::write(&zp, bytes).unwrap();
+        assert!(restore_backup(&paths, "inst1", &b.id).unwrap_err().to_string().contains("unsafe entry type"));
+        let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
+        assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
         let _ = fs::remove_dir_all(root);
     }
 }
