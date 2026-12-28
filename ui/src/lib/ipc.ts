@@ -178,7 +178,7 @@ export const isTauri = (): boolean =>
 export const JVM_PRESETS: Record<Exclude<JvmPreset, "custom">, string> = {
   /** Resolved by the backend: `low` on a low-end PC (<= 3 GB RAM or 1-2 cores), Aikar otherwise. */
   auto: "",
-  low: ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1M", "-XX:+DisableExplicitGC", "-XX:+PerfDisableSharedMem"].join(" "),
+  low: ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1M", "-XX:+PerfDisableSharedMem"].join(" "),
   aikar: [
     "-XX:+UseG1GC",
     "-XX:+ParallelRefProcEnabled",

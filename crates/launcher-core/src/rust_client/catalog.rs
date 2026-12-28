@@ -412,6 +412,25 @@ fn tag_numbers(tag: &str) -> Vec<u64> {
     tag.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
 }
 
+/// Numbers of a release tag, or `None` when it is not one the high-water mark can use.
+///
+/// Expected format: `v<major>.<minor>.<patch>[-litoral.<n>]` (`v0.2.16-litoral.3`). Any other suffix
+/// (`-rc1`, `-beta.2`, ...) makes it a pre-release, and a tag with no digits is not comparable: both give
+/// `None`, so they never raise the mark (a `-rc1` must not put it above the final) and are never refused by it.
+fn release_numbers(tag: &str) -> Option<Vec<u64>> {
+    let mut parts = tag.trim().trim_start_matches(['v', 'V']).split('-');
+    let core = parts.next()?;
+    if core.is_empty() || !core.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let mut nums: Vec<u64> = core.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    for extra in parts {
+        let rest = extra.strip_prefix("litoral.")?;
+        nums.push(rest.parse().ok()?);
+    }
+    Some(nums)
+}
+
 /// A signed catalog can still be an old one served again: a client older than the one built into this launcher,
 /// or older than the highest one this launcher has already verified (`seen`, per client id), is refused.
 fn not_older_than_embedded(cat: &Catalog, policy: &Policy, seen: &BTreeMap<String, String>) -> Result<()> {
@@ -427,11 +446,11 @@ fn not_older_than_embedded(cat: &Catalog, policy: &Policy, seen: &BTreeMap<Strin
         }
     }
     for theirs in &cat.clients {
-        if let Some(top) = seen.get(&theirs.id) {
-            if tag_numbers(&theirs.tag) < tag_numbers(top) {
+        if let (Some(top), Some(mine)) = (seen.get(&theirs.id).and_then(|t| release_numbers(t)), release_numbers(&theirs.tag)) {
+            if mine < top {
                 return Err(Error::rust(
                     "rust_catalog_stale",
-                    format!("{} {} is older than {} seen before", theirs.id, theirs.tag, top),
+                    format!("{} {} is older than the highest seen before", theirs.id, theirs.tag),
                 ));
             }
         }
@@ -443,10 +462,8 @@ fn not_older_than_embedded(cat: &Catalog, policy: &Policy, seen: &BTreeMap<Strin
 fn raise_seen(seen: &BTreeMap<String, String>, cat: &Catalog) -> BTreeMap<String, String> {
     let mut out = seen.clone();
     for c in &cat.clients {
-        if tag_numbers(&c.tag).is_empty() {
-            continue;
-        }
-        let higher = out.get(&c.id).map_or(true, |top| tag_numbers(&c.tag) > tag_numbers(top));
+        let Some(mine) = release_numbers(&c.tag) else { continue };
+        let higher = out.get(&c.id).and_then(|top| release_numbers(top)).map_or(true, |top| mine > top);
         if higher {
             out.insert(c.id.clone(), c.tag.clone());
         }
@@ -1172,6 +1189,41 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.cache().join(CACHE_FILE)).unwrap()).unwrap();
         assert_eq!(saved["highest"][client_id()], SIGNED_TAG);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn cat_with(tag: &str) -> Catalog {
+        let (mut cat, _) = parse(SIGNED, &release()).unwrap();
+        cat.clients[0].tag = tag.to_string();
+        cat
+    }
+
+    #[test]
+    fn a_prerelease_never_raises_the_mark_above_the_final() {
+        let id = client_id();
+        let m = raise_seen(&BTreeMap::new(), &cat_with("v0.2.16-litoral.3"));
+        assert_eq!(m[&id], "v0.2.16-litoral.3");
+        // rc / beta of the same or a later version: ignored
+        for pre in ["v0.2.16-litoral.3-rc1", "v0.2.17-rc1", "v0.2.16-beta.2"] {
+            assert_eq!(raise_seen(&m, &cat_with(pre))[&id], "v0.2.16-litoral.3", "{pre}");
+            assert!(raise_seen(&BTreeMap::new(), &cat_with(pre)).is_empty(), "{pre}");
+        }
+        // a final after the rc was seen is accepted
+        assert!(not_older_than_embedded(&cat_with("v0.2.16-litoral.3"), &release(), &raise_seen(&BTreeMap::new(), &cat_with("v0.2.16-litoral.3-rc1"))).is_ok());
+        // and a later final raises it
+        assert_eq!(raise_seen(&m, &cat_with("v0.2.16-litoral.4"))[&id], "v0.2.16-litoral.4");
+    }
+
+    #[test]
+    fn a_tag_without_digits_does_not_block_a_valid_catalog() {
+        let seen = BTreeMap::from([(client_id(), "v9.0.0-litoral.1".to_string())]);
+        // the stored mark is not comparable (garbage): no block
+        let bad_mark = BTreeMap::from([(client_id(), "latest".to_string())]);
+        assert!(not_older_than_embedded(&cat_with("v9.0.0-litoral.1"), &release(), &bad_mark).is_ok());
+        // an incoming tag that is not comparable is not refused by the mark (the built-in floor still applies), and does not raise it
+        let c = cat_with("v1.0.0-rc1");
+        assert!(not_older_than_embedded(&c, &release(), &seen).is_ok());
+        assert_eq!(raise_seen(&seen, &c), seen);
+        assert_eq!(raise_seen(&seen, &cat_with("nightly")), seen);
     }
 
     #[test]

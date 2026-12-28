@@ -128,6 +128,7 @@ export function SettingsView() {
             value={settings.jvmFlags}
             spellCheck={false}
             aria-label="JVM flags"
+            placeholder={settings.jvmPreset === "auto" ? tx(language, "Chosen automatically for your PC", "Se elige solo según tu PC") : undefined}
             onChange={(e) => updateSettings({ jvmFlags: e.target.value, jvmPreset: "custom" })}
           />
           <div className="row">

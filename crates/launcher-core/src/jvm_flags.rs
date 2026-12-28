@@ -95,7 +95,7 @@ fn low(custom: &[String]) -> Vec<String> {
     if !custom.iter().any(|c| c.starts_with("-Xss")) {
         f.push("-Xss1M".into());
     }
-    f.push("-XX:+DisableExplicitGC".into());
+    // No DisableExplicitGC: with a small heap the JVM frees direct buffers through System.gc().
     f.push("-XX:+PerfDisableSharedMem".into());
     f
 }
@@ -157,6 +157,7 @@ mod tests {
         assert!(f.contains(&"-XX:TieredStopAtLevel=1".to_string()));
         assert!(f.contains(&"-Xss1M".to_string()));
         assert!(!f.iter().any(|x| x.contains("G1") || x.contains("ZGC")));
+        assert!(!f.contains(&"-XX:+DisableExplicitGC".to_string()));
         let custom = parse_custom("-Xss2M -Xms1G");
         let g = build_flags(2048, 17, JvmPreset::Low, &custom);
         assert!(!g.contains(&"-Xss1M".to_string()));
