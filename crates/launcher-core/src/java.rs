@@ -500,6 +500,13 @@ mod tests {
     #[tokio::test]
     async fn probe_java_checks_the_name_before_running() {
         let p = fake_java("probe-name", "echo openjdk version \"21\" 1>&2", "echo 'openjdk version \"21\"' >&2");
+        // On Windows `java.cmd` is already not a Java name; on Unix the fake is called `java`, so rename it.
+        #[cfg(unix)]
+        let p = {
+            let renamed = p.with_file_name("notjava");
+            std::fs::rename(&p, &renamed).unwrap();
+            renamed
+        };
         assert!(probe_java(&p, LIMIT).await.unwrap_err().is_rust("java_invalid"));
     }
 
