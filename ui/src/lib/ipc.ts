@@ -16,7 +16,7 @@ import { mockChat } from "./mockChat";
 import { mockCommunities } from "./mockCommunities";
 import { mockFlags, mockNews, mockRefusal, mockStatus } from "./mockServer";
 import { refusalText, serverStore } from "./server";
-import { codeText } from "./errorText";
+import { codeText, splitCode } from "./errorText";
 import { mockCalls } from "./mockCalls";
 import { mockVoice } from "./mockVoice";
 import { mockControl } from "./mockControl";
@@ -154,15 +154,18 @@ const COPY: Record<string, string> = {
 export function toAppError(e: unknown): AppError {
   if (e instanceof AppError) return e;
   const raw = e instanceof Error ? e.message : String(e);
-  const m = /^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(raw);
+  const m = splitCode(raw);
   if (m) {
-    const http = /^curseforge_http_(\d{3})$/.exec(m[1]!);
-    if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m[1]!);
+    const http = /^curseforge_http_(\d{3})$/.exec(m.code);
+    if (http) return new AppError(`CurseForge answered with an error (${http[1]}). Try again in a moment.`, m.code);
     const es = window.localStorage.getItem("mcl.language.v1") === "es";
-    return new AppError(refusalText(m[1]!, m[2]!, es) ?? codeText(m[1]!, m[2]!, es) ?? COPY[m[1]!] ?? m[2]!, m[1]!, m[2]!);
+    return new AppError(refusalText(m.code, m.detail, es) ?? codeText(m.code, m.detail, es) ?? COPY[m.code] ?? (m.detail || m.code), m.code, m.detail);
   }
   return new AppError(raw, null);
 }
+
+/** Network (`\\host`, `//host`, `/\host`) and device (`\\?\`, `\\.\`, `\??\`) paths, which the real backend refuses before touching the disk. */
+const isNetworkPath = (p: string): boolean => /^[\\/]{2}/.test(p.trim()) || /^\\\?\?\\/.test(p.trim());
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" &&
@@ -610,7 +613,7 @@ const mockBackend = {
     if (inst.runtime === "rust") {
       const refusal = mockRust.startError();
       if (refusal) {
-        await new Promise((r) => window.setTimeout(r, 600));
+    await new Promise((r) => window.setTimeout(r, 600));
         throw new Error(refusal);
       }
     }
@@ -754,15 +757,17 @@ const mockBackend = {
     if (u.protocol !== "https:") throw new Error("external_url_invalid: only https links can be opened");
     // Dev stand-ins for the native confirmation: *.blocked.test cannot show it, *.cancel.test is declined.
     if (/(^|\.)blocked\.test$/i.test(u.hostname)) throw new Error(`external_host_blocked: ${u.hostname}`);
-    if (/(^|\.)cancel\.test$/i.test(u.hostname)) throw new Error("external_cancelled");
+    if (/(^|\.)cancel\.test$/i.test(u.hostname)) throw new Error("external_cancelled: cancelled");
     window.open(u.href, "_blank", "noopener,noreferrer");
   },
   validateJava: async (path: string): Promise<void> => {
     const p = path.trim();
+    if (isNetworkPath(p)) throw new Error("java_invalid: not a working Java (network and device paths are not accepted)");
     if (/bad$/i.test(p)) throw new Error("java_invalid: not a working Java (mock)");
     if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
   },
   probeJavaPath: async (path: string): Promise<number> => {
+    if (isNetworkPath(path)) throw new Error("java_invalid: not a working Java (network and device paths are not accepted)");
     await new Promise((r) => window.setTimeout(r, 600));
     if (/bad$/i.test(path.trim())) throw new Error("java_invalid: not a working Java (mock)");
     return /8/.test(path) ? 8 : 21;

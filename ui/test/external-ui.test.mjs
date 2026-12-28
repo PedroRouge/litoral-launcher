@@ -44,3 +44,22 @@ test("the page cannot vouch for a link: no confirmed flag, no run-while-typing J
   assert.ok(!typing.includes("probeJavaPath"));
   assert.ok(settings.includes("probeJavaPath"));
 });
+
+test("cancelling the native link dialog is a code, not a toast, and News closes", async () => {
+  const { splitCode } = await import("../src/lib/errorText.ts");
+  assert.deepEqual(splitCode("external_cancelled: cancelled"), { code: "external_cancelled", detail: "cancelled" });
+  assert.deepEqual(splitCode("external_cancelled"), { code: "external_cancelled", detail: "" });
+  assert.deepEqual(splitCode("java_invalid: not a working Java (x)"), { code: "java_invalid", detail: "not a working Java (x)" });
+  assert.equal(splitCode("Could not reach the server."), null);
+  const ipc = readFileSync("src/lib/ipc.ts", "utf8");
+  assert.ok(ipc.includes('throw new Error("external_cancelled: cancelled")'), "mock uses the real wire format");
+  assert.ok(readFileSync("src/hooks/useOpenExternal.ts", "utf8").includes('!== "external_cancelled"'));
+  assert.ok(/a\.code === "external_cancelled"\) leave\(null\)/.test(readFileSync("src/views/News.tsx", "utf8")));
+});
+
+test("the mock Java checks refuse network and device paths like the backend", () => {
+  const ipc = readFileSync("src/lib/ipc.ts", "utf8");
+  assert.ok(ipc.includes("isNetworkPath(p)") && ipc.includes("isNetworkPath(path)"));
+  const re = /^[\\/]{2}/;
+  for (const p of ["\\\\h\\s\\java.exe", "//h/s/java.exe", "/\\h\\s\\java.exe", "\\/h\\s\\java.exe"]) assert.ok(re.test(p), p);
+});

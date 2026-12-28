@@ -76,13 +76,19 @@ async fn probe(path: PathBuf) -> Option<JavaInstall> {
     parse_major(&text).map(|major| JavaInstall { path, major })
 }
 
+/// Windows treats `\\host\share`, `//host/share`, `/\host`, `\/host` (any two separators) as network paths,
+/// and `\\?\`, `\\.\`, `\??\` as device/raw namespaces. Touching one would contact that host, so this runs
+/// BEFORE any disk access. `/` and `\` are treated alike on every platform.
+pub fn is_network_or_device_path(text: &str) -> bool {
+    let n: String = text.trim().chars().map(|c| if c == '/' { '\\' } else { c }).collect();
+    n.starts_with("\\\\") || n.starts_with("\\??\\")
+}
+
 /// Looks at a Java path the player typed WITHOUT running anything: not a network path (UNC), a real
 /// file, named `java`/`javaw` (with or without `.exe`, any case). Errors: `java_not_found`, `java_invalid`.
 pub fn check_java_path(path: &Path) -> Result<()> {
-    let text = path.to_string_lossy();
-    // Checked first: touching `\\host\share` would make Windows contact (and authenticate to) that host.
-    if text.starts_with("\\\\") || text.starts_with("//") {
-        return Err(Error::rust("java_invalid", "not a working Java (network paths are not accepted)"));
+    if is_network_or_device_path(&path.to_string_lossy()) {
+        return Err(Error::rust("java_invalid", "not a working Java (network and device paths are not accepted)"));
     }
     if !path.is_file() {
         return Err(Error::rust("java_not_found", "Java executable not found"));
@@ -464,6 +470,31 @@ mod tests {
             assert!(check_java_path(&f).is_ok(), "{ok}");
         }
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn every_network_or_device_spelling_is_refused_before_touching_the_disk() {
+        for p in [
+            r"\\h\s\java.exe",
+            "//h/s/java.exe",
+            r"/\h\s\java.exe",
+            r"\/h\s\java.exe",
+            r"\\?\C:\jdk\bin\java.exe",
+            r"\\.\C:\jdk\bin\java.exe",
+            r"\??\C:\jdk\bin\java.exe",
+            "  //h/s/java.exe",
+        ] {
+            assert!(is_network_or_device_path(p), "{p}");
+            assert!(check_java_path(Path::new(p)).unwrap_err().is_rust("java_invalid"), "{p}");
+        }
+        assert!(!is_network_or_device_path(r"C:\jdk\bin\java.exe"));
+        assert!(!is_network_or_device_path("/usr/lib/jvm/bin/java"));
+    }
+
+    #[tokio::test]
+    async fn probe_java_refuses_network_paths_without_running() {
+        assert!(probe_java(Path::new("//h/s/java.exe"), LIMIT).await.unwrap_err().is_rust("java_invalid"));
+        assert!(probe_java(Path::new(r"\/h\s\javaw.exe"), LIMIT).await.unwrap_err().is_rust("java_invalid"));
     }
 
     #[tokio::test]

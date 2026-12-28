@@ -149,6 +149,12 @@ const COPY: Record<string, Text> = {
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };
 
+/** `code: detail` or a bare `code` (some codes carry no message) -> its parts; null for any other text. */
+export function splitCode(raw: string): { code: string; detail: string } | null {
+  const m = /^([a-z][a-z0-9_]*)(?:: ([\s\S]*))?$/.exec(raw);
+  return m ? { code: m[1]!, detail: m[2] ?? "" } : null;
+}
+
 export function codeText(code: string, detail: string, es: boolean, windows: boolean = isWindows()): string | null {
   const found = COPY[code];
   return found ? found(detail, windows)[es ? 1 : 0] : null;

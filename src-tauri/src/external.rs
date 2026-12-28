@@ -1,4 +1,4 @@
-﻿//! Opens links in the system browser. The page never opens one by itself: it asks here, and Rust
+//! Opens links in the system browser. The page never opens one by itself: it asks here, and Rust
 //! decides. Only `https` (port 443), no credentials in the URL, and a host the launcher knows. Any
 //! other valid https host needs a native confirmation dialog (shown by Rust, not the page) with the
 //! full address. The configured Litoral server may use its own scheme and port.
@@ -108,7 +108,7 @@ pub async fn open_external(app: AppHandle, url: String) -> Result<(), String> {
         .await
         .map_err(|_| format!("external_host_blocked: {host}"))?;
         if !accepted {
-            return Err("external_cancelled".into());
+            return Err("external_cancelled: cancelled".into());
         }
     }
     app.opener().open_url(checked.url.as_str(), None::<&str>).map_err(|e| format!("external_open_failed: {e}"))
