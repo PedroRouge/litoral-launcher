@@ -1243,7 +1243,7 @@ fn file_page_url(p: Option<&CfProject>, project_id: u32, file_id: u32) -> String
 fn zip_read_entry(zip_path: &Path, name: &str) -> Result<Vec<u8>> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
     let idx = (0..z.len())
-        .find(|&i| z.by_index_raw(i).map(|e| e.name().replace('\\', "/") == name).unwrap_or(false))
+        .find(|&i| z.by_index_raw(i).map(|e| e.name().is_ok_and(|n| n.replace('\\', "/") == name)).unwrap_or(false))
         .ok_or_else(|| Error::NotFound(format!("{name} in archive")))?;
     let e = z.by_index(idx)?;
     let mut buf = Vec::new();
@@ -1268,7 +1268,7 @@ pub(crate) fn zip_extract_prefix(zip_path: &Path, prefix: &str, dest: &Path) -> 
     let mut files = 0u32;
     for i in 0..z.len() {
         let mut e = z.by_index(i)?;
-        let name = e.name().replace('\\', "/");
+        let name = e.name()?.replace('\\', "/");
         let Some(rel) = name.strip_prefix(&want) else { continue };
         if rel.is_empty() {
             continue;

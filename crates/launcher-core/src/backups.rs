@@ -196,7 +196,7 @@ fn extract_world(zip_path: &Path, world: &str, tmp: &Path) -> Result<()> {
         if f.is_dir() {
             continue;
         }
-        let name = f.name().to_string();
+        let name = f.name().map_err(|e| Error::Invalid(e.to_string()))?.to_string();
         let rel = name.strip_prefix(&format!("{world}/")).ok_or_else(|| Error::Invalid(format!("unexpected entry: {name}")))?;
         if rel.contains(':') {
             return Err(Error::Invalid(format!("unsafe path: {name}")));

@@ -341,13 +341,17 @@ pub(crate) fn extract_zip(zip: &Path, dest: &Path) -> Result<()> {
     let mut budget = MAX_UNPACKED;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
-        let raw = entry.name().to_string();
+        let raw = entry.name()?.to_string();
         let rel = entry.enclosed_name().ok_or_else(|| unsafe_zip(format!("path leaves the folder: {raw}")))?;
         let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if raw.contains('\\') || rel_str.contains(':') || rel_str.starts_with('/') {
+        // zip >= 9 `enclosed_name` drops a leading root or drive prefix instead of refusing it, so the
+        // raw name is checked too: an absolute path or a drive letter is never a legitimate entry.
+        if raw.contains('\\') || raw.starts_with('/') || raw.contains(':') || rel_str.contains(':') || rel_str.starts_with('/') {
             return Err(unsafe_zip(format!("odd path: {raw}")));
         }
-        let mode = entry.unix_mode();
+        // zip >= 9 `unix_mode()` clears setuid/setgid/sticky; read the bits as stored so they are still refused.
+        let attrs = entry.external_attributes() >> 16;
+        let mode = if entry.system() == zip::System::Unix && attrs != 0 { Some(attrs) } else { entry.unix_mode() };
         if mode.is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(unsafe_zip(format!("link inside the file: {raw}")));
         }
