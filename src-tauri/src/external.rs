@@ -1,9 +1,11 @@
-//! Opens links in the system browser. The page never opens one by itself: it asks here, and Rust
-//! decides. Only `https`, no credentials in the URL, and a host the launcher knows, unless the
-//! player confirmed a link in a dialog that shows the full address (news links come from the server).
+﻿//! Opens links in the system browser. The page never opens one by itself: it asks here, and Rust
+//! decides. Only `https` (port 443), no credentials in the URL, and a host the launcher knows. Any
+//! other valid https host needs a native confirmation dialog (shown by Rust, not the page) with the
+//! full address. The configured Litoral server may use its own scheme and port.
 
 use reqwest::Url;
 use tauri::AppHandle;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 
 const MAX_URL: usize = 2048;
@@ -32,41 +34,84 @@ fn host_allowed(host: &str, litoral_host: Option<&str>) -> bool {
     EXACT.contains(&host) || litoral_host.is_some_and(|h| h == host) || SUFFIXES.iter().any(|d| host_matches(host, d))
 }
 
-/// Checks a URL asked by the page. `litoral_host` is the host of the configured Litoral server.
-fn check(url: &str, confirmed: bool, litoral_host: Option<&str>) -> Result<Url, String> {
+/// A URL that passed the hard rules. `known` = its host is on the allowlist (no dialog needed).
+#[derive(Debug)]
+struct Checked {
+    url: Url,
+    host: String,
+    known: bool,
+}
+
+/// Same scheme, host and port as the configured Litoral server (the one `server_base` returns).
+fn is_litoral_origin(parsed: &Url, litoral: Option<&Url>) -> bool {
+    litoral.is_some_and(|l| {
+        l.scheme() == parsed.scheme()
+            && l.host_str().map(str::to_ascii_lowercase) == parsed.host_str().map(str::to_ascii_lowercase)
+            && l.port_or_known_default() == parsed.port_or_known_default()
+    })
+}
+
+/// Hard rules, valid even for links the player confirms. `litoral` is the configured Litoral server.
+fn check(url: &str, litoral: Option<&Url>) -> Result<Checked, String> {
     let invalid = |why: &str| format!("external_url_invalid: {why}");
     if url.len() > MAX_URL {
         return Err(invalid("too long"));
     }
     let parsed = Url::parse(url.trim()).map_err(|_| invalid("not a URL"))?;
-    if parsed.scheme() != "https" {
-        return Err(invalid("only https links are opened"));
-    }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(invalid("credentials in the URL"));
     }
-    if parsed.port().is_some_and(|p| p != 443) {
-        return Err(invalid("unusual port"));
+    let own = is_litoral_origin(&parsed, litoral);
+    if own {
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(invalid("only https links are opened"));
+        }
+    } else {
+        if parsed.scheme() != "https" {
+            return Err(invalid("only https links are opened"));
+        }
+        if parsed.port().is_some_and(|p| p != 443) {
+            return Err(invalid("unusual port"));
+        }
     }
     let host = parsed
         .host_str()
         .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
         .filter(|h| !h.is_empty())
         .ok_or_else(|| invalid("no host"))?;
-    if !confirmed && !host_allowed(&host, litoral_host) {
-        return Err(format!("external_host_blocked: {host}"));
-    }
-    Ok(parsed)
+    let known = own || host_allowed(&host, litoral.and_then(|l| l.host_str()));
+    Ok(Checked { url: parsed, host, known })
 }
 
-/// Opens `url` in the browser. `confirmed` is true only when the player saw the address in a dialog and agreed.
-/// Errors: `external_url_invalid: ...`, `external_host_blocked: <host>`, `external_open_failed: ...`.
+/// Opens `url` in the browser. A host outside the allowlist is opened only if the player accepts a
+/// native dialog that shows the full address. Errors: `external_url_invalid: ...`,
+/// `external_host_blocked: <host>` (also when the dialog cannot be shown), `external_cancelled`,
+/// `external_open_failed: ...`.
 #[tauri::command]
-pub fn open_external(app: AppHandle, url: String, confirmed: Option<bool>) -> Result<(), String> {
+pub async fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     let base = launcher_core::report::server_base();
-    let litoral = Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
-    let parsed = check(&url, confirmed.unwrap_or(false), litoral.as_deref())?;
-    app.opener().open_url(parsed.as_str(), None::<&str>).map_err(|e| format!("external_open_failed: {e}"))
+    let litoral = Url::parse(&base).ok();
+    let checked = check(&url, litoral.as_ref())?;
+    if !checked.known {
+        let text = crate::servers::say(
+            &app,
+            format!("Open this link in your browser?\n\n{}", checked.url),
+            format!("¿Abrir este enlace en tu navegador?\n\n{}", checked.url),
+        );
+        let open = crate::servers::say(&app, "Open", "Abrir");
+        let cancel = crate::servers::say(&app, "Cancel", "Cancelar");
+        let dialog = app.clone();
+        let host = checked.host.clone();
+        let accepted = tauri::async_runtime::spawn_blocking(move || {
+            dialog.dialog().message(text).title("Litoral Launcher").buttons(MessageDialogButtons::OkCancelCustom(open, cancel)).blocking_show()
+        })
+        .await
+        .map_err(|_| format!("external_host_blocked: {host}"))?;
+        if !accepted {
+            return Err("external_cancelled".into());
+        }
+    }
+    app.opener().open_url(checked.url.as_str(), None::<&str>).map_err(|e| format!("external_open_failed: {e}"))
 }
 
 #[cfg(test)]
@@ -74,7 +119,11 @@ mod tests {
     use super::*;
 
     fn ok(u: &str) -> bool {
-        check(u, false, None).is_ok()
+        check(u, None).is_ok_and(|c| c.known)
+    }
+
+    fn lit(u: &str) -> Url {
+        Url::parse(u).unwrap()
     }
 
     #[test]
@@ -94,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn other_schemes_are_refused_even_confirmed() {
+    fn other_schemes_are_refused() {
         for u in [
             "http://www.curseforge.com/",
             "file:///C:/Windows/notepad.exe",
@@ -106,20 +155,19 @@ mod tests {
             "not a url",
             "",
         ] {
-            assert!(check(u, false, None).unwrap_err().starts_with("external_url_invalid"), "{u}");
-            assert!(check(u, true, None).unwrap_err().starts_with("external_url_invalid"), "{u}");
+            assert!(check(u, None).unwrap_err().starts_with("external_url_invalid"), "{u}");
         }
     }
 
     #[test]
     fn credentials_are_refused() {
-        assert!(check("https://user:pass@www.curseforge.com/", false, None).is_err());
-        assert!(check("https://www.curseforge.com@evil.tld/", false, None).is_err());
-        assert!(check("https://user@modrinth.com/", true, None).is_err());
+        assert!(check("https://user:pass@www.curseforge.com/", None).is_err());
+        assert!(check("https://www.curseforge.com@evil.tld/", None).is_err());
+        assert!(check("https://user@modrinth.com/", None).is_err());
     }
 
     #[test]
-    fn look_alike_hosts_are_blocked() {
+    fn look_alike_hosts_are_not_known_so_they_need_the_dialog() {
         for u in [
             "https://curseforge.com.evil.tld/",
             "https://evilcurseforge.com/",
@@ -130,41 +178,41 @@ mod tests {
             "https://127.0.0.1/",
             "https://[::1]/",
         ] {
-            assert!(check(u, false, None).unwrap_err().starts_with("external_host_blocked"), "{u}");
+            assert!(!check(u, None).unwrap().known, "{u}");
         }
     }
 
     #[test]
-    fn unusual_ports_are_refused() {
-        assert!(check("https://www.curseforge.com:8443/", false, None).unwrap_err().starts_with("external_url_invalid"));
-        assert!(check("https://example.org:80/", true, None).is_err());
-    }
-
-    #[test]
-    fn long_urls_are_refused() {
+    fn hard_rules_hold_for_every_host() {
+        assert!(check("https://xn--curseforge-9ya.com/", None).map_or(true, |c| !c.known));
+        assert!(check("https://www.curseforge.com:8443/", None).unwrap_err().starts_with("external_url_invalid"));
+        assert!(check("https://example.org:80/", None).is_err());
+        assert!(check("http://example.org/", None).is_err());
+        assert!(check("https://u:p@example.org/", None).is_err());
         let long = format!("https://www.curseforge.com/{}", "a".repeat(MAX_URL));
-        assert!(check(&long, false, None).unwrap_err().starts_with("external_url_invalid"));
+        assert!(check(&long, None).unwrap_err().starts_with("external_url_invalid"));
         let prefix = "https://www.curseforge.com/";
         let edge = format!("{prefix}{}", "a".repeat(MAX_URL - prefix.len()));
         assert_eq!(edge.len(), MAX_URL);
-        assert!(check(&edge, false, None).is_ok());
+        assert!(ok(&edge));
     }
 
     #[test]
-    fn confirmed_allows_any_valid_https() {
-        assert!(check("https://news.example.org/post?id=1", false, None).unwrap_err().starts_with("external_host_blocked: news.example.org"));
-        assert!(check("https://news.example.org/post?id=1", true, None).is_ok());
+    fn an_unknown_https_host_is_valid_but_not_known() {
+        let c = check("https://news.example.org/post?id=1", None).unwrap();
+        assert!(!c.known);
+        assert_eq!(c.host, "news.example.org");
     }
 
     #[test]
-    fn the_configured_litoral_server_is_allowed() {
-        assert!(check("https://my.litoral.example/i/abc", false, Some("my.litoral.example")).is_ok());
-        assert!(check("https://other.example/i/abc", false, Some("my.litoral.example")).is_err());
-    }
-
-    #[test]
-    fn punycode_look_alikes_are_blocked() {
-        assert!(check("https://xn--curseforge-9ya.com/", false, None).is_err());
-        assert!(check("https://curseforgé.com/", false, None).is_err());
+    fn the_configured_litoral_server_is_allowed_with_its_own_scheme_and_port() {
+        let l = lit("http://my.litoral.example:8787");
+        assert!(check("http://my.litoral.example:8787/i/abc", Some(&l)).unwrap().known);
+        assert!(check("http://my.litoral.example:9999/i/abc", Some(&l)).is_err());
+        assert!(check("http://my.litoral.example/i/abc", Some(&l)).is_err());
+        assert!(check("http://other.example:8787/i/abc", Some(&l)).is_err());
+        let s = lit("https://my.litoral.example");
+        assert!(check("https://my.litoral.example/i/abc", Some(&s)).unwrap().known);
+        assert!(check("http://my.litoral.example/i/abc", Some(&s)).is_err());
     }
 }

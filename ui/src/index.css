@@ -146,7 +146,7 @@ html.tauri .window { width: 100%; height: 100%; }
 .menu-litoral { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
 .menu-litoral-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .menu-litoral-text small { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-link { align-self: flex-start; padding: 4px 8px; font-size: 12px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.menu-link { align-self: flex-start; display: inline-flex; align-items: center; min-height: 32px; padding: 4px 8px; font-size: 12px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
 .menu-login { display: flex; flex-direction: column; gap: 6px; padding: 0 0 8px; }
 .menu-login input { height: 32px; border-radius: 8px; padding: 0 10px; font-size: 16px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); min-width: 0; }
 .menu-login input:focus { outline: none; border-color: rgba(212, 255, 0, 0.6); box-shadow: 0 0 0 3px rgba(212, 255, 0, 0.18); }
@@ -314,8 +314,8 @@ html.tauri .window { width: 100%; height: 100%; }
 .input { height: 36px; padding: 0 12px; border-radius: 10px; font-size: 16px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); outline: none; width: 100%; transition: border-color 0.15s, background 0.15s; }
 .input:focus { border-color: rgba(212, 255, 0, 0.6); background-color: rgba(0, 0, 0, 0.4); box-shadow: 0 0 0 3px rgba(212, 255, 0, 0.18); }
 .input::placeholder { color: var(--ink-3); }
-.path-ctl { flex: 0 0 min(360px, 52%); min-width: 0; display: flex; gap: 8px; }
-.path-ctl .input { flex: 1; min-width: 0; width: auto; font-size: 12px; text-overflow: ellipsis; }
+.path-ctl { flex: 0 0 min(360px, 52%); min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.path-ctl .input { flex: 1 1 140px; min-width: 0; width: auto; font-size: 12px; text-overflow: ellipsis; }
 .path-ctl .btn { flex: none; height: 36px; }
 .path-col { flex: 0 0 min(360px, 52%); min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .path-col .path-ctl { flex: none; }
@@ -1140,3 +1140,8 @@ html[data-idle] .nav-dot, html[data-idle] .play-status i { animation: none; }
 .play-fail:has(.rt-ask) > .play-status, .play-fail:has(.rt-ask) > .play-fail-links { display: none; }
 .play-fail .rt-ask .field-hint { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 6px; }
 .play-fail:has(.rt-ask) .play-reinstall { margin: 0; }
+
+/* Touch targets of inline links that sit in forms (EULA, account). */
+.check-row .link { min-height: 32px; margin-block: 0; }
+/* News "Open this link?": host in the sentence, the full address apart so it can be read and copied. */
+.news-leaving-url { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }

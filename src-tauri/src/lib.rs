@@ -185,6 +185,7 @@ pub fn run() {
             commands::list_loader_versions,
             commands::set_game_settings,
             commands::validate_java,
+            commands::probe_java_path,
             commands::cf_set_key,
             commands::cf_key_status,
             commands::cf_search,

@@ -144,6 +144,7 @@ const COPY: Record<string, Text> = {
   external_host_blocked: (d) => [`The launcher does not open links to ${d || "that site"} by itself. Copy the address and open it in your browser.`, `El launcher no abre solo enlaces a ${d || "ese sitio"}. Copiá la dirección y abrila en tu navegador.`],
   external_open_failed: () => ["Could not open your browser. Copy the address and open it by hand.", "No se pudo abrir el navegador. Copiá la dirección y abrila a mano."],
   java_not_found: () => ["Java executable not found", "No se encontró el ejecutable de Java"],
+  external_cancelled: () => ["Cancelled.", "Cancelado."],
   java_invalid: () => ["That file is not a working Java. Pick the java or javaw from a JDK or JRE.", "Ese archivo no es un Java que funcione. Elegí el java o javaw de un JDK o JRE."],
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };

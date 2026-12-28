@@ -30,11 +30,12 @@ export function NewsView() {
   const openLeaving = async () => {
     if (!leaving) return;
     try {
-      await ipc.openExternal(leaving, true);
+      await ipc.openExternal(leaving);
       leave(null);
     } catch (e) {
       const a = toAppError(e);
-      setRefused(a.message);
+      if (a.code === "external_cancelled") leave(null);
+      else setRefused(a.message);
     }
   };
   const host = (url: string) => {
@@ -137,7 +138,7 @@ export function NewsView() {
           }
         >
           <p>{t("It opens in your browser, on", "Se abre en tu navegador, en")} <strong>{host(leaving)}</strong></p>
-          <p style={{ overflowWrap: "anywhere", userSelect: "text" }}>{leaving}</p>
+          <p className="news-leaving-url" style={{ overflowWrap: "anywhere", userSelect: "text" }}>{leaving}</p>
           {refused && <p className="field-hint field-hint-err" role="alert">{refused}</p>}
           {copied === "fail" && <p className="field-hint field-hint-err" role="alert">{t("Could not copy. Select the link and copy it by hand.", "No se pudo copiar. Seleccioná el enlace y copialo a mano.")}</p>}
         </Dialog>

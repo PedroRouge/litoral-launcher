@@ -10,7 +10,7 @@ const walk = (dir) => readdirSync(dir).flatMap((n) => {
 });
 
 test("link and Java error codes read in both languages", () => {
-  for (const code of ["external_url_invalid", "external_host_blocked", "external_open_failed", "java_invalid", "java_not_found"]) {
+  for (const code of ["external_url_invalid", "external_host_blocked", "external_open_failed", "external_cancelled", "java_invalid", "java_not_found"]) {
     assert.ok(codeText(code, "evil.example", true), `${code} es`);
     assert.ok(codeText(code, "evil.example", false), `${code} en`);
   }
@@ -32,4 +32,15 @@ test("report save no longer takes a destination from the page", () => {
   const ipc = readFileSync("src/lib/ipc.ts", "utf8");
   assert.ok(!/report_save_file", \{ args: \{[^}]*dest/.test(ipc));
   assert.ok(!readFileSync("src/components/report/ReportDialog.tsx", "utf8").includes("saveText"));
+});
+
+test("the page cannot vouch for a link: no confirmed flag, no run-while-typing Java check", () => {
+  const ipc = readFileSync("src/lib/ipc.ts", "utf8");
+  assert.ok(!/open_external", \{[^}]*confirmed/.test(ipc));
+  assert.ok(!/openExternal\([^)]*,\s*(true|confirmed)/.test(readFileSync("src/views/News.tsx", "utf8")));
+  assert.ok(ipc.includes('tauriInvoke<number>("probe_java_path"'));
+  const settings = readFileSync("src/views/Settings.tsx", "utf8");
+  const typing = settings.slice(settings.indexOf("ipc.validateJava"), settings.indexOf("ipc.validateJava") + 200);
+  assert.ok(!typing.includes("probeJavaPath"));
+  assert.ok(settings.includes("probeJavaPath"));
 });

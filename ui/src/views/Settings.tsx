@@ -15,6 +15,16 @@ export function SettingsView() {
   const { settings, updateSettings, notify } = useLauncher();
   const { language, setLanguage } = useLanguage();
   const [javaError, setJavaError] = useState<string | null>(null);
+  // "Test" runs the chosen Java once, on the player's press; typing only checks the path (nothing is executed).
+  const [javaProbe, setJavaProbe] = useState<{ state: "busy" } | { state: "ok"; major: number } | { state: "err"; text: string } | null>(null);
+  useEffect(() => setJavaProbe(null), [settings.javaPath]);
+  const testJava = () => {
+    setJavaProbe({ state: "busy" });
+    ipc.probeJavaPath(settings.javaPath.trim()).then(
+      (major) => setJavaProbe({ state: "ok", major }),
+      (e) => setJavaProbe({ state: "err", text: toAppError(e).message }),
+    );
+  };
   // Validate the Java path as it is typed (debounced); empty means automatic.
   useEffect(() => {
     let alive = true;
@@ -85,7 +95,10 @@ export function SettingsView() {
                   aria-labelledby="l-java" aria-invalid={javaError ? true : undefined} aria-describedby={javaError ? "java-err" : undefined}
                   onChange={(e) => updateSettings({ javaPath: e.target.value })} />
                 <Button title={tx(language, "Browse for Java executable", "Buscar ejecutable de Java")} aria-label={tx(language, "Browse for Java executable", "Buscar ejecutable de Java")} onClick={() => void browse("file", settings.javaPath, (p) => updateSettings({ javaPath: p }))}>{tx(language, "Browse", "Examinar")}</Button>
+                <Button title={tx(language, "Run this Java once to check it works", "Ejecutar este Java una vez para comprobar que funciona")} onClick={testJava} disabled={!settings.javaPath.trim() || javaError !== null || javaProbe?.state === "busy"}>{javaProbe?.state === "busy" ? tx(language, "Testing…", "Probando…") : tx(language, "Test", "Probar")}</Button>
               </div>
+              {javaProbe?.state === "ok" && <p className="field-hint" role="status">{tx(language, `Works: Java ${javaProbe.major}.`, `Funciona: Java ${javaProbe.major}.`)}</p>}
+              {javaProbe?.state === "err" && <p className="form-err" role="alert">{javaProbe.text}</p>}
               {javaError && <p id="java-err" className="form-err" role="alert">{javaError}</p>}
             </div>
           </div>

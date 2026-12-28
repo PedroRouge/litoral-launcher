@@ -748,17 +748,24 @@ const mockBackend = {
   listVersions: async (loader?: Loader): Promise<string[]> =>
     FALLBACK_VERSIONS.filter((v) => !loader || loader === "vanilla" || mockLoaderVersions(loader, v).length > 0),
   setGameSettings: async (): Promise<void> => undefined,
-  openExternal: async (url: string, confirmed?: boolean): Promise<void> => {
+  openExternal: async (url: string): Promise<void> => {
     let u: URL;
     try { u = new URL(url); } catch { throw new Error("external_url_invalid: not a valid URL"); }
     if (u.protocol !== "https:") throw new Error("external_url_invalid: only https links can be opened");
-    if (!confirmed && /(^|\.)blocked\.test$/i.test(u.hostname)) throw new Error(`external_host_blocked: ${u.hostname}`);
+    // Dev stand-ins for the native confirmation: *.blocked.test cannot show it, *.cancel.test is declined.
+    if (/(^|\.)blocked\.test$/i.test(u.hostname)) throw new Error(`external_host_blocked: ${u.hostname}`);
+    if (/(^|\.)cancel\.test$/i.test(u.hostname)) throw new Error("external_cancelled");
     window.open(u.href, "_blank", "noopener,noreferrer");
   },
   validateJava: async (path: string): Promise<void> => {
     const p = path.trim();
     if (/bad$/i.test(p)) throw new Error("java_invalid: not a working Java (mock)");
     if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
+  },
+  probeJavaPath: async (path: string): Promise<number> => {
+    await new Promise((r) => window.setTimeout(r, 600));
+    if (/bad$/i.test(path.trim())) throw new Error("java_invalid: not a working Java (mock)");
+    return /8/.test(path) ? 8 : 21;
   },
   // A browser has no native dialogs (and `window.prompt` throws in embedded views): answer with a plausible path.
   pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
@@ -816,7 +823,6 @@ const mockBackend = {
     return 5;
   },
   saveZip: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
-  saveText: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
   ramAdvice: async (kind: TargetKind, id: string): Promise<RamAdvice> => {
     devFail("ram_advice");
     const total = await mockBackend.systemRamMb();
@@ -1265,7 +1271,8 @@ const real = {
   listLoaderVersions: (loader: Loader, mcVersion: string) =>
     tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
   setGameSettings: (s: GameSettingsPayload) => tauriInvoke<void>("set_game_settings", { settings: s }),
-  openExternal: (url: string, confirmed?: boolean) => tauriInvoke<void>("open_external", { url, confirmed }),
+  openExternal: (url: string) => tauriInvoke<void>("open_external", { url }),
+  probeJavaPath: (path: string) => tauriInvoke<number>("probe_java_path", { path }),
   validateJava: (path: string) => tauriInvoke<void>("validate_java", { path }),
   pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1285,11 +1292,6 @@ const real = {
   diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
   diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], dest: string) =>
     tauriInvoke<number>("diag_export", { kind, id, lines, names, dest }),
-  saveText: async (defaultName: string): Promise<string | null> => {
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const r = await save({ defaultPath: defaultName, filters: [{ name: "Text", extensions: ["txt"] }] });
-    return typeof r === "string" ? r : null;
-  },
   saveZip: async (defaultName: string): Promise<string | null> => {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const r = await save({ defaultPath: defaultName, filters: [{ name: "Zip", extensions: ["zip"] }] });
@@ -1518,7 +1520,6 @@ export const ipc = {
   diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
   saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
   /** Asks where to save a plain text file (the report). */
-  saveText: wrap((defaultName: string) => backend().saveText(defaultName)),
   ramAdvice: wrap((kind: TargetKind, id: string) => backend().ramAdvice(kind, id)),
   serverSetRam: wrap((id: string, ramMb: number) => backend().serverSetRam(id, ramMb)),
   listInstances: wrap(() => backend().listInstances()),
@@ -1672,11 +1673,13 @@ export const ipc = {
   cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),
   importMrpack: wrap((path: string, name?: string) => backend().importMrpack(path, name)),
   /**
-   * Opens a link in the system browser, validated by the backend (https and a host it knows). `confirmed` says the
-   * player already approved the destination (the News "Open this link?" dialog). Errors: external_url_invalid,
-   * external_host_blocked (`<host>`), external_open_failed.
+   * Opens a link in the system browser, validated by the backend (https and a host it knows; any other https host
+   * is confirmed by the backend in a native dialog). Errors: external_url_invalid, external_host_blocked (`<host>`),
+   * external_cancelled (the player declined: not a failure), external_open_failed.
    */
-  openExternal: wrap((url: string, confirmed?: boolean) => backend().openExternal(url, confirmed)),
+  openExternal: wrap((url: string) => backend().openExternal(url)),
+  /** Runs the chosen Java with `-version` and resolves its major version. Only on an explicit press, never while typing. */
+  probeJavaPath: wrap((path: string) => backend().probeJavaPath(path)),
   getLogs: wrap(() => backend().getLogs()),
   lanPort: wrap(() => backend().lanPort()),
   friendInviteTake: wrap(() => backend().friendInviteTake()),

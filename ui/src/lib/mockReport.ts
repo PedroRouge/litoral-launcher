@@ -62,7 +62,7 @@ export function createMockReport(host: MockReportHost) {
       const hasInstance = args.scope.kind === "instance";
       const sections: ReportSection[] = [
         section("system", "Datos del equipo", "System", [
-          "Launcher: 0.1.38",
+          "Launcher: 0.1.39",
           "OS: linux Ubuntu 22.04",
           "Architecture: x86_64",
           "Distribution: ubuntu 22.04",
@@ -99,7 +99,7 @@ export function createMockReport(host: MockReportHost) {
         draftId: id,
         expiresAt: Date.now() + TTL_MS,
         system: {
-          launcherVersion: "0.1.38",
+          launcherVersion: "0.1.39",
           os: "linux",
           osVersion: "Ubuntu 22.04",
           arch: "x86_64",
