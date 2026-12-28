@@ -4,6 +4,10 @@
 //!
 //! Where it comes from, in order: a copy no older than six hours, a fresh download, an older copy
 //! that is still on disk, and last the catalog built into the launcher, so the list is never empty.
+//!
+//! Everything that is not built in must be signed: the download needs `catalog.json.minisig` next to it, and the
+//! saved copy keeps the signature and is verified again on every read ([`super::catalog_sig`]). A catalog that is
+//! unsigned, badly signed or older than the built-in one is not used, not saved, and the next source is tried.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,12 +17,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::paths::Paths;
+use super::catalog_sig;
 use crate::util::{now_secs, write_atomic};
 
 /// The only schema this launcher reads. A newer catalog is ignored, not guessed at.
 pub const SCHEMA: u32 = 1;
 /// Variable that points the launcher at another catalog: a file path, `file:///...` or an https address.
 /// Setting it is the way to try a build that is not published yet; it also lets `file:///` artifacts in.
+/// It is a development switch and its catalog is NOT checked for a signature (whoever sets environment variables
+/// on this machine can already run anything as the user).
 pub const ENV_CATALOG: &str = "LITORAL_RUST_CATALOG";
 /// The repository that hosts the client zip (as an asset of a pre-release of its own) and the catalog. Edit
 /// here, in `rust-client/package.ps1` and in `scripts/rust-client-release.mjs` to move it.
@@ -29,6 +36,9 @@ pub const RELEASE_TAG_PREFIX: &str = "rust-client-v";
 /// Where the published catalog is read from (best effort: offline or missing, the built-in one is used).
 pub const DEFAULT_REMOTE: &str =
     "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json";
+/// Its signature (the file `tauri signer sign` writes, renamed), published in the same commit.
+pub const DEFAULT_REMOTE_SIG: &str =
+    "https://raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json.minisig";
 
 /// Files may only come from a client release of the launcher's own repository: fixed host, fixed repository,
 /// a tag that starts with `rust-client-v`, and exactly `<tag>/<file>` after that. One entry per allowed place.
@@ -45,7 +55,8 @@ const REDIRECT_HOSTS: &[&str] = &[
 const MAX_REDIRECTS: usize = 5;
 
 const EMBEDDED: &str = include_str!("catalog.json");
-const CACHE_FILE: &str = "rust-catalog.json";
+/// Not `rust-catalog.json`: older launchers share the cache folder and save catalogs there that nobody verified.
+const CACHE_FILE: &str = "rust-catalog.v2.json";
 const CACHE_TTL_SECS: u64 = 6 * 3600;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(5);
 /// After a failed download the next attempt waits this long (the catalog is asked for once per screen).
@@ -372,43 +383,110 @@ pub fn embedded(policy: &Policy) -> Result<CatalogView> {
     Ok(CatalogView { catalog, source: Source::Embedded, stale: false, issues })
 }
 
+/// What is saved: the exact signed bytes and their signature, so the copy can be verified again.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CacheFile {
     fetched_at: u64,
-    catalog: Catalog,
+    /// The text of `catalog.json` as downloaded.
+    catalog: String,
+    /// The content of `catalog.json.minisig`.
+    sig: String,
 }
 
-async fn read_cache(paths: &Paths, policy: &Policy) -> Option<(CacheFile, Vec<String>)> {
+/// A catalog that passed every check, with what is needed to save it.
+struct Verified {
+    catalog: Catalog,
+    issues: Vec<String>,
+    raw: String,
+    sig: String,
+}
+
+/// The numbers of a tag (`v0.2.16-litoral.3` -> `[0, 2, 16, 3]`), to tell which one is newer.
+fn tag_numbers(tag: &str) -> Vec<u64> {
+    tag.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
+}
+
+/// A signed catalog can still be an old one served again: a client older than the one built into this launcher
+/// is refused.
+fn not_older_than_embedded(cat: &Catalog, policy: &Policy) -> Result<()> {
+    let built_in = embedded(policy)?;
+    for mine in &built_in.catalog.clients {
+        if let Some(theirs) = cat.clients.iter().find(|c| c.id == mine.id) {
+            if tag_numbers(&theirs.tag) < tag_numbers(&mine.tag) {
+                return Err(Error::rust(
+                    "rust_catalog_stale",
+                    format!("{} {} is older than the built-in {}", mine.id, theirs.tag, mine.tag),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Signature, then structure, then freshness. The signature is checked on the raw bytes before they are parsed.
+fn check_signed(raw: &[u8], sig: &str, key: &str, policy: &Policy) -> Result<Verified> {
+    catalog_sig::verify_with(key, raw, sig)?;
+    let (catalog, issues) = parse(raw, policy)?;
+    not_older_than_embedded(&catalog, policy)?;
+    let raw = String::from_utf8(raw.to_vec()).map_err(|_| Error::rust("rust_catalog_invalid", "the catalog is not text"))?;
+    Ok(Verified { catalog, issues, raw, sig: sig.trim().to_string() })
+}
+
+async fn read_cache(paths: &Paths, policy: &Policy, key: &str) -> Option<(u64, Verified)> {
     let bytes = tokio::fs::read(paths.cache().join(CACHE_FILE)).await.ok()?;
     let file: CacheFile = serde_json::from_slice(&bytes).ok()?;
-    // The cache is only a place a catalog rests in: it passes the same checks as one fresh from the net.
-    let (catalog, issues) = validate(file.catalog.clone(), policy).ok()?;
-    Some((CacheFile { fetched_at: file.fetched_at, catalog }, issues))
+    // The cache is only a place a catalog rests in: it passes the same checks as one fresh from the net,
+    // signature included, so editing the file on disk gets nowhere.
+    match check_signed(file.catalog.as_bytes(), &file.sig, key, policy) {
+        Ok(v) => Some((file.fetched_at, v)),
+        Err(e) => {
+            tracing::warn!("the saved rust catalog is not used: {e}");
+            None
+        }
+    }
 }
 
 static LAST_REMOTE_FAIL: AtomicU64 = AtomicU64::new(0);
 
-async fn fetch(http: &reqwest::Client, url: &str, policy: &Policy) -> Result<(Catalog, Vec<String>)> {
-    let resp = http
-        .get(url)
-        .timeout(REMOTE_TIMEOUT)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| Error::rust("rust_catalog_unreachable", e))?;
-    if resp.content_length().is_some_and(|n| n as usize > MAX_CATALOG_BYTES) {
-        return Err(Error::rust("rust_catalog_invalid", "the catalog is too big"));
+/// A file of at most `max` bytes. A 404 is `missing`, any other failure `rust_catalog_unreachable`.
+async fn download(http: &reqwest::Client, url: &str, max: usize, missing: Option<Error>) -> Result<Vec<u8>> {
+    let resp = http.get(url).timeout(REMOTE_TIMEOUT).send().await.map_err(|e| Error::rust("rust_catalog_unreachable", e))?;
+    if let Some(e) = missing {
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(e);
+        }
+    }
+    let resp = resp.error_for_status().map_err(|e| Error::rust("rust_catalog_unreachable", e))?;
+    if resp.content_length().is_some_and(|n| n as usize > max) {
+        return Err(Error::rust("rust_catalog_invalid", "the file is too big"));
     }
     let bytes = resp.bytes().await.map_err(|e| Error::rust("rust_catalog_unreachable", e))?;
-    parse(&bytes, policy)
+    if bytes.len() > max {
+        return Err(Error::rust("rust_catalog_invalid", "the file is too big"));
+    }
+    Ok(bytes.to_vec())
+}
+
+/// `url` and its signature `sig_url`, downloaded together and verified before anything is parsed.
+async fn fetch(http: &reqwest::Client, url: &str, sig_url: &str, key: &str, policy: &Policy) -> Result<Verified> {
+    let unsigned = Error::rust("rust_catalog_unsigned", "the catalog has no signature (404)");
+    let (raw, sig) = futures::join!(
+        download(http, url, MAX_CATALOG_BYTES, None),
+        download(http, sig_url, catalog_sig::MAX_SIG_BYTES, Some(unsigned))
+    );
+    let raw = raw?;
+    let sig = String::from_utf8(sig?).map_err(|_| Error::rust("rust_catalog_bad_signature", "the signature is not text"))?;
+    check_signed(&raw, &sig, key, policy)
 }
 
 /// The catalog named by [`ENV_CATALOG`], if set: a development way in. A failure is reported, not hidden.
 async fn from_override(http: &reqwest::Client, value: &str, policy: &Policy) -> Result<CatalogView> {
     let value = value.trim();
     let (catalog, issues, source) = if value.starts_with("https://") {
-        let (c, i) = fetch(http, value, policy).await?;
+        // Development only: no signature (see ENV_CATALOG).
+        let bytes = download(http, value, MAX_CATALOG_BYTES, None).await?;
+        let (c, i) = parse(&bytes, policy)?;
         (c, i, Source::Remote)
     } else {
         let path = match value.strip_prefix("file:///") {
@@ -434,29 +512,32 @@ pub async fn load(paths: &Paths, http: &reqwest::Client, policy: &Policy, refres
     if let Some(value) = std::env::var(ENV_CATALOG).ok().filter(|v| !v.trim().is_empty()) {
         return from_override(http, &value, policy).await;
     }
-    load_from(paths, http, policy, DEFAULT_REMOTE, refresh, now_secs()).await
+    load_from(paths, http, policy, (DEFAULT_REMOTE, DEFAULT_REMOTE_SIG), catalog_sig::CATALOG_PUBKEY_B64, refresh, now_secs()).await
 }
 
 pub(crate) async fn load_from(
     paths: &Paths,
     http: &reqwest::Client,
     policy: &Policy,
-    remote: &str,
+    (remote, remote_sig): (&str, &str),
+    key: &str,
     refresh: bool,
     now: u64,
 ) -> Result<CatalogView> {
-    let cached = read_cache(paths, policy).await;
-    if let Some((file, issues)) = &cached {
-        let fresh = now.saturating_sub(file.fetched_at) < CACHE_TTL_SECS;
+    let cached = read_cache(paths, policy, key).await;
+    if let Some((fetched_at, v)) = &cached {
+        let fresh = now.saturating_sub(*fetched_at) < CACHE_TTL_SECS;
         if fresh && !refresh {
-            return Ok(CatalogView { catalog: file.catalog.clone(), source: Source::Cache, stale: false, issues: issues.clone() });
+            return Ok(CatalogView { catalog: v.catalog.clone(), source: Source::Cache, stale: false, issues: v.issues.clone() });
         }
     }
+    // Why the download was not used, when it was refused (not when it was just unreachable): shown with the issues.
+    let mut refused = None;
     let backing_off = !refresh && now.saturating_sub(LAST_REMOTE_FAIL.load(Ordering::Relaxed)) < REMOTE_BACKOFF_SECS;
     if !backing_off {
-        match fetch(http, remote, policy).await {
-            Ok((catalog, issues)) => {
-                let body = CacheFile { fetched_at: now, catalog: catalog.clone() };
+        match fetch(http, remote, remote_sig, key, policy).await {
+            Ok(v) => {
+                let body = CacheFile { fetched_at: now, catalog: v.raw.clone(), sig: v.sig.clone() };
                 match serde_json::to_vec(&body) {
                     Ok(bytes) => {
                         if let Err(e) = write_atomic(&paths.cache().join(CACHE_FILE), &bytes).await {
@@ -465,18 +546,26 @@ pub(crate) async fn load_from(
                     }
                     Err(e) => tracing::debug!("could not encode the rust catalog: {e}"),
                 }
-                return Ok(CatalogView { catalog, source: Source::Remote, stale: false, issues });
+                return Ok(CatalogView { catalog: v.catalog, source: Source::Remote, stale: false, issues: v.issues });
             }
             Err(e) => {
-                tracing::debug!("rust catalog not refreshed: {e}");
+                if e.is_rust("rust_catalog_unreachable") {
+                    tracing::debug!("rust catalog not refreshed: {e}");
+                } else {
+                    tracing::warn!("the published rust catalog was refused: {e}");
+                    refused = Some(format!("published catalog refused: {e}"));
+                }
                 LAST_REMOTE_FAIL.store(now, Ordering::Relaxed);
             }
         }
     }
-    if let Some((file, issues)) = cached {
-        return Ok(CatalogView { catalog: file.catalog, source: Source::Cache, stale: true, issues });
+    if let Some((_, v)) = cached {
+        let mut issues = v.issues;
+        issues.extend(refused);
+        return Ok(CatalogView { catalog: v.catalog, source: Source::Cache, stale: true, issues });
     }
     let mut view = embedded(policy)?;
+    view.issues.extend(refused);
     // Offline with nothing saved is the normal first run: the list is there, it just was not refreshed.
     view.stale = refresh;
     Ok(view)
@@ -827,68 +916,158 @@ mod tests {
         crate::util::scratch(tag)
     }
 
-    #[tokio::test]
-    async fn the_catalog_comes_fresh_then_from_cache_then_from_the_built_in_copy() {
-        let srv = mock::start(|r: &Req| match r.path.as_str() {
-            "/catalog.json" => Resp::json(catalog_json(GOOD_URL, HASH, "v9")),
+    // --- signed catalog: fixtures signed with a throwaway key (see tests/fixtures/catalog-sig/README.md) ---
+    const KEY: &str = include_str!("../../tests/fixtures/catalog-sig/test.pub");
+    const SIGNED: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog.json");
+    const SIGNED_SIG: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog.json.minisig");
+    const OLD: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog-old.json");
+    const OLD_SIG: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog-old.json.minisig");
+    const OTHER_KEY_SIG: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog.other-key.minisig");
+    const WRONG_FILE_SIG: &[u8] = include_bytes!("../../tests/fixtures/catalog-sig/catalog.wrong-file.minisig");
+    const SIGNED_TAG: &str = "v9.0.0-litoral.1";
+
+    /// A server with `catalog.json` and, unless `sig` is None, `catalog.json.minisig`.
+    async fn serve(catalog: &[u8], sig: Option<&[u8]>) -> mock::MockServer {
+        let (catalog, sig) = (catalog.to_vec(), sig.map(<[u8]>::to_vec));
+        mock::start(move |r: &Req| match (r.path.as_str(), &sig) {
+            ("/catalog.json", _) => Resp::bytes(catalog.clone()),
+            ("/catalog.json.minisig", Some(s)) => Resp::bytes(s.clone()),
             _ => Resp::status(404),
         })
-        .await;
+        .await
+    }
+
+    async fn load(srv: &mock::MockServer, paths: &Paths, refresh: bool, now: u64) -> CatalogView {
+        let (url, sig) = (format!("{}/catalog.json", srv.base), format!("{}/catalog.json.minisig", srv.base));
+        load_from(paths, &reqwest::Client::new(), &release(), (&url, &sig), KEY.trim(), refresh, now).await.unwrap()
+    }
+
+    fn tag_of(v: &CatalogView) -> &str {
+        &v.catalog.clients[0].tag
+    }
+
+    #[tokio::test]
+    async fn the_catalog_comes_fresh_then_from_cache_then_from_the_built_in_copy() {
+        let srv = serve(SIGNED, Some(SIGNED_SIG)).await;
         let dir = tmp("flow");
         let paths = Paths::new(dir.clone());
-        let http = reqwest::Client::new();
-        let url = format!("{}/catalog.json", srv.base);
-        let policy = release();
-
-        // 1. nothing saved: downloaded and saved
-        let v = load_from(&paths, &http, &policy, &url, false, 1_000_000).await.unwrap();
-        assert_eq!((v.source, v.stale, v.catalog.clients[0].tag.as_str()), (Source::Remote, false, "v9"));
-        assert_eq!(srv.hit_count("/catalog.json"), 1);
+        // 1. nothing saved: downloaded, verified and saved
+        let v = load(&srv, &paths, false, 1_000_000).await;
+        assert_eq!((v.source, v.stale, tag_of(&v)), (Source::Remote, false, SIGNED_TAG));
+        assert!(paths.cache().join(CACHE_FILE).exists());
+        assert_eq!(srv.hit_count("/catalog.json"), 2, "the catalog and its signature");
         // 2. inside the validity time: no request
-        let v = load_from(&paths, &http, &policy, &url, false, 1_000_000 + 3600).await.unwrap();
+        let v = load(&srv, &paths, false, 1_000_000 + 3600).await;
         assert_eq!((v.source, v.stale), (Source::Cache, false));
-        assert_eq!(srv.hit_count("/catalog.json"), 1);
-        // 3. a refresh asks again even inside the validity time
-        let v = load_from(&paths, &http, &policy, &url, true, 1_000_000 + 3601).await.unwrap();
-        assert_eq!(v.source, Source::Remote);
         assert_eq!(srv.hit_count("/catalog.json"), 2);
-        // 4. past the validity time and offline: the old copy, marked stale
-        let offline = "http://127.0.0.1:9/catalog.json";
-        let v = load_from(&paths, &http, &policy, offline, false, 1_003_601 + CACHE_TTL_SECS + 5).await.unwrap();
-        assert_eq!((v.source, v.stale, v.catalog.clients[0].tag.as_str()), (Source::Cache, true, "v9"));
+        // 3. a refresh asks again even inside the validity time
+        let v = load(&srv, &paths, true, 1_000_000 + 3601).await;
+        assert_eq!(v.source, Source::Remote);
+        assert_eq!(srv.hit_count("/catalog.json"), 4);
+        // 4. past the validity time and offline: the old copy (verified again), marked stale
+        let offline = ("http://127.0.0.1:9/catalog.json", "http://127.0.0.1:9/catalog.json.minisig");
+        let http = reqwest::Client::new();
+        let v = load_from(&paths, &http, &release(), offline, KEY.trim(), false, 1_003_601 + CACHE_TTL_SECS + 5).await.unwrap();
+        assert_eq!((v.source, v.stale, tag_of(&v)), (Source::Cache, true, SIGNED_TAG));
         // 5. nothing saved and offline: the catalog inside the launcher
         let other = Paths::new(tmp("empty"));
-        let v = load_from(&other, &http, &policy, offline, true, 5).await.unwrap();
+        let v = load_from(&other, &http, &release(), offline, KEY.trim(), true, 5).await.unwrap();
         assert_eq!(v.source, Source::Embedded);
         assert!(!v.catalog.clients.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The remote is refused: the built-in catalog is shown, nothing is saved, and the reason is in `issues`.
+    async fn assert_refused(catalog: &[u8], sig: Option<&[u8]>, code: &str, tag: &str) {
+        let srv = serve(catalog, sig).await;
+        let dir = tmp(tag);
+        let paths = Paths::new(dir.clone());
+        let v = load(&srv, &paths, true, 10).await;
+        assert_eq!(v.source, Source::Embedded, "{tag}");
+        assert!(v.issues.iter().any(|i| i.contains(code)), "{tag}: {:?}", v.issues);
+        assert!(!paths.cache().join(CACHE_FILE).exists(), "{tag}: a refused catalog is never saved");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_catalog_without_a_valid_signature_is_not_used_nor_saved() {
+        assert_refused(SIGNED, None, "rust_catalog_unsigned", "nosig").await;
+        let mut changed = SIGNED.to_vec();
+        changed[20] ^= 1;
+        assert_refused(&changed, Some(SIGNED_SIG), "rust_catalog_bad_signature", "changed").await;
+        assert_refused(SIGNED, Some(OTHER_KEY_SIG), "rust_catalog_bad_signature", "otherkey").await;
+        assert_refused(SIGNED, Some(WRONG_FILE_SIG), "rust_catalog_bad_signature", "wrongfile").await;
+        assert_refused(SIGNED, Some(b"garbage"), "rust_catalog_bad_signature", "garbage").await;
+        // a valid signature of an old catalog: refused as a rollback
+        assert_refused(OLD, Some(OLD_SIG), "rust_catalog_stale", "old").await;
+    }
+
     #[tokio::test]
     async fn a_remote_catalog_that_does_not_pass_is_not_used_nor_saved() {
+        // signed, but of a schema this launcher does not read
         let srv = mock::start(|_: &Req| Resp::json(serde_json::json!({ "schema": 99, "updated": "x", "clients": [] }))).await;
         let dir = tmp("bad");
         let paths = Paths::new(dir.clone());
-        let v = load_from(&paths, &reqwest::Client::new(), &release(), &format!("{}/c.json", srv.base), true, 10).await.unwrap();
+        let (url, sig) = (format!("{}/c.json", srv.base), format!("{}/c.json.minisig", srv.base));
+        let v = load_from(&paths, &reqwest::Client::new(), &release(), (&url, &sig), KEY.trim(), true, 10).await.unwrap();
         assert_eq!(v.source, Source::Embedded);
         assert!(!paths.cache().join(CACHE_FILE).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[tokio::test]
-    async fn a_cached_catalog_is_checked_again_on_read() {
-        let dir = tmp("poison");
-        let paths = Paths::new(dir.clone());
-        // someone edited the saved copy to point at another host
-        let evil = serde_json::json!({
-            "fetchedAt": 1_000_000,
-            "catalog": catalog_json("https://evil.example/a.zip", HASH, "v1")
-        });
+    async fn offline_load(paths: &Paths, now: u64) -> CatalogView {
+        let offline = ("http://127.0.0.1:9/catalog.json", "http://127.0.0.1:9/catalog.json.minisig");
+        load_from(paths, &reqwest::Client::new(), &release(), offline, KEY.trim(), false, now).await.unwrap()
+    }
+
+    fn write_cache(paths: &Paths, name: &str, body: serde_json::Value) {
         std::fs::create_dir_all(paths.cache()).unwrap();
-        std::fs::write(paths.cache().join(CACHE_FILE), evil.to_string()).unwrap();
-        let v = load_from(&paths, &reqwest::Client::new(), &release(), "http://127.0.0.1:9/x", false, 1_000_001).await.unwrap();
-        assert_eq!(v.source, Source::Cache);
-        assert!(v.catalog.clients[0].builds.is_empty());
+        std::fs::write(paths.cache().join(name), body.to_string()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cached_catalog_is_verified_again_on_read() {
+        let text = std::str::from_utf8(SIGNED).unwrap();
+        let sig = std::str::from_utf8(SIGNED_SIG).unwrap();
+        // untouched: used
+        let dir = tmp("cache-ok");
+        let paths = Paths::new(dir.clone());
+        write_cache(&paths, CACHE_FILE, serde_json::json!({ "fetchedAt": 1_000_000, "catalog": text, "sig": sig }));
+        let v = offline_load(&paths, 1_000_001).await;
+        assert_eq!((v.source, tag_of(&v)), (Source::Cache, SIGNED_TAG));
         let _ = std::fs::remove_dir_all(dir);
+        // someone edited the saved catalog (here: another host for the zip) and kept the old signature
+        let evil = text.replace("github.com/PedroRouge", "evil.example/PedroRouge");
+        // the edited copy is not used; neither is a copy with no signature, or the signature of an old catalog
+        let old = std::str::from_utf8(OLD_SIG).unwrap();
+        for (what, catalog, sig) in [("edited", evil.as_str(), sig), ("unsigned", text, ""), ("old signature", text, old)] {
+            let dir = tmp("cache-bad");
+            let paths = Paths::new(dir.clone());
+            write_cache(&paths, CACHE_FILE, serde_json::json!({ "fetchedAt": 1_000_000, "catalog": catalog, "sig": sig }));
+            let v = offline_load(&paths, 1_000_001).await;
+            assert_eq!(v.source, Source::Embedded, "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_saved_copy_of_older_launchers_is_ignored() {
+        // `rust-catalog.json` is what 0.1.38 / 0.1.39 write, without any verification
+        let dir = tmp("v1");
+        let paths = Paths::new(dir.clone());
+        write_cache(&paths, "rust-catalog.json", serde_json::json!({
+            "fetchedAt": 1_000_000,
+            "catalog": catalog_json(GOOD_URL, HASH, "v99")
+        }));
+        let v = offline_load(&paths, 1_000_001).await;
+        assert_eq!(v.source, Source::Embedded);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tags_are_compared_by_their_numbers() {
+        assert!(tag_numbers("v0.2.16-litoral.3") < tag_numbers("v0.2.16-litoral.10"));
+        assert!(tag_numbers("v0.2.16-litoral.3") < tag_numbers("v0.3.0-litoral.1"));
+        assert!(tag_numbers("v0.2.16-litoral.3") == tag_numbers("0.2.16-litoral.3"));
     }
 }

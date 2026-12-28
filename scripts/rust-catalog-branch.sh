@@ -7,9 +7,13 @@
 # Without --push it only prepares the commit in a temporary clone and shows it (dry run). Nothing is published
 # unless --push is given; the rust-client.yml workflow passes it, a person can pass it too.
 #
-#   scripts/rust-catalog-branch.sh --catalog catalog.json --message "text"            # dry run
-#   scripts/rust-catalog-branch.sh --catalog catalog.json --message "text" --push    # publish
+#   scripts/rust-catalog-branch.sh --catalog catalog.json --sig catalog.json.minisig --message "text"           # dry run
+#   scripts/rust-catalog-branch.sh --catalog catalog.json --sig catalog.json.minisig --message "text" --push    # publish
 #   scripts/rust-catalog-branch.sh --seed --push        # first time: current embedded catalog
+#
+# --sig is the minisign signature of catalog.json (what `tauri signer sign` writes); it is published next to it as
+# catalog.json.minisig, in the same commit. Launchers that verify signatures ignore a catalog without it, so --push
+# requires it (only --seed, the bootstrap of the branch, may go without).
 #
 # Env: REMOTE (default: origin), REMOTE_URL (overrides the address of REMOTE; used by tests), BRANCH (default: rust-catalog)
 set -euo pipefail
@@ -17,12 +21,13 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 remote="${REMOTE:-origin}"
 branch="${BRANCH:-rust-catalog}"
-catalog=""; message=""; push=0; seed=0
+catalog=""; message=""; sig=""; push=0; seed=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --catalog) catalog="${2:?}"; shift 2 ;;
     --message) message="${2:?}"; shift 2 ;;
+    --sig) sig="${2:?}"; shift 2 ;;
     --push) push=1; shift ;;
     --seed) seed=1; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -34,6 +39,12 @@ if [ "$seed" -eq 1 ]; then
 fi
 [ -f "$catalog" ] || { echo "--catalog <file> is required." >&2; exit 2; }
 [ -n "$message" ] || { echo "--message is required." >&2; exit 2; }
+if [ -n "$sig" ]; then
+  [ -s "$sig" ] || { echo "--sig: $sig is missing or empty." >&2; exit 2; }
+  [ "$(wc -c < "$sig")" -le 4096 ] || { echo "--sig: $sig is too big to be a signature." >&2; exit 2; }
+elif [ "$push" -eq 1 ] && [ "$seed" -ne 1 ]; then
+  echo "--push needs --sig <catalog.json.minisig>: an unsigned catalog is never published." >&2; exit 2
+fi
 
 # The same gate the launcher release uses; the structure must be valid before anything is written.
 if [ "$seed" -eq 1 ]; then require=(--no-require); else require=(); fi
@@ -65,17 +76,24 @@ else
   git -C "$work/repo" remote add "$remote" "$url"
 fi
 cp "$catalog" "$work/repo/catalog.json"
+if [ -n "$sig" ]; then cp "$sig" "$work/repo/catalog.json.minisig"; else rm -f "$work/repo/catalog.json.minisig"; fi
 cat > "$work/repo/README.md" <<'README'
 # rust-catalog
 
-Only file that matters: `catalog.json`, the catalog of the Litoral Rust Client that Litoral Launcher reads
-(`raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json`).
+Files that matter:
+
+- `catalog.json`: the catalog of the Litoral Rust Client that Litoral Launcher reads
+  (`raw.githubusercontent.com/PedroRouge/litoral-launcher/rust-catalog/catalog.json`).
+- `catalog.json.minisig`: its minisign signature (what `tauri signer sign` writes, base64), made with the same key as
+  the launcher updater. It covers the exact bytes of `catalog.json`. Launchers that verify it ignore a catalog that
+  does not match; older launchers ignore the file. Never edit `catalog.json` without signing it again.
 
 Written by `.github/workflows/rust-client.yml` after the release assets are published and re-downloaded with the
 right hash. Do not edit by hand. To go back to the previous client: `git revert` the last commit of this branch.
 README
 cd "$work/repo"
 git add catalog.json README.md
+[ -f catalog.json.minisig ] && git add catalog.json.minisig || git rm --quiet --cached --ignore-unmatch catalog.json.minisig
 if git diff --cached --quiet; then echo "The branch already has this catalog: nothing to do."; exit 0; fi
 git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "$message"
 git --no-pager log --stat -1 --format='%h %s'

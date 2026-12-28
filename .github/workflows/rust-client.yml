@@ -371,6 +371,8 @@ jobs:
     needs: [prepare, publish]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    # One writer at a time on the branch (also shared with sign-catalog.yml).
+    concurrency: rust-catalog-branch
     permissions:
       contents: write
     env:
@@ -385,15 +387,25 @@ jobs:
         with:
           name: catalog-candidate
           path: candidate
+      # Same key as the launcher updater. No key = no publication (the step fails before the branch is touched;
+      # re-run this job once the secret exists). The signature is checked with the launcher's own verification code.
+      - name: Sign the catalog (minisign, updater key) and verify it
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash scripts/rust-catalog-sign.sh candidate/catalog.json candidate/catalog.json.minisig
       - name: Write the branch, then check what raw.githubusercontent.com serves
         run: |
           set -euo pipefail
-          bash scripts/rust-catalog-branch.sh --catalog candidate/catalog.json --message "Rust client $VERSION (windows-x86_64 + linux-x86_64)" --push
-          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/rust-catalog/catalog.json"
+          bash scripts/rust-catalog-branch.sh --catalog candidate/catalog.json --sig candidate/catalog.json.minisig --message "Rust client $VERSION (windows-x86_64 + linux-x86_64)" --push
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/rust-catalog"
           # raw.githubusercontent.com may cache for a few minutes.
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            if curl -fsSL -H 'cache-control: no-cache' "$url" -o served.json && grep -q "\"v$VERSION\"" served.json; then
-              node scripts/rust-catalog-check.mjs --catalog served.json; exit 0
+            if curl -fsSL -H 'cache-control: no-cache' "$base/catalog.json" -o served.json && grep -q "\"v$VERSION\"" served.json \
+              && curl -fsSL -H 'cache-control: no-cache' "$base/catalog.json.minisig" -o served.json.minisig \
+              && node scripts/rust-catalog-check.mjs --catalog served.json \
+              && cargo run --locked -q -p launcher-core --example verify_catalog_sig -- served.json served.json.minisig; then
+              exit 0
             fi
             sleep 30
           done

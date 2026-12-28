@@ -1,0 +1,60 @@
+name: Sign the Rust client catalog
+
+# Signs (again) the catalog.json that the branch rust-catalog serves now, without building the client. Use it:
+#  - once, to sign the catalog published before signatures existed;
+#  - after rotating the updater key;
+#  - to repair a branch whose catalog.json.minisig is missing or does not match.
+# It never changes catalog.json: the new commit only adds or replaces catalog.json.minisig.
+# Needs the repository secrets TAURI_SIGNING_PRIVATE_KEY (and _PASSWORD if the key has one): the same as release.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: rust-catalog-branch
+
+jobs:
+  sign:
+    name: Sign the catalog of the branch rust-catalog
+    # The private key is only for code that is on main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Take catalog.json as the branch serves it
+        run: |
+          set -euo pipefail
+          git ls-remote --exit-code --heads origin rust-catalog >/dev/null || { echo "::error::The branch rust-catalog does not exist."; exit 1; }
+          git fetch --depth 1 origin rust-catalog
+          mkdir candidate
+          git show FETCH_HEAD:catalog.json > candidate/catalog.json
+          node scripts/rust-catalog-check.mjs --catalog candidate/catalog.json
+      - name: Sign it (minisign, updater key) and verify it
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash scripts/rust-catalog-sign.sh candidate/catalog.json candidate/catalog.json.minisig
+      - name: Publish the signature and check what raw.githubusercontent.com serves
+        run: |
+          set -euo pipefail
+          bash scripts/rust-catalog-branch.sh --catalog candidate/catalog.json --sig candidate/catalog.json.minisig --message "Sign the catalog (catalog.json.minisig)" --push
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/rust-catalog"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsSL -H 'cache-control: no-cache' "$base/catalog.json" -o served.json \
+              && curl -fsSL -H 'cache-control: no-cache' "$base/catalog.json.minisig" -o served.json.minisig \
+              && cmp -s served.json candidate/catalog.json && cmp -s served.json.minisig candidate/catalog.json.minisig; then
+              cargo run --locked -q -p launcher-core --example verify_catalog_sig -- served.json served.json.minisig
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::raw.githubusercontent.com still serves the previous files after 5 minutes; it will catch up on its own."

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "updated": "2020-01-01",
+  "clients": [
+    {
+      "id": "litoral-rust-client",
+      "name": "Litoral Rust Client",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://github.com/PedroRouge/litoral-launcher",
+      "tag": "v0.0.1-litoral.1",
+      "stability": "experimental",
+      "builds": [
+        {
+          "os": "windows",
+          "arch": "x86_64",
+          "url": "https://github.com/PedroRouge/litoral-launcher/releases/download/rust-client-v0.0.1-litoral.1/litoral-rust-client-windows-x64.zip",
+          "sha256": "7a33e8127cec15b41c4f1a3e881bf1e1e83b4c2fcff1a8f14325c7ba0efb1776",
+          "size": 1000,
+          "exe": "litoral-rust-client/litoral-rust-client.exe"
+        }
+      ],
+      "versions": [
+        {
+          "mc": "26.3",
+          "support": "native"
+        }
+      ]
+    }
+  ]
+}
