@@ -394,13 +394,13 @@ describe("the panel and the schema", () => {
   });
 
   it("builds the reports section of the panel without innerHTML", async () => {
-    const js = await (await SELF.fetch("https://api.test/admin.js")).text();
+    const js = await (await env.ASSETS!.fetch("https://api.test/admin.js")).text();
     expect(js).toContain("reportesView");
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
   });
 
   it("describes the new data in the privacy page", async () => {
-    const html = await (await SELF.fetch("https://api.test/privacy")).text();
+    const html = await (await env.ASSETS!.fetch("https://api.test/privacy")).text();
     expect(html).toContain("Error reports");
     expect(html).toContain("30 days");
     expect(html).toContain("LR-");
