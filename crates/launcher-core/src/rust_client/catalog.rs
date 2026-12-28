@@ -7,13 +7,14 @@
 //!
 //! Everything that is not built in must be signed: the download needs `catalog.json.minisig` next to it, and the
 //! saved copy keeps the signature and is verified again on every read ([`super::catalog_sig`]). A catalog that is
-//! unsigned, badly signed or older than the built-in one is not used, not saved, and the next source is tried.
+//! unsigned, badly signed or older than the built-in one, or than the highest one already seen (kept in the saved copy), is not used, not saved, and the next source is tried.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
 use crate::paths::Paths;
@@ -392,6 +393,10 @@ struct CacheFile {
     catalog: String,
     /// The content of `catalog.json.minisig`.
     sig: String,
+    /// The highest tag ever seen in a verified catalog, per client id: a signed catalog below it is a rollback.
+    /// Optional so that copies written before it existed still read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    highest: BTreeMap<String, String>,
 }
 
 /// A catalog that passed every check, with what is needed to save it.
@@ -407,9 +412,9 @@ fn tag_numbers(tag: &str) -> Vec<u64> {
     tag.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
 }
 
-/// A signed catalog can still be an old one served again: a client older than the one built into this launcher
-/// is refused.
-fn not_older_than_embedded(cat: &Catalog, policy: &Policy) -> Result<()> {
+/// A signed catalog can still be an old one served again: a client older than the one built into this launcher,
+/// or older than the highest one this launcher has already verified (`seen`, per client id), is refused.
+fn not_older_than_embedded(cat: &Catalog, policy: &Policy, seen: &BTreeMap<String, String>) -> Result<()> {
     let built_in = embedded(policy)?;
     for mine in &built_in.catalog.clients {
         if let Some(theirs) = cat.clients.iter().find(|c| c.id == mine.id) {
@@ -421,28 +426,59 @@ fn not_older_than_embedded(cat: &Catalog, policy: &Policy) -> Result<()> {
             }
         }
     }
+    for theirs in &cat.clients {
+        if let Some(top) = seen.get(&theirs.id) {
+            if tag_numbers(&theirs.tag) < tag_numbers(top) {
+                return Err(Error::rust(
+                    "rust_catalog_stale",
+                    format!("{} {} is older than {} seen before", theirs.id, theirs.tag, top),
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
+/// `seen` raised to the tags of `cat`: only ever goes up, compared by the numbers of the tag, never by string.
+fn raise_seen(seen: &BTreeMap<String, String>, cat: &Catalog) -> BTreeMap<String, String> {
+    let mut out = seen.clone();
+    for c in &cat.clients {
+        if tag_numbers(&c.tag).is_empty() {
+            continue;
+        }
+        let higher = out.get(&c.id).map_or(true, |top| tag_numbers(&c.tag) > tag_numbers(top));
+        if higher {
+            out.insert(c.id.clone(), c.tag.clone());
+        }
+    }
+    out
+}
+
 /// Signature, then structure, then freshness. The signature is checked on the raw bytes before they are parsed.
-fn check_signed(raw: &[u8], sig: &str, key: &str, policy: &Policy) -> Result<Verified> {
+fn check_signed(raw: &[u8], sig: &str, key: &str, policy: &Policy, seen: &BTreeMap<String, String>) -> Result<Verified> {
     catalog_sig::verify_with(key, raw, sig)?;
     let (catalog, issues) = parse(raw, policy)?;
-    not_older_than_embedded(&catalog, policy)?;
+    not_older_than_embedded(&catalog, policy, seen)?;
     let raw = String::from_utf8(raw.to_vec()).map_err(|_| Error::rust("rust_catalog_invalid", "the catalog is not text"))?;
     Ok(Verified { catalog, issues, raw, sig: sig.trim().to_string() })
 }
 
-async fn read_cache(paths: &Paths, policy: &Policy, key: &str) -> Option<(u64, Verified)> {
-    let bytes = tokio::fs::read(paths.cache().join(CACHE_FILE)).await.ok()?;
-    let file: CacheFile = serde_json::from_slice(&bytes).ok()?;
+/// The saved copy (when it can be read and passes every check) and the highest tags seen so far, which are kept
+/// even when the copy itself is not used.
+async fn read_cache(paths: &Paths, policy: &Policy, key: &str) -> (Option<(u64, Verified)>, BTreeMap<String, String>) {
+    let Some(file) = tokio::fs::read(paths.cache().join(CACHE_FILE)).await.ok().and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok()) else {
+        return (None, BTreeMap::new());
+    };
     // The cache is only a place a catalog rests in: it passes the same checks as one fresh from the net,
     // signature included, so editing the file on disk gets nowhere.
-    match check_signed(file.catalog.as_bytes(), &file.sig, key, policy) {
-        Ok(v) => Some((file.fetched_at, v)),
+    match check_signed(file.catalog.as_bytes(), &file.sig, key, policy, &file.highest) {
+        Ok(v) => {
+            let highest = raise_seen(&file.highest, &v.catalog);
+            (Some((file.fetched_at, v)), highest)
+        }
         Err(e) => {
             tracing::warn!("the saved rust catalog is not used: {e}");
-            None
+            (None, file.highest)
         }
     }
 }
@@ -469,7 +505,7 @@ async fn download(http: &reqwest::Client, url: &str, max: usize, missing: Option
 }
 
 /// `url` and its signature `sig_url`, downloaded together and verified before anything is parsed.
-async fn fetch(http: &reqwest::Client, url: &str, sig_url: &str, key: &str, policy: &Policy) -> Result<Verified> {
+async fn fetch(http: &reqwest::Client, url: &str, sig_url: &str, key: &str, policy: &Policy, seen: &BTreeMap<String, String>) -> Result<Verified> {
     let unsigned = Error::rust("rust_catalog_unsigned", "the catalog has no signature (404)");
     let (raw, sig) = futures::join!(
         download(http, url, MAX_CATALOG_BYTES, None),
@@ -477,7 +513,7 @@ async fn fetch(http: &reqwest::Client, url: &str, sig_url: &str, key: &str, poli
     );
     let raw = raw?;
     let sig = String::from_utf8(sig?).map_err(|_| Error::rust("rust_catalog_bad_signature", "the signature is not text"))?;
-    check_signed(&raw, &sig, key, policy)
+    check_signed(&raw, &sig, key, policy, seen)
 }
 
 /// The catalog named by [`ENV_CATALOG`], if set: a development way in. A failure is reported, not hidden.
@@ -524,7 +560,7 @@ pub(crate) async fn load_from(
     refresh: bool,
     now: u64,
 ) -> Result<CatalogView> {
-    let cached = read_cache(paths, policy, key).await;
+    let (cached, highest) = read_cache(paths, policy, key).await;
     if let Some((fetched_at, v)) = &cached {
         let fresh = now.saturating_sub(*fetched_at) < CACHE_TTL_SECS;
         if fresh && !refresh {
@@ -535,9 +571,9 @@ pub(crate) async fn load_from(
     let mut refused = None;
     let backing_off = !refresh && now.saturating_sub(LAST_REMOTE_FAIL.load(Ordering::Relaxed)) < REMOTE_BACKOFF_SECS;
     if !backing_off {
-        match fetch(http, remote, remote_sig, key, policy).await {
+        match fetch(http, remote, remote_sig, key, policy, &highest).await {
             Ok(v) => {
-                let body = CacheFile { fetched_at: now, catalog: v.raw.clone(), sig: v.sig.clone() };
+                let body = CacheFile { fetched_at: now, catalog: v.raw.clone(), sig: v.sig.clone(), highest: raise_seen(&highest, &v.catalog) };
                 match serde_json::to_vec(&body) {
                     Ok(bytes) => {
                         if let Err(e) = write_atomic(&paths.cache().join(CACHE_FILE), &bytes).await {
@@ -1061,6 +1097,80 @@ mod tests {
         }));
         let v = offline_load(&paths, 1_000_001).await;
         assert_eq!(v.source, Source::Embedded);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn client_id() -> String {
+        embedded(&release()).unwrap().catalog.clients[0].id.clone()
+    }
+
+    fn seen(tag: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([(client_id(), tag.to_string())])
+    }
+
+    #[test]
+    fn a_catalog_below_the_highest_seen_is_refused_equal_or_higher_passes() {
+        let (cat, _) = parse(SIGNED, &release()).unwrap();
+        let tag = cat.clients[0].tag.clone();
+        // below what was seen: rollback (numbers, not strings: v10 > v9)
+        let e = not_older_than_embedded(&cat, &release(), &seen("v10.0.0-litoral.1")).unwrap_err();
+        assert!(e.to_string().contains("rust_catalog_stale") || format!("{e:?}").contains("rust_catalog_stale"), "{e}");
+        assert!(not_older_than_embedded(&cat, &release(), &seen("v9.0.0-litoral.2")).is_err());
+        // equal, higher, or nothing seen: fine
+        assert!(not_older_than_embedded(&cat, &release(), &seen(&tag)).is_ok());
+        assert!(not_older_than_embedded(&cat, &release(), &seen("v8.9.9-litoral.9")).is_ok());
+        assert!(not_older_than_embedded(&cat, &release(), &BTreeMap::new()).is_ok());
+    }
+
+    #[test]
+    fn the_highest_seen_only_goes_up() {
+        let (cat, _) = parse(SIGNED, &release()).unwrap();
+        let id = client_id();
+        let up = raise_seen(&seen("v0.0.1-litoral.1"), &cat);
+        assert_eq!(up[&id], SIGNED_TAG);
+        // a lower tag never lowers it, and v10 beats v9 although "v9" > "v10" as text
+        let kept = raise_seen(&seen("v10.0.0-litoral.1"), &cat);
+        assert_eq!(kept[&id], "v10.0.0-litoral.1");
+    }
+
+    #[tokio::test]
+    async fn the_highest_seen_is_saved_and_a_rollback_is_refused_after_it() {
+        let srv = serve(SIGNED, Some(SIGNED_SIG)).await;
+        let dir = tmp("highest");
+        let paths = Paths::new(dir.clone());
+        let v = load(&srv, &paths, true, 1_000_000).await;
+        assert_eq!(v.source, Source::Remote);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.cache().join(CACHE_FILE)).unwrap()).unwrap();
+        assert_eq!(saved["highest"][client_id()], SIGNED_TAG);
+        // the saved mark moves above what the server now offers: the same signed catalog is a rollback
+        let mut tampered = saved.clone();
+        tampered["highest"][client_id()] = serde_json::json!("v99.0.0-litoral.1");
+        write_cache(&paths, CACHE_FILE, tampered);
+        let v = load(&srv, &paths, true, 1_000_100).await;
+        assert_eq!(v.source, Source::Embedded, "neither the download nor the saved copy is below the mark");
+        assert!(v.issues.iter().any(|i| i.contains("rust_catalog_stale")), "{:?}", v.issues);
+        // the mark survives the refusal
+        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.cache().join(CACHE_FILE)).unwrap()).unwrap();
+        assert_eq!(after["highest"][client_id()], "v99.0.0-litoral.1");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_saved_copy_without_the_new_field_still_reads() {
+        // written by 0.1.41 and before: no `highest`
+        let text = std::str::from_utf8(SIGNED).unwrap();
+        let sig = std::str::from_utf8(SIGNED_SIG).unwrap();
+        let dir = tmp("nofield");
+        let paths = Paths::new(dir.clone());
+        write_cache(&paths, CACHE_FILE, serde_json::json!({ "fetchedAt": 1_000_000, "catalog": text, "sig": sig }));
+        let v = offline_load(&paths, 1_000_001).await;
+        assert_eq!((v.source, tag_of(&v)), (Source::Cache, SIGNED_TAG));
+        // a fresh download then writes the mark
+        let srv = serve(SIGNED, Some(SIGNED_SIG)).await;
+        let v = load(&srv, &paths, true, 1_000_002).await;
+        assert_eq!(v.source, Source::Remote);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.cache().join(CACHE_FILE)).unwrap()).unwrap();
+        assert_eq!(saved["highest"][client_id()], SIGNED_TAG);
         let _ = std::fs::remove_dir_all(dir);
     }
 
