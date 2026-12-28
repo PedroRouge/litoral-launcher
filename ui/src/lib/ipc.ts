@@ -822,12 +822,11 @@ const mockBackend = {
     const loader = kind === "server" ? mockServers.find((s) => s.id === id)?.loader : mockInstances.find((i) => i.id === id)?.loader;
     return mockDiagnosis(kind, loader === "vanilla");
   },
-  diagExport: async (_kind: TargetKind, _id: string, _lines: string[], _names: string[], _dest: string): Promise<number> => {
+  diagExport: async (_kind: TargetKind, _id: string, _lines: string[], _names: string[], _defaultName: string): Promise<number | null> => {
     await mockDelay(900);
     devFail("diag_export");
     return 5;
   },
-  saveZip: async (defaultName: string): Promise<string | null> => `C:\\Downloads\\${defaultName}`,
   ramAdvice: async (kind: TargetKind, id: string): Promise<RamAdvice> => {
     devFail("ram_advice");
     const total = await mockBackend.systemRamMb();
@@ -1295,13 +1294,9 @@ const real = {
     return typeof r === "string" ? r : null;
   },
   diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
-  diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], dest: string) =>
-    tauriInvoke<number>("diag_export", { kind, id, lines, names, dest }),
-  saveZip: async (defaultName: string): Promise<string | null> => {
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const r = await save({ defaultPath: defaultName, filters: [{ name: "Zip", extensions: ["zip"] }] });
-    return typeof r === "string" ? r : null;
-  },
+  /** The save dialog opens in Rust; null when the player cancels. */
+  diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], defaultName: string) =>
+    tauriInvoke<number | null>("diag_export", { kind, id, lines, names, defaultName }),
   ramAdvice: (kind: TargetKind, id: string) => tauriInvoke<RamAdvice>("ram_advice", { kind, id }),
   serverSetRam: (id: string, ramMb: number) => tauriInvoke<void>("server_set_ram", { id, ramMb }),
   exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
@@ -1522,8 +1517,7 @@ export const ipc = {
   voiceToken: wrap((channel: number) => backend().voiceToken(channel)),
   onPtt: (cb: (down: boolean) => void) => listen<boolean>("ptt", cb),
   diagnose: wrap((kind: TargetKind, id: string, lines: string[]) => backend().diagnose(kind, id, lines)),
-  diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], dest: string) => backend().diagExport(kind, id, lines, names, dest)),
-  saveZip: wrap((defaultName: string) => backend().saveZip(defaultName)),
+  diagExport: wrap((kind: TargetKind, id: string, lines: string[], names: string[], defaultName: string) => backend().diagExport(kind, id, lines, names, defaultName)),
   /** Asks where to save a plain text file (the report). */
   ramAdvice: wrap((kind: TargetKind, id: string) => backend().ramAdvice(kind, id)),
   serverSetRam: wrap((id: string, ramMb: number) => backend().serverSetRam(id, ramMb)),
