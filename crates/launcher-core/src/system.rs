@@ -9,6 +9,11 @@ pub fn total_ram_mb() -> u64 {
     sys.total_memory() / (1024 * 1024)
 }
 
+/// Logical CPU cores, 0 when the OS does not say.
+pub fn cpu_cores() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0)
+}
+
 /// Free space of the disk that holds `path`, when it can be told.
 pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     Disks::new_with_refreshed_list()

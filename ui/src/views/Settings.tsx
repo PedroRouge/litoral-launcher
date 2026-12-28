@@ -114,8 +114,10 @@ export function SettingsView() {
               value={settings.jvmPreset}
               onChange={setPreset}
               options={[
+                { value: "auto", label: tx(language, "Auto", "Automático") },
                 { value: "aikar", label: "Aikar (G1GC)" },
                 { value: "zgc", label: "ZGC" },
+                { value: "low", label: tx(language, "Low-end PC", "PC modesta") },
                 { value: "custom", label: tx(language, "Custom", "Personalizado") },
               ]}
             />
@@ -126,6 +128,7 @@ export function SettingsView() {
             value={settings.jvmFlags}
             spellCheck={false}
             aria-label="JVM flags"
+            placeholder={settings.jvmPreset === "auto" ? tx(language, "Chosen automatically for your PC", "Se elige solo según tu PC") : undefined}
             onChange={(e) => updateSettings({ jvmFlags: e.target.value, jvmPreset: "custom" })}
           />
           <div className="row">

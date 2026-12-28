@@ -176,6 +176,9 @@ export const isTauri = (): boolean =>
 /* ------------------------------------------------------------------ */
 
 export const JVM_PRESETS: Record<Exclude<JvmPreset, "custom">, string> = {
+  /** Resolved by the backend: `low` on a low-end PC (<= 3 GB RAM or 1-2 cores), Aikar otherwise. */
+  auto: "",
+  low: ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1M", "-XX:+PerfDisableSharedMem"].join(" "),
   aikar: [
     "-XX:+UseG1GC",
     "-XX:+ParallelRefProcEnabled",
@@ -210,8 +213,8 @@ export const FALLBACK_VERSIONS = ["1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.
 export const DEFAULT_SETTINGS: AppSettings = {
   instancesDir: "C:\\Users\\Player\\AppData\\Roaming\\LitoralLauncher\\instances",
   javaPath: "",
-  jvmPreset: "aikar",
-  jvmFlags: JVM_PRESETS.aikar,
+  jvmPreset: "auto",
+  jvmFlags: JVM_PRESETS.auto,
   blur: 28,
   lowPower: true,
   autoUpdate: true,

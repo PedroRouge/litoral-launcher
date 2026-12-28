@@ -77,14 +77,14 @@ pub use instance::{Instance, Loader};
 pub use rust_client::Runtime;
 pub use import::{ImportCandidate, ImportDone, ImportPreview, ImportScan, ImportSource};
 pub use java::JavaInstall;
-pub use jvm_flags::{build_flags, JvmPreset};
+pub use jvm_flags::{auto_preset, build_flags, is_low_end, JvmPreset};
 pub use loader::LoaderVersion;
 pub use launch::{ExitInfo, LogLine, LogStream, LogTx, RunningGame};
 pub use manifest::VersionEntry;
 /// Litoral's own tunnel (host side); `tunnel` keeps the playit.gg alternative.
 pub use litoral_relay::client as relay;
 pub use paths::Paths;
-pub use system::total_ram_mb;
+pub use system::{cpu_cores, total_ram_mb};
 
 use download::{DownloadTask, Downloader, Tracker};
 

@@ -104,7 +104,7 @@ export interface GameExit {
   detail?: string;
 }
 
-export type JvmPreset = "aikar" | "zgc" | "custom";
+export type JvmPreset = "auto" | "aikar" | "zgc" | "low" | "custom";
 
 export interface AppSettings {
   instancesDir: string;
