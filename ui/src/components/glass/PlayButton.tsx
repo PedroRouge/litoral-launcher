@@ -3,8 +3,8 @@ import type { ReportScope } from "../../lib/types";
 import type { CSSProperties } from "react";
 import { HelpDialog } from "../cf/HelpPanel";
 import { useLauncher } from "../../hooks/useLauncher";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import { LOADER_LABEL } from "../../lib/format";
-import { ipc, toAppError } from "../../lib/ipc";
 import { codeText, exitCommand } from "../../lib/errorText";
 import { copyText } from "../../lib/clipboard";
 import { ReportDialog } from "../report/ReportDialog";
@@ -16,7 +16,8 @@ import { ArrowRight, PlayIcon } from "./Icons";
 import { useLanguage, tx } from "../../lib/language";
 
 export function PlayButton({ instanceId }: { instanceId: string }) {
-  const { launch, play, kill, job, queued, launchError, setView, instances, litoral, useLitoral, chooseLitoral, notify } = useLauncher();
+  const { launch, play, kill, job, queued, launchError, setView, instances, litoral, useLitoral, chooseLitoral } = useLauncher();
+  const openLink = useOpenExternal();
   const { language } = useLanguage();
   const staleAccount = needsLitoralAccount(launchError?.code) && useLitoral;
   const failed = launch.phase === "idle" && launchError?.instanceId === instanceId && !staleAccount ? launchError : null;
@@ -76,7 +77,7 @@ export function PlayButton({ instanceId }: { instanceId: string }) {
     if (tone === "run") void kill();
     else if (tone === "ready" && !busyElsewhere && !clientBusy) void play(instanceId);
   };
-  const openUrl = (url: string) => ipc.openExternal(url).catch((e) => notify(toAppError(e).message, "err"));
+  const openUrl = (url: string) => void openLink(url);
 
   return (
     <div className="play">

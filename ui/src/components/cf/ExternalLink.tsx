@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
-import { useLauncher } from "../../hooks/useLauncher";
-import { ipc, toAppError } from "../../lib/ipc";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import { ExternalIcon } from "../glass/Icons";
 
 /** Opens an https link in the system browser, never inside the launcher window. */
 export function ExternalLink({ href, children, className = "" }: { href: string; children: ReactNode; className?: string }) {
-  const { notify } = useLauncher();
+  const openLink = useOpenExternal();
   return (
     <a
       href={href}
@@ -14,7 +13,7 @@ export function ExternalLink({ href, children, className = "" }: { href: string;
       rel="noopener noreferrer"
       onClick={(e) => {
         e.preventDefault();
-        ipc.openExternal(href).catch((err) => notify(`Could not open the link. ${toAppError(err).message}`, "err"));
+        void openLink(href);
       }}
     >
       {children}

@@ -141,6 +141,7 @@ export const isCancelled = (e: unknown): boolean => toAppError(e).code === "canc
 const COPY: Record<string, string> = {
   cancelled: "Download cancelled.",
   java_not_found: "Java executable not found",
+  java_invalid: "That file is not a working Java",
   curseforge_key_missing: "Add your CurseForge API key in Settings to use the catalog.",
   curseforge_key_invalid: "CurseForge rejected that API key. Check that you copied all of it.",
   curseforge_unavailable: "CurseForge is not reachable right now. Check your connection and try again.",
@@ -730,7 +731,7 @@ const mockBackend = {
   importRun: (origin: string, path: string, name?: string) => mockImport.run(origin, path, name),
   reportPreview: (args: ReportPreviewArgs) => mockReport.preview(args),
   reportText: (draftId: string, include: ReportSectionName[], comment?: string) => mockReport.text(draftId, include, comment),
-  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => mockReport.saveFile(draftId, include, comment, dest),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined) => mockReport.saveFile(draftId, include, comment),
   reportSend: (args: ReportSendArgs) => mockReport.send(args),
   reportList: () => mockReport.list(),
   reportErase: (code: string) => mockReport.erase(code),
@@ -747,8 +748,16 @@ const mockBackend = {
   listVersions: async (loader?: Loader): Promise<string[]> =>
     FALLBACK_VERSIONS.filter((v) => !loader || loader === "vanilla" || mockLoaderVersions(loader, v).length > 0),
   setGameSettings: async (): Promise<void> => undefined,
+  openExternal: async (url: string, confirmed?: boolean): Promise<void> => {
+    let u: URL;
+    try { u = new URL(url); } catch { throw new Error("external_url_invalid: not a valid URL"); }
+    if (u.protocol !== "https:") throw new Error("external_url_invalid: only https links can be opened");
+    if (!confirmed && /(^|\.)blocked\.test$/i.test(u.hostname)) throw new Error(`external_host_blocked: ${u.hostname}`);
+    window.open(u.href, "_blank", "noopener,noreferrer");
+  },
   validateJava: async (path: string): Promise<void> => {
     const p = path.trim();
+    if (/bad$/i.test(p)) throw new Error("java_invalid: not a working Java (mock)");
     if (p && !/[\\/]bin[\\/]javaw?(\.exe)?$/i.test(p)) throw new Error("java_not_found: Java executable not found");
   },
   // A browser has no native dialogs (and `window.prompt` throws in embedded views): answer with a plausible path.
@@ -1234,8 +1243,8 @@ const real = {
   importRun: (origin: string, path: string, name?: string) => tauriInvoke<ImportResult>("import_run", { origin, path, name }),
   reportPreview: (args: ReportPreviewArgs) => tauriInvoke<ReportPreview>("report_preview", { args }),
   reportText: (draftId: string, include: ReportSectionName[], comment?: string) => tauriInvoke<string>("report_text", { args: { draftId, include, comment } }),
-  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) =>
-    tauriInvoke<void>("report_save_file", { args: { draftId, include, comment, dest } }),
+  reportSaveFile: (draftId: string, include: ReportSectionName[], comment: string | undefined) =>
+    tauriInvoke<boolean>("report_save_file", { args: { draftId, include, comment } }),
   reportSend: (args: ReportSendArgs) => tauriInvoke<ReportReceipt>("report_send", { args }),
   reportList: () => tauriInvoke<ReportReceipt[]>("report_list"),
   reportErase: (code: string) => tauriInvoke<void>("report_erase", { code }),
@@ -1256,6 +1265,7 @@ const real = {
   listLoaderVersions: (loader: Loader, mcVersion: string) =>
     tauriInvoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
   setGameSettings: (s: GameSettingsPayload) => tauriInvoke<void>("set_game_settings", { settings: s }),
+  openExternal: (url: string, confirmed?: boolean) => tauriInvoke<void>("open_external", { url, confirmed }),
   validateJava: (path: string) => tauriInvoke<void>("validate_java", { path }),
   pick: async (kind: "folder" | "file", current: string, extensions?: string[]): Promise<string | null> => {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1530,7 +1540,7 @@ export const ipc = {
   },
   listLoaderVersions: wrap((loader: Loader, mcVersion: string) => backend().listLoaderVersions(loader, mcVersion)),
   setGameSettings: wrap((s: GameSettingsPayload) => backend().setGameSettings(s)),
-  /** Resolves when the path is valid (or empty = automatic); rejects with `java_not_found`. */
+  /** Resolves when the path is valid (or empty = automatic); rejects with `java_not_found` (no such file) or `java_invalid` (it exists but is not a working Java). */
   validateJava: wrap((path: string) => backend().validateJava(path)),
   /** Native folder/file picker; null when cancelled. */
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
@@ -1661,20 +1671,12 @@ export const ipc = {
     backend().cfInstallModpack(projectId, fileId, name)),
   cfImportManualFiles: wrap((instanceId: string, dir: string) => backend().cfImportManualFiles(instanceId, dir)),
   importMrpack: wrap((path: string, name?: string) => backend().importMrpack(path, name)),
-  /** Opens an https link in the system browser (scoped to curseforge.com by the Tauri capability). */
-  openExternal: async (url: string): Promise<void> => {
-    if (!/^https:\/\//i.test(url)) throw new AppError("Only https links can be opened", null);
-    try {
-      if (isTauri()) {
-        const { openUrl } = await import("@tauri-apps/plugin-opener");
-        await openUrl(url);
-      } else {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-    } catch (e) {
-      throw toAppError(e);
-    }
-  },
+  /**
+   * Opens a link in the system browser, validated by the backend (https and a host it knows). `confirmed` says the
+   * player already approved the destination (the News "Open this link?" dialog). Errors: external_url_invalid,
+   * external_host_blocked (`<host>`), external_open_failed.
+   */
+  openExternal: wrap((url: string, confirmed?: boolean) => backend().openExternal(url, confirmed)),
   getLogs: wrap(() => backend().getLogs()),
   lanPort: wrap(() => backend().lanPort()),
   friendInviteTake: wrap(() => backend().friendInviteTake()),
@@ -1697,8 +1699,8 @@ export const ipc = {
   reportPreview: wrap((args: ReportPreviewArgs) => backend().reportPreview(args)),
   /** The exact text that would be sent for those sections (to copy to the clipboard). `system` is always in. */
   reportText: wrap((draftId: string, include: ReportSectionName[], comment?: string) => backend().reportText(draftId, include, comment)),
-  /** Writes that same text to `dest` (a path the player chose). */
-  reportSaveFile: wrap((draftId: string, include: ReportSectionName[], comment: string | undefined, dest: string) => backend().reportSaveFile(draftId, include, comment, dest)),
+  /** Same text, saved through the backend's own save dialog. Resolves `false` when the player cancelled. */
+  reportSaveFile: wrap((draftId: string, include: ReportSectionName[], comment: string | undefined) => backend().reportSaveFile(draftId, include, comment)),
   reportSend: wrap((args: ReportSendArgs) => backend().reportSend(args)),
   /** Reports this computer sent, newest first. The key to erase them never leaves the backend. */
   reportList: wrap(() => backend().reportList()),

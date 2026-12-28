@@ -1,14 +1,15 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
+import { useOpenExternal } from "../../hooks/useOpenExternal";
 import { useLanguage, tx } from "../../lib/language";
-import { ipc } from "../../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../../lib/litoral";
 import { NAME_RE, litoralMessage } from "./Sidebar";
 
 /** Full-window first screen: nobody can reach the launcher without a Litoral account or an offline name. */
 export function Welcome() {
   const { signInLitoral, addAccount } = useLauncher();
+  const openLink = useOpenExternal();
   const { language } = useLanguage();
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
@@ -62,7 +63,7 @@ export function Welcome() {
           <input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder={tx(language, "Password", "Contraseña")} aria-label={tx(language, "Password", "Contraseña")} autoComplete="current-password" />
           {loginErr && <p className="field-hint field-hint-err" role="alert">{loginErr}</p>}
           <button type="submit" className="btn btn-primary welcome-btn" disabled={busy}>{busy ? tx(language, "Signing in…", "Entrando…") : tx(language, "Sign in", "Entrar")}</button>
-          <button type="button" className="menu-link" onClick={() => { void ipc.openExternal(DEFAULT_LITORAL_SERVER + "/").catch(() => undefined); }}>{tx(language, "Create an account", "Crear una cuenta")}</button>
+          <button type="button" className="menu-link" onClick={() => { void openLink(DEFAULT_LITORAL_SERVER + "/"); }}>{tx(language, "Create an account", "Crear una cuenta")}</button>
         </form>
 
         <form className="welcome-card" onSubmit={doOffline} noValidate>

@@ -6,7 +6,8 @@ import { useLauncher } from "../hooks/useLauncher";
 import { useNews } from "../hooks/useServer";
 import { LOADER_LABEL } from "../lib/format";
 import { isRust } from "../lib/rust";
-import { ipc } from "../lib/ipc";
+import { ipc, toAppError } from "../lib/ipc";
+import { copyText } from "../lib/clipboard";
 import { useLanguage, tx } from "../lib/language";
 import type { NewsItem } from "../lib/server";
 
@@ -22,6 +23,20 @@ export function NewsView() {
   const kept = useHostedServers().filter((s) => s.resumed);
 
   const [leaving, setLeaving] = useState<string | null>(null);
+  // The backend only opens hosts it knows; a refused one stays in the dialog as text the player can copy.
+  const [refused, setRefused] = useState<string | null>(null);
+  const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
+  const leave = (url: string | null) => { setLeaving(url); setRefused(null); setCopied(null); };
+  const openLeaving = async () => {
+    if (!leaving) return;
+    try {
+      await ipc.openExternal(leaving, true);
+      leave(null);
+    } catch (e) {
+      const a = toAppError(e);
+      setRefused(a.message);
+    }
+  };
   const host = (url: string) => {
     try {
       return new URL(url).hostname;
@@ -32,7 +47,7 @@ export function NewsView() {
   const link = (item: NewsItem) => {
     const to = item.link?.startsWith("https://") ? host(item.link) : null;
     return to ? (
-      <button type="button" className="btn news-link" onClick={() => setLeaving(item.link)}>{t("Open link", "Abrir enlace")} ({to})</button>
+      <button type="button" className="btn news-link" onClick={() => leave(item.link)}>{t("Open link", "Abrir enlace")} ({to})</button>
     ) : null;
   };
 
@@ -111,16 +126,20 @@ export function NewsView() {
       {leaving && (
         <Dialog
           title={t("Open this link?", "¿Abrir este enlace?")}
-          onClose={() => setLeaving(null)}
+          onClose={() => leave(null)}
           footer={
             <>
-              <button type="button" className="btn" onClick={() => setLeaving(null)}>{t("Cancel", "Cancelar")}</button>
-              <button type="button" className="btn btn-primary" onClick={() => { void ipc.openExternal(leaving).catch(() => undefined); setLeaving(null); }}>{t("Open", "Abrir")}</button>
+              <button type="button" className="btn" onClick={() => leave(null)}>{t("Cancel", "Cancelar")}</button>
+              {refused
+                ? <button type="button" className="btn btn-primary" onClick={() => void copyText(leaving).then((ok) => setCopied(ok ? "ok" : "fail"))}>{copied === "ok" ? t("Copied", "Copiado") : t("Copy link", "Copiar enlace")}</button>
+                : <button type="button" className="btn btn-primary" onClick={() => void openLeaving()}>{t("Open", "Abrir")}</button>}
             </>
           }
         >
           <p>{t("It opens in your browser, on", "Se abre en tu navegador, en")} <strong>{host(leaving)}</strong></p>
-          <p style={{ overflowWrap: "anywhere" }}>{leaving}</p>
+          <p style={{ overflowWrap: "anywhere", userSelect: "text" }}>{leaving}</p>
+          {refused && <p className="field-hint field-hint-err" role="alert">{refused}</p>}
+          {copied === "fail" && <p className="field-hint field-hint-err" role="alert">{t("Could not copy. Select the link and copy it by hand.", "No se pudo copiar. Seleccioná el enlace y copialo a mano.")}</p>}
         </Dialog>
       )}
     </div>

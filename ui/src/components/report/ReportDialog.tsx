@@ -166,9 +166,9 @@ export function ReportDialog({ scope, reason, exitCode, onClose, onSent }: Props
   const save = async () => {
     if (!preview) return;
     try {
-      const dest = await ipc.saveText(`litoral-log-${new Date().toISOString().slice(0, 10)}.txt`);
-      if (!dest) return;
-      await ipc.reportSaveFile(preview.draftId, include, comment.trim() || undefined, dest);
+      // The backend opens the save dialog; `false` means the player cancelled, which is neither a success nor an error.
+      const done = await ipc.reportSaveFile(preview.draftId, include, comment.trim() || undefined);
+      if (!done) return;
       setSaved("ok");
     } catch (e) {
       const a = toAppError(e);

@@ -140,6 +140,11 @@ const COPY: Record<string, Text> = {
   report_server_error: () => ["The report server had a problem. Try again later or copy the log.", "El servidor de reportes tuvo un problema. Probá más tarde o copiá el registro."],
   rust_early_exit: () => ["The Rust client closed right after starting. Open the Console to see why.", "El cliente Rust se cerró apenas arrancó. Abrí la Consola para ver el motivo."],
   rust_crashed: () => ["The Rust client stopped with an error. Open the Console to see why.", "El cliente Rust se detuvo con un error. Abrí la Consola para ver el motivo."],
+  external_url_invalid: () => ["That link is not valid, so it was not opened.", "Ese enlace no es válido, así que no se abrió."],
+  external_host_blocked: (d) => [`The launcher does not open links to ${d || "that site"} by itself. Copy the address and open it in your browser.`, `El launcher no abre solo enlaces a ${d || "ese sitio"}. Copiá la dirección y abrila en tu navegador.`],
+  external_open_failed: () => ["Could not open your browser. Copy the address and open it by hand.", "No se pudo abrir el navegador. Copiá la dirección y abrila a mano."],
+  java_not_found: () => ["Java executable not found", "No se encontró el ejecutable de Java"],
+  java_invalid: () => ["That file is not a working Java. Pick the java or javaw from a JDK or JRE.", "Ese archivo no es un Java que funcione. Elegí el java o javaw de un JDK o JRE."],
   invite_limit: () => ["You already have 10 links waiting. Revoke one to create another.", "Ya tenés 10 links pendientes. Anulá uno para crear otro."],
 };
 

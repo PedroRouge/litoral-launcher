@@ -123,9 +123,10 @@ export function createMockReport(host: MockReportHost) {
 
     text: async (draftId: string, include: ReportSectionName[], comment?: string): Promise<string> => textOf(pick(draft(draftId), include), checkComment(comment)),
 
-    saveFile: async (draftId: string, include: ReportSectionName[], comment: string | undefined, _dest: string): Promise<void> => {
+    saveFile: async (draftId: string, include: ReportSectionName[], comment: string | undefined): Promise<boolean> => {
       textOf(pick(draft(draftId), include), checkComment(comment));
       await host.delay(100);
+      return true;
     },
 
     send: async (args: ReportSendArgs): Promise<ReportReceipt> => {
