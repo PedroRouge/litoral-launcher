@@ -328,7 +328,7 @@ fn extract_verified(zip_path: &Path, wanted: &HashMap<String, PFile>, dest: &Pat
     for i in 0..z.len() {
         control.check()?;
         let mut e = z.by_index(i)?;
-        let name = e.name().replace('\\', "/");
+        let name = e.name()?.replace('\\', "/");
         let Some(rel) = name.strip_prefix("files/") else { continue };
         if e.is_dir() || e.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             continue;

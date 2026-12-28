@@ -116,7 +116,7 @@ fn pack_root(zip_path: &Path) -> Result<String> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
     let mut best: Option<String> = None;
     for i in 0..zip.len() {
-        let name = zip.by_index_raw(i)?.name().replace('\\', "/");
+        let name = zip.by_index_raw(i)?.name()?.replace('\\', "/");
         let root = match name.strip_prefix("mods/") {
             Some(_) => Some(String::new()),
             None => name.find("/mods/").map(|at| name[..=at].to_string()),
