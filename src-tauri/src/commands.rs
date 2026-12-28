@@ -139,17 +139,14 @@ pub fn set_game_settings(app: AppHandle, settings: GameSettings) {
 }
 
 /// Checks a Java executable path typed in Settings. Empty = automatic, always valid.
+/// The file must also answer `-version` like a JVM within 5 s. Errors: `java_not_found`, `java_invalid`.
 #[tauri::command]
-pub fn validate_java(path: String) -> CmdResult<()> {
+pub async fn validate_java(path: String) -> CmdResult<()> {
     let p = path.trim();
     if p.is_empty() {
         return Ok(());
     }
-    if std::path::Path::new(p).is_file() {
-        Ok(())
-    } else {
-        Err("java_not_found: Java executable not found".into())
-    }
+    launcher_core::java::probe_java(std::path::Path::new(p), std::time::Duration::from_secs(5)).await.map(|_| ()).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

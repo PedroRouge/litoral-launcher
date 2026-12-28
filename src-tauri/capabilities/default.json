@@ -13,24 +13,6 @@
     "dialog:allow-save",
     "updater:default",
     "process:allow-restart",
-    "notification:default",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        { "url": "https://www.curseforge.com/**" },
-        { "url": "https://modrinth.com/**" },
-        { "url": "https://console.curseforge.com/" },
-        { "url": "https://console.curseforge.com/**" },
-        { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/" },
-        { "url": "https://litoral-launcher-api.pedrorouge2022.workers.dev/**" },
-        { "url": "https://litoralabs.vexy.host/" },
-        { "url": "https://litoralabs.vexy.host/**" },
-        { "url": "https://www.instagram.com/litorallabs/" },
-        { "url": "https://github.com/PedroRouge/litoral-launcher/**" },
-        { "url": "https://aka.ms/MinecraftEULA" },
-        { "url": "https://*" },
-        { "url": "https://*/**" }
-      ]
-    }
+    "notification:default"
   ]
 }
