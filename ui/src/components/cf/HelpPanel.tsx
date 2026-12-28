@@ -195,10 +195,9 @@ export function HelpPanel({ target, onLeave, onChanged }: { target: HelpTarget; 
 
   const exportZip = () => run(async () => {
     const safe = target.name.replace(/[^\w.-]+/g, "_") || "minecraft";
-    const dest = await ipc.saveZip(`diagnostic-${safe}.zip`);
-    if (!dest) return null;
-    await ipc.diagExport(target.kind, target.id, lines.current, accounts.list, dest);
-    return t(`Saved to ${dest}`, `Guardado en ${dest}`);
+    const saved = await ipc.diagExport(target.kind, target.id, lines.current, accounts.list, `diagnostic-${safe}.zip`);
+    if (saved === null) return null;
+    return t("Diagnostic saved", "Diagnóstico guardado");
   });
 
   return (
