@@ -10,10 +10,12 @@ import { JVM_PRESETS, ipc, toAppError } from "../lib/ipc";
 import type { JvmPreset, SkinInfo } from "../lib/types";
 import { SkinHead } from "../components/glass/Sidebar";
 import { useLanguage, tx } from "../lib/language";
+import { useLightMode } from "../lib/lightMode";
 
 export function SettingsView() {
   const { settings, updateSettings, notify } = useLauncher();
   const { language, setLanguage } = useLanguage();
+  const [lightMode, setLightMode] = useLightMode();
   const [javaError, setJavaError] = useState<string | null>(null);
   // "Test" runs the chosen Java once, on the player's press; typing only checks the path (nothing is executed).
   const [javaProbe, setJavaProbe] = useState<{ state: "busy" } | { state: "ok"; major: number } | { state: "err"; text: string } | null>(null);
@@ -153,6 +155,13 @@ export function SettingsView() {
               <small>{tx(language, "Closes the launcher window when the game starts and keeps only a tray icon. It reopens when the game exits.", "Oculta la ventana del launcher al iniciar el juego y deja un ícono en la bandeja. La ventana vuelve al cerrar el juego.")}</small>
             </span>
             <Toggle label={tx(language, "Low power while playing", "Ahorro de recursos al jugar")} checked={settings.lowPower} onChange={(v) => updateSettings({ lowPower: v })} />
+          </div>
+          <div className="row">
+            <span className="row-text">
+              <b>{tx(language, "Light mode", "Modo ligero")}</b>
+              <small>{tx(language, "For slow PCs: no blur or animations, and the launcher checks the network less often. Starts on by itself on low-memory machines.", "Para PCs lentas: sin desenfoque ni animaciones, y el launcher consulta la red con menos frecuencia. Se activa solo en equipos con poca memoria.")}</small>
+            </span>
+            <Toggle label={tx(language, "Light mode", "Modo ligero")} checked={lightMode} onChange={setLightMode} />
           </div>
         </section>
         <section className="group enter" style={{ "--i": 4 } as CSSProperties} aria-labelledby="g-servers">

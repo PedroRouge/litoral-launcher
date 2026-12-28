@@ -3,6 +3,7 @@ import { cache } from "../../lib/cache";
 import { stampVoice } from "../../lib/community";
 import { ipc, toAppError } from "../../lib/ipc";
 import type { AppError } from "../../lib/ipc";
+import { pollMs, useLightMode } from "../../lib/lightMode";
 import type { CommunityDetail } from "../../lib/types";
 
 const EVERY_MS = 20_000;
@@ -21,6 +22,7 @@ interface Community {
  */
 export function useCommunity(id: number | null): Community {
   const [state, setState] = useState<{ detail: CommunityDetail | null; error: AppError | null }>({ detail: null, error: null });
+  const [lightMode] = useLightMode();
   const kick = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -48,14 +50,14 @@ export function useCommunity(id: number | null): Community {
     };
     kick.current = load;
     load();
-    const timer = window.setInterval(load, EVERY_MS);
+    const timer = window.setInterval(load, pollMs(EVERY_MS));
     document.addEventListener("visibilitychange", load);
     return () => {
       alive = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [id]);
+  }, [id, lightMode]);
 
   const refresh = useCallback(() => kick.current(), []);
   const markRead = useCallback((channelId: number) => {

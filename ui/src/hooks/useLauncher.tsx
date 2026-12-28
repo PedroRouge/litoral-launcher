@@ -15,6 +15,7 @@ import { cache } from "../lib/cache";
 import { codeText } from "../lib/errorText";
 import { skinImage } from "../lib/skinImage";
 import { tx, useLanguage } from "../lib/language";
+import { pollMs, useLightMode } from "../lib/lightMode";
 import { useInstallQueue } from "./useInstallQueue";
 import type { InstallJob } from "./useInstallQueue";
 import type {
@@ -181,6 +182,7 @@ const toastText = (text: string): string => {
 };
 
 export function LauncherProvider({ children }: { children: ReactNode }) {
+  const [lightMode] = useLightMode();
   const [view, setView] = useState<View>("news");
   const [instances, setInstances] = useState<Instance[]>([]);
   const [loading, setLoading] = useState(true);
@@ -708,10 +710,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       );
     };
     check();
-    const timer = window.setInterval(check, 20_000);
+    const timer = window.setInterval(check, pollMs(20_000));
     document.addEventListener("visibilitychange", check);
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", check); };
-  }, [litoral, flash, unreadTick, halted]);
+  }, [litoral, flash, unreadTick, halted, lightMode]);
 
   /** Decoded before it is shown, and kept for the next start. */
   const keepSkin = useCallback((skin: string | null) => {
@@ -774,10 +776,10 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     let alive = true;
     const pull = () => ipc.friendsList().then((f) => alive && setFriends(f), () => undefined);
     const pullIfVisible = () => !document.hidden && void pull();
-    const ping = () => ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
+    const ping = () => document.hidden ? Promise.resolve() : ipc.friendsPresence("online", playingName ? `Jugando ${playingName}`.slice(0, 40) : null).catch(() => undefined);
     ping().then(pull);
-    const a = window.setInterval(pullIfVisible, 60_000);
-    const b = window.setInterval(ping, 120_000);
+    const a = window.setInterval(pullIfVisible, pollMs(60_000));
+    const b = window.setInterval(ping, pollMs(120_000));
     const onFocus = () => document.visibilityState === "visible" && pull();
     document.addEventListener("visibilitychange", onFocus);
     return () => {
@@ -786,7 +788,7 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
       window.clearInterval(b);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [litoral, playingName, halted]);
+  }, [litoral, playingName, halted, lightMode]);
 
   const gameBusy = useCallback(
     (id: string) => launch.phase !== "idle" && launch.instanceId === id,

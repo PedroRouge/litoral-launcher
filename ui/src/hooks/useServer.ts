@@ -1,6 +1,7 @@
 ﻿import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ipc, prefs } from "../lib/ipc";
 import { DEFAULT_LITORAL_SERVER } from "../lib/litoral";
+import { pollMs, useLightMode } from "../lib/lightMode";
 import { readNews, serverStore, writeNews } from "../lib/server";
 import type { ServerStatus, StoredNews } from "../lib/server";
 
@@ -45,13 +46,14 @@ export function useNews() {
 
 /** The public status, for when nobody is signed in; signed in, it also arrives with every inbox check. */
 export function usePublicStatus() {
+  const [lightMode] = useLightMode();
   useEffect(() => {
     const pull = () => {
       if (document.hidden) return;
       ipc.litoralPublic(address(), "status").then((s) => serverStore.status(s as ServerStatus), () => undefined);
     };
     pull();
-    const timer = window.setInterval(pull, 5 * 60_000);
+    const timer = window.setInterval(pull, pollMs(5 * 60_000));
     return () => window.clearInterval(timer);
-  }, []);
+  }, [lightMode]);
 }

@@ -3,6 +3,7 @@ import { formatClock, formatDecimal, formatGb } from "../../lib/format";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { PlayerAction, ServerInfo, ServerStats } from "../../lib/types";
+import { usePolling } from "../../lib/lightMode";
 import { Button } from "../glass/Glass";
 
 const REFRESH_MS = 5000;
@@ -51,9 +52,8 @@ export function ServerPanel({ s }: { s: ServerInfo }) {
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
   }, [load]);
+  usePolling(() => void load(), REFRESH_MS);
 
   const act = async (action: PlayerAction, name: string) => {
     setBusy(true);

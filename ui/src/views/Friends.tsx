@@ -10,6 +10,7 @@ import { findSkin } from "../lib/friendSkin";
 import { ipc, toAppError } from "../lib/ipc";
 import { activityText } from "../lib/activity";
 import { tx, useLanguage } from "../lib/language";
+import { usePolling } from "../lib/lightMode";
 import type { Friend, GameInvite } from "../lib/types";
 
 type Note = { tone: "ok" | "err"; text: string } | null;
@@ -111,11 +112,10 @@ export function FriendsView() {
   useEffect(() => {
     if (!litoral) return;
     let alive = true;
-    const load = () => document.hidden || void ipc.gameInvites().then((list) => alive && setInvites(list), () => undefined);
-    load();
-    const timer = window.setInterval(load, 15000);
-    return () => { alive = false; window.clearInterval(timer); };
+    if (!document.hidden) void ipc.gameInvites().then((list) => alive && setInvites(list), () => undefined);
+    return () => { alive = false; };
   }, [litoral]);
+  usePolling(() => { void ipc.gameInvites().then(setInvites, () => undefined); }, 15_000, !!litoral);
 
   /** What happened with the tunnel; shown under the port field so nothing jumps. */
   const [shareNote, setShareNote] = useState<Note>(null);
