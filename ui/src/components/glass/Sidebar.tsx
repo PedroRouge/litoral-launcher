@@ -287,7 +287,7 @@ export function Sidebar() {
         <img src="/mark.svg" alt="" width={64} height={72} />
       </div>
 
-      <nav aria-label="Main" className="nav">
+      <nav aria-label={tx(language, "Main", "Principal")} className="nav">
         {NAV.map(({ id, label, Icon }) => (
           <button
             key={id}

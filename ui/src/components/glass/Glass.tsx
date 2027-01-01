@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { tx, useLanguage } from "../../lib/language";
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from "react";
 
 /** Roving-tabindex arrow navigation shared by every radio-style group. */
@@ -41,6 +42,7 @@ function RadioGroup<T extends string>({
   style?: CSSProperties;
 }) {
   // One tab stop per group: the checked option, or the first enabled one when nothing is checked.
+  const { language } = useLanguage();
   const stop = options.find((o) => o.value === value && !o.soon) ?? options.find((o) => !o.soon);
   return (
     <div className={className} role="radiogroup" aria-label={label} onKeyDown={radioKeys} style={style}>
@@ -58,7 +60,7 @@ function RadioGroup<T extends string>({
         >
           <span className="opt-label">{o.label}</span>
           {o.tag && <span className="opt-tag">{o.tag}</span>}
-          {o.soon && <span className="soon">Soon</span>}
+          {o.soon && <span className="soon">{tx(language, "Soon", "Pronto")}</span>}
         </button>
       ))}
     </div>
@@ -111,6 +113,7 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 export function Button({ variant = "glass", className = "", soon, children, onClick, ...rest }: BtnProps) {
+  const { language } = useLanguage();
   return (
     <button
       type="button"
@@ -120,7 +123,7 @@ export function Button({ variant = "glass", className = "", soon, children, onCl
       onClick={soon ? undefined : onClick}
     >
       {children}
-      {soon && <span className="soon">Soon</span>}
+      {soon && <span className="soon">{tx(language, "Soon", "Pronto")}</span>}
     </button>
   );
 }

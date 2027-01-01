@@ -121,6 +121,10 @@ interface LauncherCtx {
   toast: Toast | null;
   /** Surfaces a message in the global toast (errors stay longer and are announced). */
   notify: (text: string, tone?: Toast["tone"]) => void;
+  /** Closes the toast now. */
+  dismissToast: () => void;
+  /** Pauses (true) or restarts (false) the toast's auto-close, so it stays while the pointer or focus is on it. */
+  holdToast: (held: boolean) => void;
   /** Re-reads the instance list (mod counts, new instances from packs). */
   refreshInstances: () => Promise<Instance[]>;
   /** True while the game for this instance is starting or running (mods are locked). */
@@ -237,11 +241,24 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   const useLitoralRef = useRef(useLitoral);
   useLitoralRef.current = useLitoral;
 
+  const toastTone = useRef<Toast["tone"]>("ok");
+  const armToast = useCallback(() => {
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), toastTone.current === "err" ? 8000 : 3200);
+  }, []);
   const flash = useCallback((text: string, tone: Toast["tone"] = "ok") => {
     setToast({ text, tone });
+    toastTone.current = tone;
+    armToast();
+  }, [armToast]);
+  const dismissToast = useCallback(() => {
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), tone === "err" ? 8000 : 3200);
+    setToast(null);
   }, []);
+  const holdToast = useCallback((held: boolean) => {
+    if (held) window.clearTimeout(toastTimer.current);
+    else armToast();
+  }, [armToast]);
   const flashErr = useCallback((e: unknown) => flash(msg(e), "err"), [flash]);
 
   /* boot (and retry) */
@@ -805,12 +822,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
     () => ({
       view, setView, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam,
       createInstance, updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs,
-      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash,
+      settings, updateSettings, accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, notify: flash, dismissToast, holdToast,
       refreshInstances, gameBusy, cfConnected, setCfConnected, install, resetInstall, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures, pending, setPending, addPending,
     }),
     [view, instances, loading, error, reload, selectedId, selected, select, totalRamMb, setRam, createInstance,
       updateInstance, deleteInstance, launch, launchError, clearRustError, play, kill, logs, clearLogs, settings, updateSettings,
-      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, refreshInstances, gameBusy, cfConnected, install, resetInstall,
+      accounts, setAccount, addAccount, litoral, litoralSkin, chatUnread, unreadBy, refreshUnread, communities, communityInvites, inboxError, chatPeer, openChat, refreshSkin, friends, refreshFriends, useLitoral, chooseLitoral, signInLitoral, signOutLitoral, toast, flash, dismissToast, holdToast, refreshInstances, gameBusy, cfConnected, install, resetInstall,
       pending, setPending, addPending, job, queued, removeQueued, paused, togglePause, cancelJob, runInstall, failures, setFailures],
   );
 

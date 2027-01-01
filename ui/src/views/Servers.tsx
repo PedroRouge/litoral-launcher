@@ -194,7 +194,7 @@ function CreateServerDialog({ onClose, onCreated }: { onClose: () => void; onCre
         </Field>}
         {!source && (
           <Field label="Minecraft">
-            <select className="input" value={version} onChange={(e) => { setMcVersion(e.target.value); setExperimental(false); }} disabled={busy || offered.length === 0} aria-label="Minecraft version">
+            <select className="input" value={version} onChange={(e) => { setMcVersion(e.target.value); setExperimental(false); }} disabled={busy || offered.length === 0} aria-label={t("Minecraft version", "Versión de Minecraft")}>
               {plugin && versions.status === "loading" && <option value="">{t("Loading…", "Cargando…")}</option>}
               {offered.map((v) => <option key={v} value={v}>{v}</option>)}
             </select>

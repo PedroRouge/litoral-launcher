@@ -11,7 +11,10 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "mcl.language.v1";
 
-function initialLanguage(): Language {
+/** The `lang` attribute for a UI language. */
+export const htmlLang = (language: Language): string => (language === "es" ? "es-AR" : "en");
+
+export function initialLanguage(): Language {
   try {
     return window.localStorage.getItem(STORAGE_KEY) === "es" ? "es" : "en";
   } catch {
@@ -21,7 +24,7 @@ function initialLanguage(): Language {
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setValue] = useState<Language>(initialLanguage);
-  useEffect(() => { document.documentElement.lang = language === "es" ? "es-AR" : "en"; }, [language]);
+  useEffect(() => { document.documentElement.lang = htmlLang(language); }, [language]);
   const setLanguage = (next: Language) => {
     setValue(next);
     try {

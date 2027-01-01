@@ -73,8 +73,9 @@ function ProjectCard({ p, i, onOpen }: { p: AnyProject; i: number; onOpen: () =>
 }
 
 function Skeleton() {
+  const { language } = useLanguage();
   return (
-    <div className="pgrid" aria-busy="true" aria-label="Loading results">
+    <div className="pgrid" aria-busy="true" aria-label={tx(language, "Loading results", "Cargando resultados")}>
       {Array.from({ length: 6 }, (_, n) => (
         <div key={n} className="pcard skel" aria-hidden="true">
           <span className="plogo skel-block" style={{ width: 48, height: 48 }} />
@@ -205,7 +206,7 @@ export function ModsView() {
             </label>
             <label className="cf-filter cf-filter-sort">
               <span>{t("Sort by", "Ordenar por")}</span>
-              <select className="input" value={sort} aria-label="Sort by" onChange={(e) => setSort(e.target.value as CfSort)}>
+              <select className="input" value={sort} aria-label={t("Sort by", "Ordenar por")} onChange={(e) => setSort(e.target.value as CfSort)}>
                 {SORTS.map((s) => <option key={s.value} value={s.value}>{t(s.label, s.es)}</option>)}
               </select>
             </label>
@@ -217,11 +218,11 @@ export function ModsView() {
                 <select
                   className="input"
                   value={selected?.id ?? ""}
-                  aria-label="Target instance"
+                  aria-label={t("Target instance", "Instancia de destino")}
                   disabled={instances.length === 0}
                   onChange={(e) => onTarget(e.target.value)}
                 >
-                  {instances.length === 0 && <option value="">No instances</option>}
+                  {instances.length === 0 && <option value="">{t("No instances", "Sin instancias")}</option>}
                   {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
                 </select>
               </label>
@@ -231,7 +232,7 @@ export function ModsView() {
               <select
                 className="input"
                 value={version}
-                aria-label="Minecraft version"
+                aria-label={t("Minecraft version", "Versión de Minecraft")}
                 onChange={(e) => (isMods ? setModVersion(e.target.value) : setPackVersion(e.target.value))}
               >
                 <option value="">{t("Any version", "Cualquier versión")}</option>
@@ -241,7 +242,7 @@ export function ModsView() {
             {usesLoader && (
               <label className="cf-filter">
                 <span>{t("Loader", "Loader")}</span>
-                <select className="input" value={modLoader} aria-label="Loader" onChange={(e) => setModLoader(e.target.value as typeof modLoader)}>
+                <select className="input" value={modLoader} aria-label={t("Loader", "Loader")} onChange={(e) => setModLoader(e.target.value as typeof modLoader)}>
                   <option value="">{t("Any loader", "Cualquier loader")}</option>
                   {LOADERS.map((l) => <option key={l} value={l}>{LOADER_LABEL[l]}</option>)}
                 </select>
