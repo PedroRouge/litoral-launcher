@@ -427,6 +427,8 @@ pub struct WorldBackup {
     /// Unix seconds.
     pub created: u64,
     pub size: u64,
+    /// Some files were open in the game and are not in the copy.
+    pub partial: bool,
 }
 
 /// Progress of the first-run Java download.

@@ -89,12 +89,17 @@ fn folder(core: &LauncherCore, kind: TargetKind, id: &str) -> Result<PathBuf> {
 
 /// The last `MAX_READ` bytes of a file; empty when it cannot be read.
 fn tail(path: &Path) -> String {
+    tail_bytes(path, MAX_READ)
+}
+
+/// The last `max` bytes of a file, read with a seek (a huge log is never loaded whole); empty when it cannot be read.
+pub(crate) fn tail_bytes(path: &Path, max: u64) -> String {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut f = fs::File::open(path)?;
         let len = f.metadata()?.len();
-        f.seek(SeekFrom::Start(len.saturating_sub(MAX_READ)))?;
+        f.seek(SeekFrom::Start(len.saturating_sub(max)))?;
         let mut out = Vec::new();
-        f.take(MAX_READ).read_to_end(&mut out)?;
+        f.take(max).read_to_end(&mut out)?;
         Ok(out)
     };
     String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()

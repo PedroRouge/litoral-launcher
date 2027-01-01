@@ -116,7 +116,7 @@ fn is_loopback(host: &str) -> bool {
 
 /// Re-checks an API root before anything (above all the password) is sent to it: it may come from
 /// an account file written by an older version, or from a redirect.
-fn ensure_secure_root(api_root: &str) -> Result<()> {
+pub(crate) fn ensure_secure_root(api_root: &str) -> Result<()> {
     normalize_input(api_root).map(|_| ())
 }
 
@@ -438,7 +438,9 @@ impl AccountStore {
 
     pub async fn load(&self) -> Result<Option<Account>> {
         match tokio::fs::read(&self.path).await {
-            Ok(b) => Ok(serde_json::from_slice(&b).ok()),
+            // An account whose server address would send the token in clear is not used (file from an old
+            // version or edited by hand); the file stays untouched.
+            Ok(b) => Ok(serde_json::from_slice::<Account>(&b).ok().filter(|a| ensure_secure_root(&a.api_root).is_ok())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -448,14 +450,15 @@ impl AccountStore {
         if let Some(dir) = self.path.parent() {
             tokio::fs::create_dir_all(dir).await?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        tokio::fs::write(&tmp, serde_json::to_vec_pretty(account)?).await?;
+        // One save at a time (a token refresh and a login can overlap); each uses its own temporary file.
+        static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = SAVING.lock().await;
+        crate::util::write_atomic(&self.path, &serde_json::to_vec_pretty(account)?).await?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).await?;
+            tokio::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600)).await?;
         }
-        tokio::fs::rename(&tmp, &self.path).await?;
         Ok(())
     }
 

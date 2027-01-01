@@ -60,22 +60,37 @@ pub fn parse_major(output: &str) -> Option<u32> {
     }
 }
 
-async fn probe(path: PathBuf) -> Option<JavaInstall> {
+/// What asking one `java` answered. `Transient` (timeout, could not start: antivirus scanning, slow disk)
+/// says nothing about the file, so it is never remembered.
+#[derive(Debug, Clone)]
+enum Probe {
+    Found(JavaInstall),
+    NotJava,
+    Transient,
+}
+
+/// A slow machine (Atom, 2 GB, spinning disk) can take a while to start a JVM for the first time.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+async fn probe(path: PathBuf) -> Probe {
     let mut cmd = tokio::process::Command::new(&path);
     cmd.arg("-version")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     no_window(&mut cmd);
-    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
+    let out = match tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(_)) | Err(_) => return Probe::Transient,
+    };
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
-    parse_major(&text).map(|major| JavaInstall { path, major })
+    match parse_major(&text) {
+        Some(major) => Probe::Found(JavaInstall { path, major }),
+        None => Probe::NotJava,
+    }
 }
 
 /// How many `java -version` run at once while looking for installed Javas. Each JVM takes tens of MB
@@ -97,11 +112,11 @@ fn probe_key(path: &Path) -> Option<ProbeKey> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// [`probe`] with the session cache: a path already asked (and unchanged) is not run again.
+/// [`probe`] with the session cache: a path already answered (and unchanged) is not run again.
 async fn probe_cached<F, Fut>(cache: &ProbeCache, path: PathBuf, prober: F) -> Option<JavaInstall>
 where
     F: FnOnce(PathBuf) -> Fut,
-    Fut: Future<Output = Option<JavaInstall>>,
+    Fut: Future<Output = Probe>,
 {
     let name = path.to_string_lossy().to_lowercase();
     let key = probe_key(&path);
@@ -112,22 +127,35 @@ where
         }
     }
     let found = prober(path).await;
-    if let (Some(key), Ok(mut c)) = (key, cache.lock()) {
-        if let Some(j) = &found {
-            c.insert(name, (key, Some(j.major)));
-        } else {
-            // A file that is not a working JVM is not run again either, until it changes.
-            c.insert(name, (key, None));
+    match found {
+        Probe::Found(j) => {
+            if let (Some(key), Ok(mut c)) = (key, cache.lock()) {
+                c.insert(name, (key, Some(j.major)));
+            }
+            Some(j)
         }
+        Probe::NotJava => {
+            // A file that answered but is not a working JVM is not run again, until it changes.
+            if let (Some(key), Ok(mut c)) = (key, cache.lock()) {
+                c.insert(name, (key, None));
+            }
+            None
+        }
+        // Timeout or could not start: ask again next time.
+        Probe::Transient => None,
     }
-    found
+}
+
+/// Asks one `java` (cached for the session) without looking for the others.
+pub async fn probe_one(path: &Path) -> Option<JavaInstall> {
+    probe_cached(probe_cache(), path.to_path_buf(), probe).await
 }
 
 /// Probes every candidate, at most `limit` at a time, keeping the order of the candidates.
 async fn probe_all<F, Fut>(cache: &ProbeCache, candidates: Vec<PathBuf>, limit: usize, prober: F) -> Vec<JavaInstall>
 where
     F: Fn(PathBuf) -> Fut + Copy,
-    Fut: Future<Output = Option<JavaInstall>>,
+    Fut: Future<Output = Probe>,
 {
     use futures::StreamExt;
     futures::stream::iter(candidates)
@@ -468,9 +496,10 @@ async fn install_runtime(
     tokio::fs::write(home.join(COMPLETE_MARKER), b"ok").await?;
     let java = java_in_home(&home)
         .ok_or_else(|| Error::Java(format!("java binary missing after installing {component}")))?;
-    probe(java.clone())
-        .await
-        .ok_or_else(|| Error::Java(format!("installed runtime does not run: {}", java.display())))
+    match probe(java.clone()).await {
+        Probe::Found(j) => Ok(j),
+        _ => Err(Error::Java(format!("installed runtime does not run: {}", java.display()))),
+    }
 }
 
 #[cfg(test)]
@@ -485,7 +514,7 @@ mod tests {
         assert_eq!(parse_major("garbage"), None);
     }
 
-    fn counting_prober(running: &'static std::sync::atomic::AtomicUsize, peak: &'static std::sync::atomic::AtomicUsize, calls: &'static std::sync::atomic::AtomicUsize) -> impl Fn(PathBuf) -> std::pin::Pin<Box<dyn Future<Output = Option<JavaInstall>> + Send>> + Copy {
+    fn counting_prober(running: &'static std::sync::atomic::AtomicUsize, peak: &'static std::sync::atomic::AtomicUsize, calls: &'static std::sync::atomic::AtomicUsize) -> impl Fn(PathBuf) -> std::pin::Pin<Box<dyn Future<Output = Probe> + Send>> + Copy {
         use std::sync::atomic::Ordering::SeqCst;
         move |path: PathBuf| {
             Box::pin(async move {
@@ -494,7 +523,7 @@ mod tests {
                 peak.fetch_max(now, SeqCst);
                 tokio::time::sleep(Duration::from_millis(30)).await;
                 running.fetch_sub(1, SeqCst);
-                Some(JavaInstall { path, major: 17 })
+                Probe::Found(JavaInstall { path, major: 17 })
             })
         }
     }
@@ -532,6 +561,26 @@ mod tests {
         std::fs::write(&files[3], "jvm-3-updated-with-more-bytes").unwrap();
         probe_all(&cache, files.clone(), PROBE_CONCURRENCY, prober).await;
         assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), 9);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn transient_failures_are_not_remembered_but_not_java_is() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let dir = crate::util::scratch("probe-transient");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("java.exe");
+        std::fs::write(&f, "x").unwrap();
+        let cache = ProbeCache::default();
+        let transient = |_p: PathBuf| async { CALLS.fetch_add(1, SeqCst); Probe::Transient };
+        assert!(probe_cached(&cache, f.clone(), transient).await.is_none());
+        assert!(probe_cached(&cache, f.clone(), transient).await.is_none());
+        assert_eq!(CALLS.load(SeqCst), 2, "a timeout is asked again");
+        let not_java = |_p: PathBuf| async { CALLS.fetch_add(1, SeqCst); Probe::NotJava };
+        assert!(probe_cached(&cache, f.clone(), not_java).await.is_none());
+        assert!(probe_cached(&cache, f.clone(), not_java).await.is_none());
+        assert_eq!(CALLS.load(SeqCst), 3, "a definitive no is remembered");
         let _ = std::fs::remove_dir_all(dir);
     }
 
