@@ -62,8 +62,8 @@ impl Health {
 
     /// `(warnings in the last ten minutes, how far behind the latest one was)`.
     pub fn lag(&self, now: u64) -> (usize, Option<u64>) {
-        let recent = self.lag.iter().filter(|(t, _)| now.saturating_sub(*t) < LAG_WINDOW_MS);
-        (recent.clone().count(), recent.last().map(|(_, ms)| *ms))
+        let mut recent = self.lag.iter().filter(|(t, _)| now.saturating_sub(*t) < LAG_WINDOW_MS);
+        (recent.clone().count(), recent.next_back().map(|(_, ms)| *ms))
     }
 
     /// Average milliseconds per tick from the last `tick query`.

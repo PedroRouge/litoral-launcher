@@ -132,7 +132,7 @@ fn parse_version(v: &Value) -> Option<MrVersion> {
 }
 
 /// Newest release first, then beta, alpha (the API already sorts by date).
-fn best<'a>(list: &'a [Value]) -> Option<&'a Value> {
+fn best(list: &[Value]) -> Option<&Value> {
     ["release", "beta", "alpha"].iter().find_map(|t| list.iter().find(|v| v["version_type"].as_str().unwrap_or("release") == *t))
 }
 

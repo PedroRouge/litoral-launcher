@@ -72,7 +72,7 @@ impl LauncherCore {
             .map(|m| SharedMod { source: "curseforge".into(), kind: kind_of_folder(&m.folder).into(), id: m.project_id.to_string(), file: m.file_id.to_string(), name: m.project_name.clone() })
             .chain(mr.iter().map(|m| SharedMod { source: "modrinth".into(), kind: kind_of_folder(&m.folder).into(), id: m.project_id.clone(), file: m.version_id.clone(), name: m.name.clone() }))
             .collect();
-        mods.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        mods.sort_by_cached_key(|a| a.name.to_lowercase());
         let tracked_jars = cf.iter().chain(std::iter::empty()).filter(|m| m.folder == "mods").count() + mr.iter().filter(|m| m.folder == "mods").count();
         let untracked = (inst.mod_count as usize).saturating_sub(tracked_jars) as u32;
         Ok(RecipeBuild {

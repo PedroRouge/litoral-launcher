@@ -129,7 +129,7 @@ pub fn build_flags(ram_mb: u32, java_major: u32, preset: JvmPreset, custom: &[St
         JvmPreset::Aikar => flags.extend(aikar(ram_mb)),
         JvmPreset::Zgc if java_major >= 21 => flags.extend(zgc(java_major)),
         JvmPreset::Zgc => flags.extend(aikar(ram_mb)),
-        JvmPreset::Low => flags.extend(low(&custom)),
+        JvmPreset::Low => flags.extend(low(custom)),
         JvmPreset::None => {}
     }
 
