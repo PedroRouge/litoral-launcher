@@ -1046,6 +1046,18 @@ pub async fn kill(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Stops the game and waits (at most `limit`) until its process is gone. `kill` only hands the order to the
+/// supervisor; a caller that then exits the launcher would leave a `javaw` alive with nobody to close it.
+pub async fn kill_and_wait(app: &AppHandle, limit: Duration) {
+    let game = lock(&app.state::<AppState>().game).clone();
+    let _ = kill(app).await;
+    if let Some(game) = game {
+        if tokio::time::timeout(limit, game.wait()).await.is_err() {
+            tracing::warn!("the game did not exit within {limit:?}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // CurseForge (Fase 5)
 // ---------------------------------------------------------------------------
@@ -1441,6 +1453,7 @@ fn modpack_result(r: launcher_core::ModpackInstallResult) -> ModpackInstallResul
         total: r.total,
         blocked_files: r.blocked_files.into_iter().map(cf_blocked).collect(),
         failed_files: r.failed_files.into_iter().map(cf_failed).collect(),
+        dropped_jvm_args: Vec::new(),
     }
 }
 
@@ -1475,6 +1488,7 @@ pub async fn import_mrpack(app: &AppHandle, path: String, name: Option<String>) 
             instance: to_model(&r.instance),
             blocked_files: vec![],
             failed_files: vec![],
+            dropped_jvm_args: r.dropped_jvm_args,
         });
     }
     let r = with_install_progress(app, None, true, |c, tx| async move {

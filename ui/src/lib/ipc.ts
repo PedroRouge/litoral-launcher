@@ -781,7 +781,6 @@ const mockBackend = {
     const ext = extensions?.[0];
     return ext ? `C:\\Users\\Player\\Downloads\\example.${ext}` : "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe";
   },
-  saveAs: async (defaultName: string): Promise<string | null> => `C:\\Users\\Player\\Downloads\\${defaultName}`,
   serverList: async (): Promise<ServerInfo[]> => {
     saveMockServers();
     return structuredClone(mockServers);
@@ -926,7 +925,7 @@ const mockBackend = {
     return "preview.example.net:12345";
   },
   serverUnshare: async (): Promise<void> => undefined,
-  exportInstance: async (_id: string, dest: string, _w: boolean, _p: boolean): Promise<ExportSummary> => ({ path: dest, files: 0, bytes: 0 }),
+  exportInstance: async (_id: string, suggestedName: string, _w: boolean, _p: boolean): Promise<ExportSummary | null> => ({ path: `C:\\Users\\Player\\Downloads\\${suggestedName}`, files: 0, bytes: 0 }),
   perfRecommend: async (id: string): Promise<PerfRec[]> => {
     const mods = mockInstances.find((i) => i.id === id)?.modCount ?? 0;
     const base = mods === 0 ? 3072 : mods < 50 ? 4096 : mods < 150 ? 6144 : 8192;
@@ -1099,7 +1098,7 @@ const mockBackend = {
     await sleep(600);
     const inst = { ...mockInstances[0]!, id: `mr-${Date.now()}`, name: name || "Modrinth pack" };
     mockInstances = [...mockInstances, inst];
-    return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [] };
+    return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [], droppedJvmArgs: name === "dropped-demo" ? ["-javaagent:mods/x.jar", "-XX:OnError=calc.exe"] : [] };
   },
   mrListInstalled: async (_instanceId: string, _check: boolean): Promise<MrInstalledMod[]> => mockUpdates.mrList(),
   mrRemove: mockUpdates.mrRemove,
@@ -1291,19 +1290,15 @@ const real = {
     });
     return typeof r === "string" ? r : null;
   },
-  saveAs: async (defaultName: string): Promise<string | null> => {
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const r = await save({ defaultPath: defaultName, filters: [{ name: "Litoral instance", extensions: ["litoralpack"] }] });
-    return typeof r === "string" ? r : null;
-  },
   diagnose: (kind: TargetKind, id: string, lines: string[]) => tauriInvoke<CrashReport>("diagnose", { kind, id, lines }),
   /** The save dialog opens in Rust; null when the player cancels. */
   diagExport: (kind: TargetKind, id: string, lines: string[], names: string[], defaultName: string) =>
     tauriInvoke<number | null>("diag_export", { kind, id, lines, names, defaultName }),
   ramAdvice: (kind: TargetKind, id: string) => tauriInvoke<RamAdvice>("ram_advice", { kind, id }),
   serverSetRam: (id: string, ramMb: number) => tauriInvoke<void>("server_set_ram", { id, ramMb }),
-  exportInstance: (instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
-    tauriInvoke<ExportSummary>("export_instance", { instanceId, dest, includeWorlds, includePersonal }),
+  /** The save dialog opens in Rust (the page only suggests a file name); null when the player cancels. */
+  exportInstance: (instanceId: string, suggestedName: string, includeWorlds: boolean, includePersonal: boolean) =>
+    tauriInvoke<ExportSummary | null>("export_instance", { instanceId, suggestedName, includeWorlds, includePersonal }),
   perfRecommend: (id: string) => tauriInvoke<PerfRec[]>("perf_recommend", { id }),
   perfApply: (id: string, profile: PerfProfile | null) => tauriInvoke<Instance>("perf_apply", { id, profile }),
   backupWorlds: (id: string) => tauriInvoke<string[]>("backup_worlds", { id }),
@@ -1549,9 +1544,8 @@ export const ipc = {
   pick: wrap((kind: "folder" | "file", current: string, extensions?: string[]) =>
     backend().pick(kind, current, extensions)),
   /** Native "save as" dialog for a .litoralpack; null when cancelled. */
-  saveAs: wrap((defaultName: string) => backend().saveAs(defaultName)),
-  exportInstance: wrap((instanceId: string, dest: string, includeWorlds: boolean, includePersonal: boolean) =>
-    backend().exportInstance(instanceId, dest, includeWorlds, includePersonal)),
+  exportInstance: wrap((instanceId: string, suggestedName: string, includeWorlds: boolean, includePersonal: boolean) =>
+    backend().exportInstance(instanceId, suggestedName, includeWorlds, includePersonal)),
   perfRecommend: wrap((id: string) => backend().perfRecommend(id)),
   perfApply: wrap((id: string, profile: PerfProfile | null) => backend().perfApply(id, profile)),
   backupWorlds: wrap((id: string) => backend().backupWorlds(id)),

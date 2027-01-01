@@ -26,6 +26,9 @@ pub struct WorldBackup {
     pub reason: String,
     pub created: u64,
     pub size: u64,
+    /// Some files could not be read while copying (open in the game): the copy is incomplete.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 fn now_ms() -> u64 {
@@ -106,11 +109,14 @@ impl Store {
             id += 1;
         }
         let zip_path = d.join(format!("{id}.zip"));
-        if let Err(e) = zip_world(&src, world, &zip_path, self.strict) {
-            let _ = fs::remove_file(zip_path.with_extension("part"));
-            return Err(e);
-        }
-        let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len() };
+        let skipped = match zip_world(&src, world, &zip_path, self.strict) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = fs::remove_file(zip_path.with_extension("part"));
+                return Err(e);
+            }
+        };
+        let b = WorldBackup { id: id.to_string(), world: world.to_string(), reason: reason.to_string(), created: id / 1000, size: fs::metadata(&zip_path)?.len(), partial: skipped > 0 };
         fs::write(d.join(format!("{id}.json")), serde_json::to_vec(&b).unwrap_or_default())?;
         self.prune(world);
         Ok(b)
@@ -268,13 +274,17 @@ fn dir_size(root: &Path) -> u64 {
     total
 }
 
-fn zip_world(src: &Path, world: &str, dest: &Path, strict: bool) -> Result<()> {
+/// Zips a world. Returns how many files could not be read and were left out (only when not `strict`):
+/// a file is read BEFORE its entry is started, so an unreadable one never leaves an empty entry that a
+/// restore would write over the real file.
+fn zip_world(src: &Path, world: &str, dest: &Path, strict: bool) -> Result<usize> {
     let part = dest.with_extension("part");
     let f = fs::File::create(&part)?;
     let mut z = zip::ZipWriter::new(f);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut stack = vec![(src.to_path_buf(), world.to_string())];
     let mut buf = Vec::new();
+    let mut skipped = 0usize;
     while let Some((d, rel)) = stack.pop() {
         for e in fs::read_dir(&d)?.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
@@ -287,20 +297,23 @@ fn zip_world(src: &Path, world: &str, dest: &Path, strict: bool) -> Result<()> {
             if meta.is_dir() {
                 stack.push((p, r));
             } else {
-                z.start_file(&r, opts).map_err(|e| Error::Invalid(e.to_string()))?;
                 buf.clear();
-                // A world open in the game can change while we read; a failed read just skips that file.
+                // A world open in the game can change while we read; a failed read leaves that file out.
                 match fs::File::open(&p).and_then(|mut f| f.read_to_end(&mut buf)) {
-                    Ok(_) => z.write_all(&buf)?,
+                    Ok(_) => {
+                        z.start_file(&r, opts).map_err(|e| Error::Invalid(e.to_string()))?;
+                        z.write_all(&buf)?;
+                    }
                     Err(e) if strict => return Err(e.into()),
-                    Err(_) => {}
+                    Err(_) if name == "level.dat" => return Err(Error::Invalid("the world's level.dat could not be read".into())),
+                    Err(_) => skipped += 1,
                 }
             }
         }
     }
     z.finish().map_err(|e| Error::Invalid(e.to_string()))?;
     fs::rename(&part, dest)?;
-    Ok(())
+    Ok(skipped)
 }
 
 fn valid_id(id: &str) -> Result<()> {
@@ -480,6 +493,48 @@ mod tests {
         assert!(restore_backup(&paths, "inst1", &b.id).unwrap_err().to_string().contains("unsafe entry type"));
         let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
         assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Holds `path` so that reading it fails (exclusive share on Windows, no permissions elsewhere).
+    fn lock_file(path: &Path) -> Option<fs::File> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(path).ok()
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0)).ok()?;
+            // Running as root reads it anyway: then there is nothing to test.
+            if fs::read(path).is_ok() {
+                return None;
+            }
+            fs::File::open("/dev/null").ok()
+        }
+    }
+
+    #[test]
+    fn an_unreadable_file_is_left_out_and_the_copy_is_marked_partial() {
+        let (root, paths) = setup();
+        let w = paths.game_dir("inst1").unwrap().join("saves").join("Mi mundo");
+        let full = backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        assert!(!full.partial);
+        let held = match lock_file(&w.join("region/r.0.0.mca")) {
+            Some(h) => h,
+            None => {
+                let _ = fs::remove_dir_all(root);
+                return;
+            }
+        };
+        let b = backup_world(&paths, "inst1", "Mi mundo", "auto").unwrap();
+        assert!(b.partial, "a file was left out");
+        assert!(list_backups(&paths, "inst1").unwrap().iter().any(|x| x.id == b.id && x.partial));
+        let mut z = zip::ZipArchive::new(fs::File::open(Store::instance(&paths, "inst1").unwrap().dir.join(format!("{}.zip", b.id))).unwrap()).unwrap();
+        assert!(z.by_name("Mi mundo/level.dat").is_ok());
+        assert!(z.by_name("Mi mundo/region/r.0.0.mca").is_err(), "no empty entry for the unreadable file");
+        drop(held);
         let _ = fs::remove_dir_all(root);
     }
 }

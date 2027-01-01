@@ -463,7 +463,7 @@ fn raise_seen(seen: &BTreeMap<String, String>, cat: &Catalog) -> BTreeMap<String
     let mut out = seen.clone();
     for c in &cat.clients {
         let Some(mine) = release_numbers(&c.tag) else { continue };
-        let higher = out.get(&c.id).and_then(|top| release_numbers(top)).map_or(true, |top| mine > top);
+        let higher = out.get(&c.id).and_then(|top| release_numbers(top)).is_none_or(|top| mine > top);
         if higher {
             out.insert(c.id.clone(), c.tag.clone());
         }

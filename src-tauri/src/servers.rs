@@ -770,9 +770,44 @@ pub fn kill(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Longest console line the launcher passes on to a server.
+const MAX_COMMAND_LEN: usize = 1024;
+
+/// What the typed line is, after checking it is ONE plain line.
+#[derive(Debug, PartialEq, Eq)]
+enum ConsoleLine {
+    Empty,
+    /// `stop`, `/stop` or `minecraft:stop` (with or without arguments): goes through the button's path.
+    Stop,
+    Other,
+}
+
+/// A line with a line break would reach the server's stdin as several commands (`say hi\nstop`) and slip
+/// past the `stop` that is intercepted; control characters and huge lines are not commands either.
+fn vet_console_line(line: &str) -> Result<ConsoleLine, String> {
+    if line.len() > MAX_COMMAND_LEN {
+        return Err(format!("invalid_command: the line is longer than {MAX_COMMAND_LEN} characters"));
+    }
+    if line.chars().any(|c| c.is_control()) {
+        return Err("invalid_command: the line has line breaks or control characters".into());
+    }
+    let first = line.split_whitespace().next().unwrap_or_default();
+    let name = first.trim_start_matches('/');
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    Ok(match (first.is_empty(), name.eq_ignore_ascii_case("stop")) {
+        (true, _) => ConsoleLine::Empty,
+        (_, true) => ConsoleLine::Stop,
+        _ => ConsoleLine::Other,
+    })
+}
+
 pub fn command(app: &AppHandle, id: &str, line: &str) -> Result<(), String> {
+    let kind = vet_console_line(line)?;
     let h = handle_of(app, id)?;
-    if line.trim().trim_start_matches('/') == "stop" {
+    if kind == ConsoleLine::Empty {
+        return Ok(());
+    }
+    if kind == ConsoleLine::Stop {
         // Same path as the button, so it cannot cut into a copy.
         push_log(app, id, format!("> {}", line.trim()), "info");
         return stop(app, id);
@@ -908,4 +943,26 @@ pub fn active_servers(app: &AppHandle) -> Vec<(String, String)> {
 
 pub async fn set_auto_restart(app: &AppHandle, id: &str, enabled: bool) -> Result<(), String> {
     launcher_core::hosting::set_auto_restart(core(app).paths(), id, enabled).await.map_err(err)
+}
+
+#[cfg(test)]
+mod console_line_tests {
+    use super::*;
+
+    #[test]
+    fn a_console_line_is_one_plain_line() {
+        assert_eq!(vet_console_line("say hola"), Ok(ConsoleLine::Other));
+        assert_eq!(vet_console_line("   "), Ok(ConsoleLine::Empty));
+        for stop in ["stop", "/stop", "  /stop  ", "minecraft:stop", "/minecraft:stop", "STOP", "stop now"] {
+            assert_eq!(vet_console_line(stop), Ok(ConsoleLine::Stop), "{stop}");
+        }
+        assert_eq!(vet_console_line("stopwatch"), Ok(ConsoleLine::Other));
+        // the trick: a second command hidden behind a line break
+        for bad in ["say hi\nstop", "say hi\r\nstop", "say hi\rstop", "say \0hi", "say \u{7}"] {
+            let e = vet_console_line(bad).unwrap_err();
+            assert!(e.starts_with("invalid_command:"), "{bad:?}: {e}");
+        }
+        assert!(vet_console_line(&"a".repeat(MAX_COMMAND_LEN)).is_ok());
+        assert!(vet_console_line(&"a".repeat(MAX_COMMAND_LEN + 1)).is_err());
+    }
 }

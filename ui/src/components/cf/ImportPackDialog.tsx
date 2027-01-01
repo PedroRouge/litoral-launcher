@@ -86,6 +86,14 @@ export function ImportPackDialog({
             <CheckIcon width={16} height={16} />
             <p>{t(`${result.packName} ${result.packVersion} is ready as ${result.instance.name}: ${result.installed} of ${result.total} files installed.`, `${result.packName} ${result.packVersion} está listo como ${result.instance.name}: ${result.installed} de ${result.total} archivos instalados.`)}</p>
           </div>
+          {result.droppedJvmArgs && result.droppedJvmArgs.length > 0 && (
+            <p className="field-hint" role="status">
+              {t(
+                `${result.droppedJvmArgs.length} JVM flags were removed from the pack: ${result.droppedJvmArgs.slice(0, 3).join(" ")}${result.droppedJvmArgs.length > 3 ? " …" : ""}`,
+                `Se quitaron ${result.droppedJvmArgs.length} flags JVM del pack: ${result.droppedJvmArgs.slice(0, 3).join(" ")}${result.droppedJvmArgs.length > 3 ? " …" : ""}`,
+              )}
+            </p>
+          )}
           <Problems failed={result.failedFiles} blocked={result.blockedFiles} />
         </div>
       )}

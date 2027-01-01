@@ -475,7 +475,7 @@ impl LauncherCore {
             bytes_done += size;
             let done = i as u64 + 1;
             // Thousands of small files must not flood the window.
-            if done % 20 == 0 || done == total || *size > 8 * 1_048_576 {
+            if done.is_multiple_of(20) || done == total || *size > 8 * 1_048_576 {
                 if let Some(tx) = &tx {
                     let _ = tx.send(Progress {
                         stage: "import".into(),

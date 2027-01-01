@@ -83,7 +83,8 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
                     servers::stop_all_and_wait(&app, Duration::from_secs(30)).await;
                     let playing = lock(&app.state::<AppState>().running).is_some();
                     if playing {
-                        let _ = bridge::kill(&app).await;
+                        // Exiting right after the order would leave the game's process running with no launcher.
+                        bridge::kill_and_wait(&app, Duration::from_secs(5)).await;
                     }
                     app.exit(0);
                 });

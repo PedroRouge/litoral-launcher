@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::model::{ModUpdate, ModUpdateResult, 
     CfFile, CfKind, CfSearchResult, CfSort, GameLog, GameSettings, Instance, InstancePatch,
@@ -354,25 +355,59 @@ pub fn lan_port(app: AppHandle) -> Option<u16> {
     bridge::lan_port(&app)
 }
 
+/// Only a bare file name is taken from the page as a suggestion: no directories, always `.litoralpack`.
+fn pack_file_name(raw: &str) -> String {
+    let base: String = raw.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')).take(80).collect();
+    let base = base.trim_matches('.');
+    let stem = if base.to_ascii_lowercase().ends_with(".litoralpack") { &base[..base.len() - ".litoralpack".len()] } else { base };
+    let stem = stem.trim_matches('.');
+    format!("{}.litoralpack", if stem.is_empty() { "instance" } else { stem })
+}
+
 /// Exports an instance to one `.litoralpack` file. Worlds and personal data are left out unless asked for.
+/// The destination is chosen in the system save dialog opened here, never a path sent by the page: the page
+/// only suggests a file name. Returns `null` when the player cancels the dialog.
 #[tauri::command]
 pub async fn export_instance(
     app: AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
-    dest: String,
+    suggested_name: String,
     include_worlds: bool,
     include_personal: bool,
-) -> CmdResult<crate::model::ExportSummary> {
+) -> CmdResult<Option<crate::model::ExportSummary>> {
     ensure_stopped(&state, &instance_id)?;
-    let mut dest = dest.trim().to_string();
-    if dest.is_empty() {
-        return Err("Pick where to save the file".into());
+    let name = pack_file_name(&suggested_name);
+    let dialog = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.dialog().file().set_file_name(name).add_filter("Litoral instance", &["litoralpack"]).blocking_save_file())
+        .await
+        .map_err(|e| format!("save_failed: {e}"))?;
+    let Some(path) = picked else { return Ok(None) };
+    let mut dest = path.into_path().map_err(|e| format!("save_failed: {e}"))?.to_string_lossy().into_owned();
+    // The system dialog always gives an absolute path; anything else is not what the player picked.
+    if !std::path::Path::new(&dest).is_absolute() {
+        return Err("save_failed: that location cannot be used".into());
     }
     if !dest.to_ascii_lowercase().ends_with(".litoralpack") {
         dest.push_str(".litoralpack");
     }
-    bridge::export_instance(&app, &instance_id, dest, include_worlds, include_personal).await
+    bridge::export_instance(&app, &instance_id, dest, include_worlds, include_personal).await.map(Some)
+}
+
+#[cfg(test)]
+mod pack_name_tests {
+    use super::pack_file_name;
+
+    #[test]
+    fn the_suggested_name_is_a_bare_litoralpack_name() {
+        assert_eq!(pack_file_name("Mi_mundo.litoralpack"), "Mi_mundo.litoralpack");
+        assert_eq!(pack_file_name("Mi_mundo"), "Mi_mundo.litoralpack");
+        assert_eq!(pack_file_name("..\\..\\evil"), "evil.litoralpack");
+        assert_eq!(pack_file_name("\\\\host\\share\\x.LITORALPACK"), "x.litoralpack");
+        assert_eq!(pack_file_name("C:/x/y/a.b"), "a.b.litoralpack");
+        assert_eq!(pack_file_name(""), "instance.litoralpack");
+        assert_eq!(pack_file_name("..."), "instance.litoralpack");
+    }
 }
 
 #[tauri::command]

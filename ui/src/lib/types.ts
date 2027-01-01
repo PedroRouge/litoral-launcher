@@ -354,6 +354,8 @@ export interface ModpackInstallResult {
   total: number;
   blockedFiles: BlockedFile[];
   failedFiles: FailedFile[];
+  /** JVM flags of an imported .litoralpack that were not applied (they could run code). */
+  droppedJvmArgs?: string[];
 }
 
 /** Instances of other launchers (`import_scan` / `import_preview` / `import_run`). */

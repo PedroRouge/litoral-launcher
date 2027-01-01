@@ -460,18 +460,20 @@ fn spawn_error(e: &std::io::Error, exe: &Path) -> Error {
     }
 }
 
+/// What to start: the program, its arguments, the folder it runs in and the environment variables it is
+/// given on top of the cleaned-up environment.
+#[derive(Clone, Copy)]
+pub(crate) struct Run<'a> {
+    pub exe: &'a Path,
+    pub args: &'a [String],
+    pub cwd: &'a Path,
+    pub envs: &'a [(&'a str, &'a str)],
+}
+
 /// Starts `exe` with `args` and supervises it. Nothing about the account may reach the log: `secrets`
 /// are masked in every line of output.
-pub(crate) async fn spawn(
-    paths: &Paths,
-    instance_id: &str,
-    exe: &Path,
-    args: &[String],
-    cwd: &Path,
-    envs: &[(&str, &str)],
-    secrets: Vec<String>,
-    log_tx: LogTx,
-) -> Result<RustGame> {
+pub(crate) async fn spawn(paths: &Paths, instance_id: &str, run: Run<'_>, secrets: Vec<String>, log_tx: LogTx) -> Result<RustGame> {
+    let Run { exe, args, cwd, envs } = run;
     let mut cmd = tokio::process::Command::new(exe);
     cmd.args(args)
         .current_dir(cwd)
@@ -564,7 +566,7 @@ pub(crate) async fn start(
         format!("Launching {} ({}) with {} {}", inst.name, inst.mc_version, client.name, client.tag),
     );
     tracing::info!(exe = %exe.display(), args = %redacted(&args), "starting the rust client");
-    spawn(paths, &inst.id, &exe, &args, &game_dir, &[(TOKEN_ENV, creds.access_token.as_str())], vec![creds.access_token.clone()], log_tx).await
+    spawn(paths, &inst.id, Run { exe: &exe, args: &args, cwd: &game_dir, envs: &[(TOKEN_ENV, creds.access_token.as_str())] }, vec![creds.access_token.clone()], log_tx).await
 }
 
 /// Before the first window: the client downloads the game resources of the version (and the ones older
@@ -927,7 +929,7 @@ mod tests {
         let paths = Paths::new(dir.clone());
         let (exe, args) = echo_command(&format!("hello {TOKEN} bye"));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let game = spawn(&paths, "ghost", &exe, &args, &dir, &[], vec![TOKEN.to_string()], tx).await.unwrap();
+        let game = spawn(&paths, "ghost", Run { exe: &exe, args: &args, cwd: &dir, envs: &[] }, vec![TOKEN.to_string()], tx).await.unwrap();
         let (exit, issue) = game.finish().await.unwrap();
         assert_eq!(exit.code, Some(0));
         assert_eq!(issue, None);
@@ -946,7 +948,7 @@ mod tests {
         let dir = crate::util::scratch("rustrun-missing");
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, _rx) = mpsc::unbounded_channel();
-        let e = spawn(&Paths::new(dir.clone()), "ghost", &dir.join("nope.exe"), &[], &dir, &[], vec![], tx).await.err().expect("fails");
+        let e = spawn(&Paths::new(dir.clone()), "ghost", Run { exe: &dir.join("nope.exe"), args: &[], cwd: &dir, envs: &[] }, vec![], tx).await.err().expect("fails");
         assert!(e.is_rust("rust_missing_binary"), "{e}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -970,7 +972,7 @@ mod tests {
         assert!(args.iter().all(|a| !a.contains(TOKEN)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         // Even if this very process had a secret-looking variable of the same name, the one given wins.
-        let game = spawn(&paths, "ghost", &exe, &args, &dir, &[(TOKEN_ENV, TOKEN)], vec![TOKEN.to_string()], tx).await.unwrap();
+        let game = spawn(&paths, "ghost", Run { exe: &exe, args: &args, cwd: &dir, envs: &[(TOKEN_ENV, TOKEN)] }, vec![TOKEN.to_string()], tx).await.unwrap();
         let (exit, _) = game.finish().await.unwrap();
         assert_eq!(exit.code, Some(0));
         let mut all = Vec::new();
@@ -990,7 +992,7 @@ mod tests {
         let paths = Paths::new(dir.clone());
         let (exe, args) = print_env_command();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let game = spawn(&paths, "ghost", &exe, &args, &dir, &[], vec![], tx).await.unwrap();
+        let game = spawn(&paths, "ghost", Run { exe: &exe, args: &args, cwd: &dir, envs: &[] }, vec![], tx).await.unwrap();
         game.finish().await.unwrap();
         let mut all = Vec::new();
         while let Ok(l) = rx.try_recv() {
