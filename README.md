@@ -13,7 +13,8 @@ A fast, lightweight Minecraft Java launcher built with **Rust + Tauri v2**. Glas
 - **Low footprint.** The launcher frees its webview while it is minimized, in the tray or behind a game in low-power mode.
 - **Fast installs.** Parallel async downloads, SHA-1 verification, and a shared cache of libraries and assets across instances.
 - **Java handled for you.** Detects installed Java and downloads the right runtime (8 / 17 / 21) when needed.
-- **Sensible JVM flags.** Presets for G1GC (Aikar) and generational ZGC, scaled to the RAM you assign, fully editable.
+- **Sensible JVM flags.** Presets for G1GC (Aikar), generational ZGC (Java 21+) and **Low** (serial GC, C1 only, small heap and stacks), scaled to the RAM you assign and fully editable. The default, **Auto**, picks Low on a weak PC (3 GB of RAM or less, or 1-2 cores) and Aikar otherwise.
+- **Light mode.** For weak PCs (about 2 GB of RAM, dual-core): no blur, no decorative motion and slower background polling. It turns on by itself on such a machine and can be switched in Settings.
 - **Offline profiles.** Local username profiles, no account needed.
 
 ### Rust client (beta, experimental)
@@ -77,7 +78,7 @@ The source of the client (the patches on top of Pomme and the exact way to rebui
 
 ### Linux (x86_64)
 
-The release workflow is set up to publish `.deb`, `.rpm` and `.AppImage` with their own updater entries. See [docs/LINUX.md](docs/LINUX.md). The deb and rpm were installed and run in Docker; the Linux CI job and the release job have not run on GitHub yet, so treat Linux as untested until the first release that carries it.
+Each release publishes `.deb`, `.rpm` and `.AppImage` (with their `.sig` files and their own updater entries): v0.1.42 is the latest one that carries them. See [docs/LINUX.md](docs/LINUX.md). CI installs and starts each package in a clean container on every pull request; what only a person can check (a real desktop, the in-app update, hosting from an AppImage) is listed there.
 
 The installer is not signed with a code-signing certificate yet, so Windows SmartScreen may show "Windows protected your PC" the first time. Choose **More info → Run anyway**.
 
@@ -118,7 +119,7 @@ npm test --prefix server    # run `npm install` in server/ first
 ```
 crates/launcher-core    Rust library: downloads, Java, loaders, mods, launch, servers, accounts and chat
 crates/launcher-cli     CLI front-end for the core
-crates/litoral-relay    Own tunnel relay (optional, not deployed today; see docs/RELAY.md)
+crates/litoral-relay    Own tunnel relay (optional, not deployed today; the launcher falls back to playit; see docs/RELAY.md)
 src-tauri               Tauri shell: commands, events, tray, window, updater
 ui                      React + TypeScript + Tailwind interface
 server                  Cloudflare Worker + D1: accounts, friends, chat, voice, communities and website
@@ -155,7 +156,8 @@ Litoral Launcher is open source under the [MIT License](LICENSE). The Rust clien
 ## Roadmap
 
 - Microsoft and Ely.by sign-in
-- First published Linux release (deb, rpm and AppImage are configured; the workflow has not run on GitHub yet)
+- Manual checks of Linux on real desktops (see docs/LINUX.md)
+- Code signing for the Windows installer (see docs/SIGNING.md)
 
 ## Status
 
@@ -173,7 +175,8 @@ Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Int
 - **Importar:** instancias de Prism, CurseForge y Modrinth. Galería de capturas por instancia y botón **Arreglar** en el diagnóstico (todavía sin probar con instalaciones reales).
 - **Servidores:** alojá uno en tu PC sin abrir puertos: vanilla, con mods, o Paper/Purpur con plugins. Reinicios y copias programados, y puerto LAN detectado solo. Sigue encendido mientras el launcher se actualiza, y se puede compartir para turnarse el mundo con amigos.
 - **Invitar por link:** `litoral://invite/<código>` o `/i/<código>` en la web.
-- **Linux:** hay deb, rpm y AppImage preparados, todavía sin publicar ni probar en GitHub Actions. Las instancias con Quilt no abren en launchers viejos (`unknown loader: quilt`).
+- **Linux:** cada release publica deb, rpm y AppImage (la v0.1.42 ya los trae); CI los instala y arranca en contenedores limpios. Las instancias con Quilt no abren en launchers viejos (`unknown loader: quilt`).
+- **PC modesta:** el perfil de JVM *Automático* elige **Low** (GC serial, solo C1, heap y stacks chicos) en PCs de 3 GB de RAM o menos, o de 1-2 núcleos; y el **Modo ligero** saca el desenfoque y las animaciones decorativas y espacia las consultas en segundo plano (se activa solo en esas PCs y se cambia en Ajustes).
 - **Cuenta Litoral (opcional):** amigos, chat, llamadas, comunidades y skins.
 - **Compilar:** ver la sección "Build from source" de arriba.
 

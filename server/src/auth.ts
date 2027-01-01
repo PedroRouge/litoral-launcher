@@ -1,7 +1,7 @@
 import { purgeUser } from "./chat/files";
 import { BLOCK_COLUMNS, disconnect, keepBannedIdentity, requireIdentityFree, PASSWORD_COLUMNS, requireNotBlocked, requireUnexpired, sessionStatements } from "./sanctions";
 import { settings } from "./settings";
-import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, readJson, sha256Hex, verifyPassword } from "./util";
+import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, rateLimitCheck, rateLimitHit, readJson, sha256Hex, verifyPassword } from "./util";
 
 const SESSION_TTL = 30 * 24 * 3600;
 
@@ -45,8 +45,6 @@ const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local
 
 export async function register(req: Request, env: Env): Promise<Response> {
   await rateLimit(env, `register:${clientIp(req)}`, 5, 3600);
-  // Whole-site ceiling against a spread-out flood; plenty for a group of friends.
-  await rateLimit(env, "register:all", 60, 86400);
   const body = await readJson(req);
   const username = parseUsername(body.username);
   const password = parsePassword(body.password);
@@ -54,6 +52,9 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const invite = typeof body.invite === "string" ? body.invite.trim().toUpperCase() : "";
   // A yes or no only: no birth date is asked for or stored. Accounts are created on the website, never by the launcher.
   if (body.over13 !== true) throw new ApiError(400, "age_required", "You have to confirm that you are over 13.");
+  // Whole-site ceiling against a spread-out flood; plenty for a group of friends. Only well-formed requests are
+  // checked here and only accounts that were really created are counted (below), so junk cannot use it up.
+  await rateLimitCheck(env, "register:all", 60, 86400);
   const lower = username.toLowerCase();
   await requireIdentityFree(env, lower, email);
   const open = (await settings(env)).registrationOpen;
@@ -88,6 +89,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
       throw new ApiError(403, "bad_invite", "That invite code is invalid, used or expired.");
     }
   }
+  await rateLimitHit(env, "register:all", 86400);
   const s = await startSession(env, id);
   return json({ user: { id, username, email, isAdmin: first }, ...s }, 201);
 }

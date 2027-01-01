@@ -194,5 +194,6 @@ export async function expulsion(env: Env, communityId: number, userId: number) {
 /** Every few minutes: whoever stopped asking is put out, even if nobody else is asking. */
 export async function sweep(env: Env): Promise<void> {
   await remove(env, "m.seen_at < ?", now() - STALE_SECONDS);
-  await env.DB.prepare("DELETE FROM voice_signals WHERE from_id NOT IN (SELECT user_id FROM voice_members)").run();
+  // Correlated, so it costs one primary-key lookup per signal and reads no voice_members row when there are no signals.
+  await env.DB.prepare("DELETE FROM voice_signals WHERE NOT EXISTS (SELECT 1 FROM voice_members m WHERE m.user_id = voice_signals.from_id)").run();
 }

@@ -66,3 +66,26 @@ completar las variables de arriba.
 ```powershell
 Get-AuthenticodeSignature .\dist-installers\Litoral-Launcher_X.Y.Z_x64-setup.exe
 ```
+
+## Protecting the updater key in GitHub (manual, once)
+
+`TAURI_SIGNING_PRIVATE_KEY` signs every update and the catalog of the Rust client, so whoever reads it can ship code
+to every user. Today it is a repository secret that the whole build of `release.yml` can read. To narrow that down
+(this is a GitHub setting, it cannot be done from a file in the repository):
+
+1. Settings -> Environments -> **New environment**, name it `release`.
+2. In it enable **Required reviewers** (yourself) and, under *Deployment branches and tags*, allow only `main` and `v*` tags.
+3. Move `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from *Repository secrets* to the
+   *Environment secrets* of `release`.
+4. Add `environment: release` to the jobs that use the key (`release`, `linux`, `finalize` in `release.yml`; `catalog`
+   in `rust-client.yml`; `sign` in `sign-catalog.yml`). Until step 4 is done do not do step 3, or those jobs lose the key.
+
+From then on every release waits for your approval before the key is readable. Everything here is free on a public repository.
+
+## Emergency bypass of the client gate
+
+`release.yml` refuses to build unless the Rust client catalog of the branch `rust-catalog` offers both platforms, its
+assets download with the right hashes and `catalog.json.minisig` verifies against the embedded updater key. The repository
+variable `SKIP_CLIENT_GATE=true` skips all of it and embeds the catalog that is in the repository. It exists for the day
+the client cannot be published; leave it unset otherwise (Settings -> Secrets and variables -> Actions -> Variables) and
+delete it as soon as the release is out.
