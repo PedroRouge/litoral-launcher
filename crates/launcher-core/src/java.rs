@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +78,66 @@ async fn probe(path: PathBuf) -> Option<JavaInstall> {
     parse_major(&text).map(|major| JavaInstall { path, major })
 }
 
+/// How many `java -version` run at once while looking for installed Javas. Each JVM takes tens of MB
+/// and a slow start: dozens in parallel freeze a 2 GB machine.
+const PROBE_CONCURRENCY: usize = 2;
+
+type ProbeKey = (SystemTime, u64);
+type ProbeCache = Mutex<HashMap<String, (ProbeKey, Option<u32>)>>;
+
+/// What each `java` found answered, for this run of the program: keyed by path and valid while its
+/// modification time and size stay the same (a Java that was updated or replaced is asked again).
+fn probe_cache() -> &'static ProbeCache {
+    static CACHE: OnceLock<ProbeCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn probe_key(path: &Path) -> Option<ProbeKey> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// [`probe`] with the session cache: a path already asked (and unchanged) is not run again.
+async fn probe_cached<F, Fut>(cache: &ProbeCache, path: PathBuf, prober: F) -> Option<JavaInstall>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: Future<Output = Option<JavaInstall>>,
+{
+    let name = path.to_string_lossy().to_lowercase();
+    let key = probe_key(&path);
+    if let Some(key) = key {
+        let hit = cache.lock().ok().and_then(|c| c.get(&name).filter(|(k, _)| *k == key).map(|(_, m)| *m));
+        if let Some(major) = hit {
+            return major.map(|major| JavaInstall { path, major });
+        }
+    }
+    let found = prober(path).await;
+    if let (Some(key), Ok(mut c)) = (key, cache.lock()) {
+        if let Some(j) = &found {
+            c.insert(name, (key, Some(j.major)));
+        } else {
+            // A file that is not a working JVM is not run again either, until it changes.
+            c.insert(name, (key, None));
+        }
+    }
+    found
+}
+
+/// Probes every candidate, at most `limit` at a time, keeping the order of the candidates.
+async fn probe_all<F, Fut>(cache: &ProbeCache, candidates: Vec<PathBuf>, limit: usize, prober: F) -> Vec<JavaInstall>
+where
+    F: Fn(PathBuf) -> Fut + Copy,
+    Fut: Future<Output = Option<JavaInstall>>,
+{
+    use futures::StreamExt;
+    futures::stream::iter(candidates)
+        .map(|p| probe_cached(cache, p, prober))
+        .buffered(limit.max(1))
+        .filter_map(|j| async move { j })
+        .collect()
+        .await
+}
+
 /// Windows treats `\\host\share`, `//host/share`, `/\host`, `\/host` (any two separators) as network paths,
 /// and `\\?\`, `\\.\`, `\??\` as device/raw namespaces. Touching one would contact that host, so this runs
 /// BEFORE any disk access. `/` and `\` are treated alike on every platform.
@@ -135,6 +197,12 @@ async fn probe_exec(path: &Path, limit: Duration) -> Result<u32> {
     parse_major(&head).ok_or_else(|| invalid("no Java version in its output"))
 }
 
+/// The `java` executables in the folders of a PATH value. A relative entry (or an empty one) means "the
+/// current folder": it is never run from there.
+fn java_on_path(path_var: &std::ffi::OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path_var).filter(|d| d.is_absolute()).map(|d| d.join(exe_name())).filter(|p| p.is_file()).collect()
+}
+
 fn candidate_paths(paths: &Paths) -> Vec<PathBuf> {
     let mut homes: Vec<PathBuf> = Vec::new();
 
@@ -190,12 +258,7 @@ fn candidate_paths(paths: &Paths) -> Vec<PathBuf> {
 
     let mut out: Vec<PathBuf> = homes.iter().filter_map(|h| java_in_home(h)).collect();
     if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let p = dir.join(exe_name());
-            if p.is_file() {
-                out.push(p);
-            }
-        }
+        out.extend(java_on_path(&path_var));
     }
     let mut seen = HashSet::new();
     out.retain(|p| seen.insert(p.to_string_lossy().to_lowercase()));
@@ -205,12 +268,7 @@ fn candidate_paths(paths: &Paths) -> Vec<PathBuf> {
 /// Every Java found on the machine (managed runtimes, JAVA_HOME, PATH, typical dirs).
 pub async fn detect_installed(paths: &Paths) -> Vec<JavaInstall> {
     let candidates = candidate_paths(paths);
-    let probes = candidates.into_iter().map(probe);
-    let mut found: Vec<JavaInstall> = futures::future::join_all(probes)
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut found = probe_all(probe_cache(), candidates, PROBE_CONCURRENCY, probe).await;
     let mut seen = HashSet::new();
     found.retain(|j| seen.insert((j.major, j.path.to_string_lossy().to_lowercase())));
     found.sort_by_key(|j| j.major);
@@ -425,6 +483,68 @@ mod tests {
         assert_eq!(parse_major("java version \"1.8.0_391\""), Some(8));
         assert_eq!(parse_major("openjdk version \"21\" 2023-09-19"), Some(21));
         assert_eq!(parse_major("garbage"), None);
+    }
+
+    fn counting_prober(running: &'static std::sync::atomic::AtomicUsize, peak: &'static std::sync::atomic::AtomicUsize, calls: &'static std::sync::atomic::AtomicUsize) -> impl Fn(PathBuf) -> std::pin::Pin<Box<dyn Future<Output = Option<JavaInstall>> + Send>> + Copy {
+        use std::sync::atomic::Ordering::SeqCst;
+        move |path: PathBuf| {
+            Box::pin(async move {
+                calls.fetch_add(1, SeqCst);
+                let now = running.fetch_add(1, SeqCst) + 1;
+                peak.fetch_max(now, SeqCst);
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                running.fetch_sub(1, SeqCst);
+                Some(JavaInstall { path, major: 17 })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn javas_are_probed_two_at_a_time_and_only_once_while_unchanged() {
+        use std::sync::atomic::AtomicUsize;
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        static PEAK: AtomicUsize = AtomicUsize::new(0);
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let dir = crate::util::scratch("probe-cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = (0..8)
+            .map(|i| {
+                let p = dir.join(format!("java{i}.exe"));
+                std::fs::write(&p, format!("jvm-{i}")).unwrap();
+                p
+            })
+            .collect();
+        let cache = ProbeCache::default();
+        let prober = counting_prober(&RUNNING, &PEAK, &CALLS);
+
+        let found = probe_all(&cache, files.clone(), PROBE_CONCURRENCY, prober).await;
+        assert_eq!(found.len(), 8);
+        assert_eq!(found.iter().map(|j| j.path.clone()).collect::<Vec<_>>(), files, "order of the candidates is kept");
+        assert!(PEAK.load(std::sync::atomic::Ordering::SeqCst) <= 2, "never more than two JVMs at once");
+        assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), 8);
+
+        // Second detection: everything unchanged, nothing is run.
+        let again = probe_all(&cache, files.clone(), PROBE_CONCURRENCY, prober).await;
+        assert_eq!(again.len(), 8);
+        assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), 8, "answers come from the cache");
+
+        // A Java that changed (other size) is asked again; the rest stay cached.
+        std::fs::write(&files[3], "jvm-3-updated-with-more-bytes").unwrap();
+        probe_all(&cache, files.clone(), PROBE_CONCURRENCY, prober).await;
+        assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), 9);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn relative_path_entries_are_never_probed() {
+        let dir = crate::util::scratch("rel-path");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(exe_name()), "x").unwrap();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let var = format!("{sep}.{sep}bin{sep}{}", dir.display());
+        let got = java_on_path(std::ffi::OsStr::new(&var));
+        assert_eq!(got, vec![dir.join(exe_name())], "only the absolute folder counts");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A script that stands in for `java` (a `.cmd` on Windows, `sh` elsewhere).
