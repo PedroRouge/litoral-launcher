@@ -1046,6 +1046,18 @@ pub async fn kill(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Stops the game and waits (at most `limit`) until its process is gone. `kill` only hands the order to the
+/// supervisor; a caller that then exits the launcher would leave a `javaw` alive with nobody to close it.
+pub async fn kill_and_wait(app: &AppHandle, limit: Duration) {
+    let game = lock(&app.state::<AppState>().game).clone();
+    let _ = kill(app).await;
+    if let Some(game) = game {
+        if tokio::time::timeout(limit, game.wait()).await.is_err() {
+            tracing::warn!("the game did not exit within {limit:?}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // CurseForge (Fase 5)
 // ---------------------------------------------------------------------------
