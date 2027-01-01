@@ -181,11 +181,23 @@ async fn dismiss(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse 
     ApiResponse::ok(json!({ "ok": true }))
 }
 
+/// Whether a mod may ask for a public tunnel to `port`: only the world the player opened to the network
+/// (the port the launcher saw the game announce) or a server the launcher hosts. Any other local
+/// service (remote desktop, a database) must not be exposed by something running inside the game.
+fn share_port_allowed(port: u16, lan_port: Option<u16>, hosted: &[u16]) -> bool {
+    lan_port == Some(port) || hosted.contains(&port)
+}
+
 /// Opens a tunnel to the world the player just opened to the network and answers with the address friends use.
 async fn share(app: &AppHandle, shared: &Shared, body: &Value) -> ApiResponse {
     let Some(port) = body["port"].as_u64().filter(|p| (1024..=65535).contains(p)).map(|p| p as u16) else {
         return ApiResponse::error(400, "bad_port", "That is not a valid port.");
     };
+    let core = app.state::<LauncherCore>().inner().clone();
+    let hosted: Vec<u16> = launcher_core::hosting::list(core.paths()).await.map(|l| l.iter().map(|s| s.port).collect()).unwrap_or_default();
+    if !share_port_allowed(port, crate::bridge::lan_port(app), &hosted) {
+        return ApiResponse::error(403, "port_not_shareable", "Only the world you opened to the network can be shared.");
+    }
     // The game must never hang on the browser step: it gets "needs approval" plus the page and asks again.
     match open_world(app, shared, port, false, None).await {
         Ok(address) => {
@@ -375,4 +387,18 @@ async fn link(app: &AppHandle, core: &LauncherCore, api: &tunnel::Playit, shared
         return Err(ApiResponse::error(408, "link_timeout", "The tunnel was not approved in time. Try again."));
     }
     Err(ApiResponse { status: 202, body: json!({ "needsLink": true, "url": url, "message": "Approve the tunnel in your browser." }) })
+}
+
+#[cfg(test)]
+mod share_port_tests {
+    use super::share_port_allowed;
+
+    #[test]
+    fn only_the_open_world_or_a_hosted_server_can_be_shared() {
+        assert!(share_port_allowed(54321, Some(54321), &[]));
+        assert!(share_port_allowed(25565, None, &[25565, 25566]));
+        assert!(!share_port_allowed(3389, Some(54321), &[25565]), "remote desktop");
+        assert!(!share_port_allowed(5432, None, &[]), "nothing is open");
+        assert!(!share_port_allowed(54321, None, &[]), "no LAN world seen yet");
+    }
 }
