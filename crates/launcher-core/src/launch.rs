@@ -372,7 +372,8 @@ pub(crate) fn supervise(mut child: tokio::process::Child, paths: &Paths, id: &st
     tokio::spawn(async move {
         let status = tokio::select! {
             s = child.wait() => s,
-            _ = kill_rx.recv() => {
+            // `Some(_)` only: once every handle is dropped `recv()` yields `None`, and that must not kill the game.
+            Some(_) = kill_rx.recv() => {
                 if let Err(e) = child.kill().await {
                     tracing::warn!("kill failed: {e}");
                 }
@@ -439,5 +440,47 @@ mod tests {
             substitute("--username ${auth_player_name} --dir ${game_directory} ${unknown}", &v),
             "--username Steve --dir C:/g ${unknown}"
         );
+    }
+
+    /// A child that lives ~1 s and exits 0 on its own.
+    fn short_lived() -> tokio::process::Command {
+        #[cfg(windows)]
+        let mut c = tokio::process::Command::new("ping");
+        #[cfg(windows)]
+        c.args(["-n", "2", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut c = tokio::process::Command::new("sleep");
+        #[cfg(not(windows))]
+        c.arg("1");
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
+        c
+    }
+
+    #[tokio::test]
+    async fn dropping_every_handle_does_not_kill_the_game() {
+        let root = std::env::temp_dir().join(format!("ll-sup-{}-a", std::process::id()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let child = short_lived().spawn().expect("spawn");
+        let RunningGame { kill_tx, exit_rx, .. } = supervise(child, &Paths::new(root), "inst1", tx);
+        drop(kill_tx);
+        let mut rx = exit_rx;
+        let info = loop {
+            if let Some(i) = rx.borrow_and_update().clone() {
+                break i;
+            }
+            rx.changed().await.expect("supervisor alive");
+        };
+        assert_eq!(info.code, Some(0), "the game must end by itself, not be killed");
+    }
+
+    #[tokio::test]
+    async fn an_explicit_kill_still_stops_the_game() {
+        let root = std::env::temp_dir().join(format!("ll-sup-{}-b", std::process::id()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let child = short_lived().spawn().expect("spawn");
+        let game = supervise(child, &Paths::new(root), "inst1", tx);
+        game.kill().expect("kill");
+        let info = game.wait().await.expect("exit");
+        assert_ne!(info.code, Some(0));
     }
 }
