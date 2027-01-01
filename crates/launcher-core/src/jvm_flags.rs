@@ -97,7 +97,11 @@ pub fn imported_arg_allowed(arg: &str) -> bool {
 /// harmless properties). Returns the cleaned string (`None` when nothing is left) and what was dropped.
 /// `-javaagent`, `-agentlib`, `-agentpath`, `-Xrun*`, `-Xbootclasspath*`, `-XX:OnError`,
 /// `-XX:OnOutOfMemoryError`, `-XX:+UnlockDiagnosticVMOptions`, `-Djava.system.class.loader`, `@argfiles` and
-/// any unknown switch are dropped: a pack (made by anyone) must not get code running in the JVM
+/// any unknown switch are dropped. Also left out ON PURPOSE: `-Xlog:*` (it writes files wherever the pack
+/// says), `-XX:NativeMemoryTracking` (diagnostic overhead nobody asked for) and `-Xverify:none` /
+/// `-noverify` (they switch off bytecode verification). None is in the allow-lists above, so a pack that
+/// really needs one is tuned by hand in the instance settings. The point: a pack (made by anyone) must not
+/// get code running in the JVM
 /// through a field that the user never reviews.
 pub fn sanitize_imported(args: &str) -> (Option<String>, Vec<String>) {
     let (mut kept, mut dropped) = (Vec::new(), Vec::new());

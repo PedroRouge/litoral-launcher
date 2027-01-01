@@ -1098,7 +1098,7 @@ const mockBackend = {
     await sleep(600);
     const inst = { ...mockInstances[0]!, id: `mr-${Date.now()}`, name: name || "Modrinth pack" };
     mockInstances = [...mockInstances, inst];
-    return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [] };
+    return { instance: inst, packName: name || "Modrinth pack", packVersion: "1.0.0", installed: 3, total: 3, blockedFiles: [], failedFiles: [], droppedJvmArgs: name === "dropped-demo" ? ["-javaagent:mods/x.jar", "-XX:OnError=calc.exe"] : [] };
   },
   mrListInstalled: async (_instanceId: string, _check: boolean): Promise<MrInstalledMod[]> => mockUpdates.mrList(),
   mrRemove: mockUpdates.mrRemove,

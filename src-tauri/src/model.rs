@@ -324,6 +324,8 @@ pub struct ModpackInstallResult {
     pub total: u32,
     pub blocked_files: Vec<BlockedFile>,
     pub failed_files: Vec<FailedFile>,
+    /// JVM arguments of an imported `.litoralpack` that were not applied (they could run code).
+    pub dropped_jvm_args: Vec<String>,
 }
 
 /// An instance copied over from another launcher.
