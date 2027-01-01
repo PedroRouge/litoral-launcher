@@ -6,6 +6,8 @@
 /** Hosts that say nothing about a person and help to diagnose downloads and logins. */
 const PUBLIC_HOSTS = /(?:^|\.)(?:minecraft\.net|mojang\.com|minecraftservices\.com|github\.com|githubusercontent\.com|modrinth\.com|curseforge\.com|forgecdn\.net|fabricmc\.net|minecraftforge\.net|neoforged\.net|litoralabs\.vexy\.host|workers\.dev|cloudflare\.com|localhost)$/i;
 
+const EMAIL = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}/g;
+
 const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   // Secrets first, so nothing below sees a half-cleaned token.
   [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[jwt]"],
@@ -22,7 +24,8 @@ const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(\/run\/user\/)\d+/g, (_m, p) => `${p}[uid]`],
   [/(\/tmp\/\.mount_)[^/\s"']+/g, (_m, p) => `${p}[x]`],
   // Contact and network identity.
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, "[mail]"],
+  // Bounded on purpose (RFC limits: 64 / 63 / a few labels): an open-ended run of letters was quadratic on long input.
+  [EMAIL, "[mail]"],
   [/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "[ip]"],
   [/(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/gi, "[ip6]"],
   [/(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?(?![\w:])/gi, "[ip6]"],
@@ -35,7 +38,10 @@ const URL_HOST = /\b((?:https?|wss?|tcp):\/\/)([^\s/:?#"'<>]+)/gi;
 
 export function scrub(text: string): string {
   let out = text;
-  for (const [re, to] of RULES) out = out.replace(re, to as string);
+  for (const [re, to] of RULES) {
+    if (re === EMAIL && !out.includes("@")) continue;
+    out = out.replace(re, to as string);
+  }
   return out.replace(URL_HOST, (_m, scheme: string, host: string) => (host.startsWith("[") || PUBLIC_HOSTS.test(host) ? `${scheme}${host}` : `${scheme}[host]`));
 }
 

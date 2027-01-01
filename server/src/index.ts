@@ -23,6 +23,7 @@ import * as skins from "./skins";
 import * as voiceRooms from "./voice/rooms";
 import { voiceRoute } from "./voice/routes";
 import * as yggdrasil from "./yggdrasil";
+import { purgeExpired } from "./housekeeping";
 import { ApiError, type Env, json } from "./util";
 
 /**
@@ -188,5 +189,6 @@ export default {
     await sanctions.cleanup(env);
     await friendInvites.cleanup(env);
     await reports.cleanup(env);
+    await purgeExpired(env);
   },
 } satisfies ExportedHandler<Env>;

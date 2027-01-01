@@ -14,7 +14,7 @@ existe en la PC del usuario (dos cuentas, el juego, el navegador para aprobar pl
 | Búsqueda de **shaders** (classId 6552, 1.21.1) | 200, 808 resultados; Complementary / BSL con `downloadUrl` y SHA-1 |
 | Archivos (`/mods/{id}/files?gameVersion=1.21.1`) de un resource pack y de un shader | 200, con hashes SHA-1 |
 | Rutas fuera de la lista (`/mods/1/secret`, `POST /mods` sin cuerpo) | 404 / 400: el proxy no reenvía nada fuera de lo permitido |
-| `POST /v1/relay/ticket` sin sesión | 401 (el endpoint nuevo **todavía no está desplegado**) |
+| `POST /v1/relay/ticket` sin sesión | 401 en el momento de la prueba. La ruta ya está en el código del Worker (`server/src/relay.ts`): con sesión responde `503 relay_unavailable` mientras el Worker no tenga `RELAY_SECRET` y `RELAY_ADDR` (hoy `wrangler.toml` no define `RELAY_ADDR`: el relevo propio no está montado y el launcher usa playit). Volver a probar el endpoint cuando se monte el relevo |
 
 No se descargaron los archivos desde el CDN de CurseForge: desde el entorno de pruebas ese host no está permitido.
 La descarga y la verificación de hash se prueban con el simulacro local (`cargo test -p launcher-core`).

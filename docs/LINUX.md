@@ -53,14 +53,26 @@ Xvfb and a D-Bus session. The script checks that:
 `app-check` also runs `cargo check` of `src-tauri` on Ubuntu and Windows, and `server` runs the typecheck and the
 tests of the Worker.
 
-The local run of the deb and the rpm (Docker, same commands) passed. The AppImage was built and unpacked but its
-smoke test ran only in CI.
+The same smoke test runs for the three packages in CI.
 
-## Still by hand on the first release
+## Published
+
+Since v0.1.42 the GitHub release carries `Litoral-Launcher_<version>_amd64.deb`, `Litoral-Launcher-<version>-1.x86_64.rpm`,
+`Litoral-Launcher_<version>_amd64.AppImage` (each with its `.sig`) and a `latest.json` with the Linux entries. CI proves
+they install and start in clean containers; the list below is what only a person on a real desktop can confirm.
+
+## Still by hand
 
 - Each package installs on a real desktop; sign-in, launching a game and hosting a server work.
 - The in-app update itself, for the AppImage and for a deb: install the previous version, publish, update.
 - Hosting from an AppImage: the keeper copy is taken from inside the image.
+
+## Weak PCs
+
+The launcher picks its own settings for a machine of 3 GB of RAM or less, or 1-2 cores (common on old netbooks and
+thin laptops; the same applies on Windows): the JVM preset **Auto** resolves to **Low** (serial GC, C1 only, small initial
+heap and stacks; `crates/launcher-core/src/jvm_flags.rs`) and **Light mode** (Settings) removes blur and decorative motion
+and polls three times less often. Both can be changed by hand.
 
 ## `scripts/release.ps1`
 
