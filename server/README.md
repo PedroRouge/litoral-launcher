@@ -183,6 +183,12 @@ npm run migrate:remote                   # applies 0018_reports.sql (Workers Bui
   3 per hour and 8 per day per IP hash, 300 per day in total. At most 64 KiB of text per report.
 - The daily cron deletes reports after 30 days and clears `ip_hash` after 2.
 
+## Housekeeping and indexes
+
+- The daily cron also deletes dead rows: rate-limit counters older than a day, expired web sessions and expired game tokens (`src/housekeeping.ts`).
+- Migration `0019_indexes.sql` adds indexes (`messages.created_at`, `users.last_seen`, `game_invites.expires_at`, `reactions.message_id`). It is idempotent and no code needs it to work, so it can be applied before or after deploying the Worker; it only makes the cleanup and the admin counters cheaper.
+- `/v1/register` checks the site-wide ceiling (60 per day) only for well-formed requests and counts only accounts that were created.
+
 ## Mod catalog proxy (`/cf/v1/*`)
 
 Players do not need a CurseForge key, a Litoral account or a token. The Worker holds one key as the secret

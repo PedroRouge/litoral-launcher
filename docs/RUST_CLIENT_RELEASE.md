@@ -60,7 +60,8 @@ publicacion crea la rama sola.
 
 `.github/workflows/release.yml` empieza con el job **`client-gate`**: baja el catalogo de `rust-catalog`, exige
 `windows-x86_64` **y** `linux-x86_64` con URL permitida, descarga cada asset y compara hash y tamano. Si falta una
-plataforma o un hash no coincide, **el release del launcher no sale** y el error dice como arreglarlo. Si pasa,
+plataforma o un hash no coincide, o si `catalog.json.minisig` falta o no lo firma la clave del updater (se verifica con
+`verify_catalog_sig`, el mismo codigo del launcher), **el release del launcher no sale** y el error dice como arreglarlo. Si pasa,
 ese catalogo se copia sobre `crates/launcher-core/src/rust_client/catalog.json` antes de compilar (Windows y Linux;
 no se commitea), asi el launcher sale con el cliente mas nuevo embebido.
 

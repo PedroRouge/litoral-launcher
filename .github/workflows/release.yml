@@ -10,7 +10,8 @@ name: Release
 # Windows entry is untouched. If Linux fails, finalize is skipped and the published Windows release is unchanged.
 # Before anything is built, client-gate refuses the release unless the Rust client catalog (branch rust-catalog,
 # written by rust-client.yml) offers windows-x86_64 AND linux-x86_64 with downloadable, hash-checked assets; that
-# catalog is then the one embedded in both builds (copied over catalog.json, not committed).
+# catalog (and its catalog.json.minisig, checked with verify_catalog_sig) is then the one embedded in both builds
+# (copied over catalog.json, not committed).
 
 on:
   push:
@@ -29,6 +30,7 @@ jobs:
   client-gate:
     name: Rust client has every platform
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -36,6 +38,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      # Only to run the launcher's own signature check (verify_catalog_sig) below.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The catalog the launchers read at run time is the one on the branch rust-catalog. It is read with git
       # (not raw.githubusercontent.com) so there is no cache delay after a client release.
@@ -55,6 +60,16 @@ jobs:
             exit 1
           fi
           git show FETCH_HEAD:catalog.json > client-catalog/catalog.json
+          # Fail closed: the signature is checked with the very code the launcher uses (embedded updater key) before
+          # the catalog is embedded in a signed build. A missing or wrong catalog.json.minisig refuses the release.
+          if ! git show FETCH_HEAD:catalog.json.minisig > client-catalog/catalog.json.minisig 2>/dev/null; then
+            echo "::error::The branch rust-catalog has no catalog.json.minisig. Run the workflow 'Sign the Rust client catalog' first."
+            exit 1
+          fi
+          if ! cargo run --locked -q -p launcher-core --example verify_catalog_sig -- client-catalog/catalog.json client-catalog/catalog.json.minisig; then
+            echo "::error::catalog.json on the branch rust-catalog is not signed by the updater key. The release was refused."
+            exit 1
+          fi
           if ! node scripts/rust-catalog-check.mjs --catalog client-catalog/catalog.json --require windows-x86_64,linux-x86_64 --verify-download; then
             echo "::error::The Rust client is not ready for this release (see the list above). Fix it with the workflow 'Rust client' and run this one again."
             exit 1
@@ -71,6 +86,7 @@ jobs:
     name: Build and publish (Windows)
     needs: client-gate
     runs-on: windows-latest
+    timeout-minutes: 60
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -226,6 +242,7 @@ jobs:
     needs: [release, client-gate]
     # The oldest runner still offered: packages built here run on newer distributions, not the other way round.
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -325,6 +342,7 @@ jobs:
     # Only after Linux built and passed its smoke test; never touches anything if either failed.
     if: needs.release.result == 'success' && needs.linux.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       TAG: ${{ needs.release.outputs.tag }}
       GH_TOKEN: ${{ github.token }}

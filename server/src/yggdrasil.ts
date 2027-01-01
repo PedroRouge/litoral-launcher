@@ -4,7 +4,7 @@
  * Mounted under /yggdrasil/, which is the "API root" handed to authlib-injector.
  */
 import { BLOCK_COLUMNS, blockedMessage, isBlocked, type Blockable } from "./sanctions";
-import { ApiError, type Env, newToken, now, rateLimit, sha256Hex, verifyPassword } from "./util";
+import { ApiError, type Env, USERNAME_RE, newToken, now, rateLimit, sha256Hex, verifyPassword } from "./util";
 
 const TOKEN_TTL = 15 * 24 * 3600;
 const MAX_TOKENS = 10;
@@ -117,6 +117,8 @@ async function body(req: Request): Promise<Record<string, any>> {
 
 async function loginRow(env: Env, req: Request, username: unknown, password: unknown): Promise<UserRow> {
   if (typeof username !== "string" || typeof password !== "string") throw badCredentials();
+  // Only a real name becomes a rate-limit key: a stranger cannot fill D1 with made-up keys of any size.
+  if (!USERNAME_RE.test(username)) throw badCredentials();
   const ip = req.headers.get("cf-connecting-ip") ?? "local";
   // Limits are per account (so a botnet cannot guess one password) and per IP (so one host cannot try many accounts).
   await rateLimit(env, `ygg:user:${username.toLowerCase()}`, 10, 60);
