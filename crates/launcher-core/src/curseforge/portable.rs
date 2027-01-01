@@ -37,6 +37,8 @@ pub struct ImportSummary {
     pub files: u32,
     pub includes_worlds: bool,
     pub includes_personal: bool,
+    /// JVM arguments of the pack that were NOT applied (they could run code): shown so the user knows.
+    pub dropped_jvm_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,10 +305,15 @@ impl LauncherCore {
                 write_state(&mods_json(&self.paths, &inst.id)?, &ModsFile { mods }).await?;
             }
             let mut cur = instance::get(&self.paths, &inst.id).await?;
-            cur.jvm_args = m.jvm_args.clone().filter(|a| a.len() <= 4096 && !a.contains(['\n', '\r']));
+            // A pack may come from anyone: only plain tuning flags are applied (see `sanitize_imported`).
+            let (jvm_args, dropped_jvm_args) = match m.jvm_args.as_deref().filter(|a| a.len() <= 4096) {
+                Some(a) => crate::jvm_flags::sanitize_imported(a),
+                None => (None, m.jvm_args.iter().map(|_| "(too long)".to_string()).collect()),
+            };
+            cur.jvm_args = jvm_args;
             cur.jvm_preset = m.jvm_preset;
             let cur = instance::update(&self.paths, cur).await?;
-            Ok::<_, Error>(ImportSummary { instance: cur, files, includes_worlds: m.includes_worlds, includes_personal: m.includes_personal })
+            Ok::<_, Error>(ImportSummary { instance: cur, files, includes_worlds: m.includes_worlds, includes_personal: m.includes_personal, dropped_jvm_args })
         };
         match finish.await {
             Ok(s) => Ok(s),
@@ -434,6 +441,20 @@ mod tests {
         assert_eq!(imp2.instance.name, "Copia");
         assert_eq!(std::fs::read(g2.join("saves/W1/level.dat")).unwrap(), b"world");
         assert!(imp2.includes_worlds && imp2.includes_personal);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_pack_cannot_bring_jvm_flags_that_run_code() {
+        let (core, inst, dir) = setup().await;
+        let mut cur = instance::get(core.paths(), &inst.id).await.unwrap();
+        cur.jvm_args = Some("-Xmx3G -XX:+UseG1GC -javaagent:mods/a.jar -XX:OnOutOfMemoryError=calc.exe".into());
+        instance::update(core.paths(), cur).await.unwrap();
+        let pack = dir.join("out").join("j.litoralpack");
+        core.export_instance(&inst.id, &pack, ExportOptions::default(), None).await.unwrap();
+        let imp = core.import_instance(&pack, Some("Importada"), None).await.unwrap();
+        assert_eq!(imp.instance.jvm_args.as_deref(), Some("-Xmx3G -XX:+UseG1GC"));
+        assert_eq!(imp.dropped_jvm_args, ["-javaagent:mods/a.jar", "-XX:OnOutOfMemoryError=calc.exe"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

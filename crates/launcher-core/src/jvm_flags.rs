@@ -35,6 +35,82 @@ pub fn parse_custom(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_string).collect()
 }
 
+/// `-XX:` option families an imported pack may carry (tuning only). The leading `+`/`-` of a boolean is
+/// ignored. Anything not listed is dropped: there are `-XX` options that run commands
+/// (`OnError`, `OnOutOfMemoryError`), read a flags file, unlock diagnostic code paths or write files.
+const XX_ALLOWED_PREFIXES: &[&str] = &[
+    "Use", "Max", "Min", "Initial", "Initiating", "G1", "Parallel", "Conc", "Survivor", "Target", "Soft", "Tiered", "Always", "Disable", "Explicit",
+    "Reserved", "CICompilerCount", "CompileThreshold", "New", "Metaspace", "GCTimeRatio", "GCPauseIntervalMillis", "Optimize", "Reduce", "Aggressive",
+    "Scavenge", "TLAB", "ZCollectionInterval", "ZUncommit", "ZAllocationSpikeTolerance", "Shenandoah", "PerfDisableSharedMem", "PreTouch",
+    "UnlockExperimentalVMOptions", "HeapDumpOnOutOfMemoryError", "ExitOnOutOfMemoryError", "StringDeduplication", "AlwaysActAsServerClassMachine",
+];
+
+/// System properties an imported pack must not set: they swap the class loader, the runtime's own
+/// security/boot/library settings, or the launcher's and the account system's private channels.
+const D_DENIED_PREFIXES: &[&str] = &[
+    "java.system.class.loader", "java.security", "java.home", "java.library.path", "java.class.path", "java.ext", "java.endorsed", "jdk.module",
+    "jdk.attach", "sun.boot", "sun.java.command", "user.", "os.", "litoral.", "authlibinjector.", "jdk.internal", "java.io.tmpdir", "javax.net.ssl",
+    "jdk.tls", "https.proxy", "http.proxy", "socksProxy", "com.sun.management", "jdk.jfr", "java.rmi", "jna.", "org.lwjgl.librarypath", "org.lwjgl.util.Debug",
+];
+
+/// Whether one JVM argument from a pack someone else made may be kept (see [`sanitize_imported`]).
+pub fn imported_arg_allowed(arg: &str) -> bool {
+    let a = arg;
+    if !a.starts_with('-') || a.contains(['\0', '\n', '\r']) || a.len() > 512 {
+        return false;
+    }
+    let digits_then_unit = |rest: &str| {
+        let body = rest.trim_end_matches(['k', 'K', 'm', 'M', 'g', 'G']);
+        !body.is_empty() && body.len() < 9 && body.chars().all(|c| c.is_ascii_digit()) && rest.len() - body.len() <= 1
+    };
+    for pre in ["-Xmx", "-Xms", "-Xmn", "-Xss"] {
+        if let Some(rest) = a.strip_prefix(pre) {
+            return digits_then_unit(rest);
+        }
+    }
+    if let Some(rest) = a.strip_prefix("-XX:") {
+        let rest = rest.trim_start_matches(['+', '-']);
+        let name = rest.split('=').next().unwrap_or_default();
+        return !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric())
+            && !name.starts_with("OnError")
+            && !name.contains("OnOutOfMemory")
+            && !name.contains("Diagnostic")
+            && XX_ALLOWED_PREFIXES.iter().any(|p| name.starts_with(p));
+    }
+    if let Some(rest) = a.strip_prefix("-D") {
+        let key = rest.split('=').next().unwrap_or_default();
+        return !key.is_empty()
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            && !D_DENIED_PREFIXES.iter().any(|p| key.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()));
+    }
+    // Module-system switches that mods and Forge/Fabric rely on; the value is a plain module/package list.
+    for pre in ["--add-opens=", "--add-exports=", "--add-reads=", "--add-modules=", "--enable-native-access="] {
+        if let Some(v) = a.strip_prefix(pre) {
+            return !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '=' | '/' | ',' | '$'));
+        }
+    }
+    matches!(a, "-server" | "-client" | "-Xshare:auto" | "-Xshare:off" | "-Xnoclassgc")
+}
+
+/// Keeps only the arguments of an imported `jvm_args` string that are plain tuning (memory, GC, JIT,
+/// harmless properties). Returns the cleaned string (`None` when nothing is left) and what was dropped.
+/// `-javaagent`, `-agentlib`, `-agentpath`, `-Xrun*`, `-Xbootclasspath*`, `-XX:OnError`,
+/// `-XX:OnOutOfMemoryError`, `-XX:+UnlockDiagnosticVMOptions`, `-Djava.system.class.loader`, `@argfiles` and
+/// any unknown switch are dropped: a pack (made by anyone) must not get code running in the JVM
+/// through a field that the user never reviews.
+pub fn sanitize_imported(args: &str) -> (Option<String>, Vec<String>) {
+    let (mut kept, mut dropped) = (Vec::new(), Vec::new());
+    for t in parse_custom(args) {
+        if imported_arg_allowed(&t) {
+            kept.push(t);
+        } else {
+            dropped.push(t);
+        }
+    }
+    ((!kept.is_empty()).then(|| kept.join(" ")), dropped)
+}
+
 /// Build the JVM flag list: memory, GC preset, then custom flags.
 /// Custom `-Xmx` / `-Xms` override the computed ones.
 pub fn build_flags(ram_mb: u32, java_major: u32, preset: JvmPreset, custom: &[String]) -> Vec<String> {
@@ -113,6 +189,29 @@ fn zgc(java_major: u32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_args_keep_tuning_and_drop_anything_that_runs_code() {
+        let (kept, dropped) = sanitize_imported(
+            "-Xmx4G -Xms1024M -XX:+UseG1GC -XX:MaxGCPauseMillis=130 -XX:G1NewSizePercent=30 -XX:+UnlockExperimentalVMOptions -Dfml.readTimeout=90 --add-opens=java.base/java.lang=ALL-UNNAMED \
+             -javaagent:mods/x.jar -agentlib:jdwp=transport=dt_socket -agentpath:C:/x.dll -XX:OnError=calc.exe -XX:OnOutOfMemoryError=calc.exe \
+             -XX:+UnlockDiagnosticVMOptions -Djava.system.class.loader=evil.Loader -Xbootclasspath/a:x.jar -Xrunjdwp:x @args.txt -XX:Flags=x -XX:VMOptionsFile=x \
+             -XX:ErrorFile=C:/x -XX:SharedArchiveFile=x.jsa -Dlitoral.token=1 -Xmx4GB -Xmx -verbose",
+        );
+        assert_eq!(
+            kept.as_deref(),
+            Some("-Xmx4G -Xms1024M -XX:+UseG1GC -XX:MaxGCPauseMillis=130 -XX:G1NewSizePercent=30 -XX:+UnlockExperimentalVMOptions -Dfml.readTimeout=90 --add-opens=java.base/java.lang=ALL-UNNAMED")
+        );
+        for bad in [
+            "-javaagent:mods/x.jar", "-agentlib:jdwp=transport=dt_socket", "-agentpath:C:/x.dll", "-XX:OnError=calc.exe", "-XX:OnOutOfMemoryError=calc.exe",
+            "-XX:+UnlockDiagnosticVMOptions", "-Djava.system.class.loader=evil.Loader", "-Xbootclasspath/a:x.jar", "-Xrunjdwp:x", "@args.txt", "-XX:Flags=x",
+            "-XX:VMOptionsFile=x", "-XX:ErrorFile=C:/x", "-XX:SharedArchiveFile=x.jsa", "-Dlitoral.token=1", "-Xmx4GB", "-Xmx", "-verbose",
+        ] {
+            assert!(dropped.contains(&bad.to_string()), "{bad} must be dropped");
+        }
+        assert_eq!(sanitize_imported("-javaagent:x.jar"), (None, vec!["-javaagent:x.jar".to_string()]));
+        assert_eq!(sanitize_imported("   "), (None, vec![]));
+    }
 
     #[test]
     fn aikar_small_and_big() {
