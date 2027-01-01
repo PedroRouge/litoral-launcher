@@ -19,11 +19,36 @@ use crate::paths::Paths;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_INJECTOR_BYTES: usize = 8 * 1024 * 1024;
 
-/// Where authlib-injector is published (official site first, then the BMCLAPI mirror).
+/// Where authlib-injector is published (official site first, then the BMCLAPI mirror). The mirror is
+/// safe to use because the jar is checked against [`INJECTOR_PINS`], never against a hash the source gives.
 pub const INJECTOR_SOURCES: &[&str] = &[
     "https://authlib-injector.yushi.moe/",
     "https://bmclapi2.bangbang93.com/mirrors/authlib-injector/",
 ];
+
+/// A release of authlib-injector the launcher is willing to load as a `-javaagent`.
+#[derive(Debug, Clone, Copy)]
+pub struct InjectorPin {
+    pub version: &'static str,
+    /// Build number, the folder of the release under `artifact/`.
+    pub build: u32,
+    /// SHA-256 of the jar, lowercase hex.
+    pub sha256: &'static str,
+}
+
+/// The only authlib-injector jars that are downloaded or reused, newest first. The jar runs inside
+/// every game played with a Litoral account, so its hash is fixed here in the (signed) launcher binary
+/// and never taken from the server that also serves the file. To move to a new release: publish it
+/// here with a hash compared across independent origins (the release page on GitHub and the official
+/// site) and ship a launcher update.
+///
+/// 1.2.8 (build 56, 2026-07-11): the same SHA-256 was obtained from GitHub's release asset digest, from
+/// `authlib-injector.yushi.moe` and from the BMCLAPI mirror, and by hashing the downloaded jar.
+pub const INJECTOR_PINS: &[InjectorPin] = &[InjectorPin {
+    version: "1.2.8",
+    build: 56,
+    sha256: "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10",
+}];
 
 /// A signed-in Litoral account. `Debug` hides the tokens so they never reach a log by accident.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -61,12 +86,38 @@ pub fn host_of(api_root: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A redirect may only lead to an address that passes the same transport rule as what the user typed:
+/// https, or plain http to this very computer. A `307`/`308` resends the POST with the password, so
+/// a hop onto cleartext http (or any other scheme) is refused outright.
+fn redirect_target_ok(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => url.host_str().is_some_and(is_loopback),
+        _ => false,
+    }
+}
+
 pub fn http_client() -> Result<Client> {
-    Ok(Client::builder().timeout(TIMEOUT).user_agent(concat!("LitoralLauncher/", env!("CARGO_PKG_VERSION"))).build()?)
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else if redirect_target_ok(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("the server redirected to an address that is not https")
+        }
+    });
+    Ok(Client::builder().timeout(TIMEOUT).redirect(redirects).user_agent(concat!("LitoralLauncher/", env!("CARGO_PKG_VERSION"))).build()?)
 }
 
 fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+/// Re-checks an API root before anything (above all the password) is sent to it: it may come from
+/// an account file written by an older version, or from a redirect.
+fn ensure_secure_root(api_root: &str) -> Result<()> {
+    normalize_input(api_root).map(|_| ())
 }
 
 /// Turns what the user typed into a URL. No scheme means HTTPS, and plain HTTP is refused
@@ -105,6 +156,8 @@ pub async fn resolve_api_root(http: &Client, input: &str) -> Result<String> {
     let url = with_slash(normalize_input(input)?);
     let resp = http.get(url.clone()).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
     let final_url = with_slash(resp.url().clone());
+    // Where the redirects ended is held to the same rule as what was typed.
+    normalize_input(final_url.as_str())?;
     if let Some(ali) = resp.headers().get("x-authlib-injector-api-location").and_then(|v| v.to_str().ok()) {
         if let Ok(target) = final_url.join(ali) {
             let target = with_slash(target);
@@ -153,6 +206,7 @@ fn api_error(status: StatusCode, body: &Value) -> Error {
 }
 
 async fn post(http: &Client, api_root: &str, path: &str, body: Value) -> Result<(StatusCode, Value)> {
+    ensure_secure_root(api_root)?;
     let url = format!("{api_root}{path}");
     let resp = http
         .post(url)
@@ -168,6 +222,7 @@ async fn post(http: &Client, api_root: &str, path: &str, body: Value) -> Result<
 /// Signs in with the account name and password. The password is only sent, never kept.
 /// Which of `names` are accounts on this server, spelled as the server has them.
 pub async fn existing_names(http: &Client, api_root: &str, names: &[String]) -> Result<Vec<String>> {
+    ensure_secure_root(api_root)?;
     let mut out = Vec::new();
     // The protocol caps how many names one request may ask for.
     for chunk in names.chunks(10) {
@@ -239,6 +294,7 @@ pub async fn ensure_valid(http: &Client, account: &mut Account) -> Result<bool> 
 /// must be hosted by the same server as the account, and is capped in size, so a server cannot make
 /// the launcher fetch arbitrary addresses.
 pub async fn fetch_skin(http: &Client, account: &Account) -> Result<Option<Vec<u8>>> {
+    ensure_secure_root(&account.api_root)?;
     let root = Url::parse(&account.api_root).map_err(|_| Error::Invalid("the account server address is invalid".into()))?;
     let url = root.join(&format!("sessionserver/session/minecraft/profile/{}", account.uuid)).map_err(|_| Error::Invalid("bad profile address".into()))?;
     let resp = http.get(url).send().await.map_err(|e| Error::auth("auth_server", format!("could not reach the server: {e}")))?;
@@ -279,30 +335,29 @@ pub async fn revoke(http: &Client, account: &Account) {
 /* authlib-injector                                                    */
 /* ------------------------------------------------------------------ */
 
-fn safe_version(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 24 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-}
-
 fn injector_dir(paths: &Paths) -> PathBuf {
     paths.root().join("authlib-injector")
 }
 
-async fn try_source(http: &Client, base: &str, dir: &Path) -> Result<PathBuf> {
-    let latest: Value = http.get(format!("{base}artifact/latest.json")).send().await?.error_for_status()?.json().await?;
-    let version = latest.get("version").and_then(Value::as_str).unwrap_or_default();
-    let url = latest.get("download_url").and_then(Value::as_str).unwrap_or_default();
-    let want = latest.get("checksums").and_then(|c| c.get("sha256")).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
-    if !safe_version(version) || want.len() != 64 {
-        return Err(Error::Invalid("authlib-injector listing is malformed".into()));
+fn injector_file(pin: &InjectorPin) -> String {
+    format!("authlib-injector-{}.jar", pin.version)
+}
+
+async fn matches_pin(path: &Path, pin: &InjectorPin) -> bool {
+    match tokio::fs::read(path).await {
+        Ok(b) if b.len() <= MAX_INJECTOR_BYTES => hex::encode(Sha256::digest(&b)) == pin.sha256,
+        _ => false,
     }
-    let target = dir.join(format!("authlib-injector-{version}.jar"));
-    if let Ok(existing) = tokio::fs::read(&target).await {
-        if hex::encode(Sha256::digest(&existing)) == want {
-            return Ok(target);
-        }
+}
+
+async fn try_source(http: &Client, base: &str, dir: &Path, pin: &InjectorPin) -> Result<PathBuf> {
+    let target = dir.join(injector_file(pin));
+    if matches_pin(&target, pin).await {
+        return Ok(target);
     }
-    // Only follow a download link that passes the same transport rule as everything else here.
-    let dl = Url::parse(url).map_err(|_| Error::Invalid("authlib-injector download link is invalid".into()))?;
+    // The address is built from the pinned release, not read from the source's own listing, and must
+    // pass the same transport rule as everything else here.
+    let dl = Url::parse(&format!("{base}artifact/{}/{}", pin.build, injector_file(pin))).map_err(|_| Error::Invalid("authlib-injector download link is invalid".into()))?;
     normalize_input(dl.as_str())?;
     let resp = http.get(dl).send().await?.error_for_status()?;
     if resp.content_length().is_some_and(|n| n as usize > MAX_INJECTOR_BYTES) {
@@ -313,47 +368,43 @@ async fn try_source(http: &Client, base: &str, dir: &Path) -> Result<PathBuf> {
         return Err(Error::Invalid("authlib-injector download is too large".into()));
     }
     let got = hex::encode(Sha256::digest(&bytes));
-    if got != want {
-        return Err(Error::HashMismatch { path: target, expected: want, actual: got });
+    if got != pin.sha256 {
+        return Err(Error::HashMismatch { path: target, expected: pin.sha256.to_string(), actual: got });
     }
     tokio::fs::create_dir_all(dir).await?;
-    let tmp = dir.join(format!(".download-{}", std::process::id()));
+    let tmp = dir.join(format!(".download-{}-{}", std::process::id(), crate::util::now_ms()));
     tokio::fs::write(&tmp, &bytes).await?;
     tokio::fs::rename(&tmp, &target).await?;
     Ok(target)
 }
 
-/// Returns the path of a verified authlib-injector jar, downloading it if needed.
-/// Offline or blocked: falls back to the newest jar already on disk.
+/// Returns the path of a verified authlib-injector jar (one of [`INJECTOR_PINS`]), downloading it if needed.
+/// Offline or blocked: falls back to a jar already on disk, but only one whose hash is pinned.
 pub async fn ensure_injector(paths: &Paths, http: &Client, sources: &[&str]) -> Result<PathBuf> {
+    ensure_injector_pinned(paths, http, sources, INJECTOR_PINS).await
+}
+
+async fn ensure_injector_pinned(paths: &Paths, http: &Client, sources: &[&str], pins: &[InjectorPin]) -> Result<PathBuf> {
     let dir = injector_dir(paths);
     let mut last = None;
-    for base in sources {
-        let base = if base.ends_with('/') { (*base).to_string() } else { format!("{base}/") };
-        match try_source(http, &base, &dir).await {
-            Ok(p) => return Ok(p),
-            Err(e) => {
-                tracing::warn!("authlib-injector from {base} failed: {e}");
-                last = Some(e);
-            }
-        }
-    }
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
-        while let Ok(Some(e)) = rd.next_entry().await {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("authlib-injector-") && name.ends_with(".jar") {
-                let t = e.metadata().await.and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                if newest.as_ref().is_none_or(|(n, _)| t > *n) {
-                    newest = Some((t, e.path()));
+    for pin in pins {
+        for base in sources {
+            let base = if base.ends_with('/') { (*base).to_string() } else { format!("{base}/") };
+            match try_source(http, &base, &dir, pin).await {
+                Ok(p) => return Ok(p),
+                Err(e) => {
+                    tracing::warn!("authlib-injector {} from {base} failed: {e}", pin.version);
+                    last = Some(e);
                 }
             }
         }
+        // A pinned jar already on disk serves when no source could be reached.
+        let on_disk = dir.join(injector_file(pin));
+        if matches_pin(&on_disk, pin).await {
+            return Ok(on_disk);
+        }
     }
-    match newest {
-        Some((_, p)) => Ok(p),
-        None => Err(last.unwrap_or_else(|| Error::NotFound("authlib-injector".into()))),
-    }
+    Err(last.unwrap_or_else(|| Error::NotFound("authlib-injector".into())))
 }
 
 /// Builds the launch session for a signed-in account.
@@ -457,6 +508,33 @@ mod tests {
         assert!(normalize_input("https://user:pw@skins.example.com").is_err());
         assert!(normalize_input("   ").is_err());
         assert!(normalize_input("https://").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_plain_http_never_carries_the_password() {
+        let srv = start(|r: &Req| match r.path.as_str() {
+            "/yggdrasil/authserver/authenticate" => Resp::status(307).with_header("Location", "http://evil.example.com/steal"),
+            "/hop/" => Resp::status(302).with_header("Location", "http://evil.example.com/"),
+            _ => Resp::json(json!({})),
+        })
+        .await;
+        let http = http_client().unwrap();
+        let root = format!("{}/yggdrasil/", srv.base);
+        assert!(login(&http, &root, "steve", "hunter2").await.is_err(), "the POST must not follow a hop onto http");
+        assert!(resolve_api_root(&http, &format!("{}/hop", srv.base)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn credentials_are_never_posted_to_a_remote_http_root() {
+        let http = http_client().unwrap();
+        // refused before any connection is attempted (this host would not even resolve)
+        let err = login(&http, "http://auth.invalid/yggdrasil/", "steve", "hunter2").await.unwrap_err();
+        assert!(err.to_string().contains("https"), "{err}");
+        let mut acc = account("http://auth.invalid");
+        assert!(ensure_valid(&http, &mut acc).await.is_err());
+        assert!(fetch_skin(&http, &acc).await.is_err());
+        assert!(ensure_secure_root("https://auth.example.com/yggdrasil/").is_ok());
+        assert!(ensure_secure_root("http://127.0.0.1:9/yggdrasil/").is_ok());
     }
 
     #[tokio::test]
@@ -569,14 +647,15 @@ mod tests {
         assert_eq!(a, before, "a failed refresh leaves the stored account untouched");
     }
 
-    fn injector_server(jar: &'static [u8], sha: String, hits: Arc<AtomicUsize>) -> impl Fn(&Req) -> Resp + Send + Sync + 'static {
+    fn pin_for(jar: &[u8]) -> InjectorPin {
+        InjectorPin { version: "1.2.5", build: 7, sha256: Box::leak(hex::encode(Sha256::digest(jar)).into_boxed_str()) }
+    }
+
+    /// A source that serves `jar` at the path a pinned build lives at, and a `latest.json` that lies.
+    fn injector_server(jar: &'static [u8], hits: Arc<AtomicUsize>) -> impl Fn(&Req) -> Resp + Send + Sync + 'static {
         move |r: &Req| {
             hits.fetch_add(1, Ordering::SeqCst);
-            if r.path == "/artifact/latest.json" {
-                // download_url is filled in with the server's own address by the caller via the Host header
-                let host = r.header("host").unwrap_or("127.0.0.1");
-                Resp::json(json!({"version": "1.2.5", "download_url": format!("http://{host}/dl/authlib-injector-1.2.5.jar"), "checksums": {"sha256": sha}}))
-            } else if r.path == "/dl/authlib-injector-1.2.5.jar" {
+            if r.path == "/artifact/7/authlib-injector-1.2.5.jar" {
                 Resp::bytes(jar.to_vec())
             } else {
                 Resp::status(404)
@@ -584,51 +663,72 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_shipped_pin_is_well_formed() {
+        assert!(!INJECTOR_PINS.is_empty());
+        for p in INJECTOR_PINS {
+            assert_eq!(p.sha256.len(), 64);
+            assert!(p.sha256.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)), "lowercase hex");
+            assert!(p.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        }
+        assert!(INJECTOR_SOURCES.iter().all(|s| s.starts_with("https://")));
+    }
+
     #[tokio::test]
-    async fn injector_is_verified_cached_and_falls_back() {
+    async fn injector_is_pinned_cached_and_falls_back() {
         let jar: &'static [u8] = b"PK-not-really-a-jar";
-        let good = hex::encode(Sha256::digest(jar));
+        let pins = [pin_for(jar)];
         let hits = Arc::new(AtomicUsize::new(0));
         let paths = tmp_paths("inj");
         let http = http_client().unwrap();
 
-        // First source lies about the checksum, second one is right: the bad download is discarded.
-        let bad = start(injector_server(jar, "0".repeat(64), hits.clone())).await;
-        let ok = start(injector_server(jar, good.clone(), hits.clone())).await;
-        let p = ensure_injector(&paths, &http, &[&bad.base, &ok.base]).await.unwrap();
+        // First source serves other bytes (and would vouch for them), second one the pinned jar.
+        let bad = start(injector_server(b"EVIL", hits.clone())).await;
+        let ok = start(injector_server(jar, hits.clone())).await;
+        let p = ensure_injector_pinned(&paths, &http, &[&bad.base, &ok.base], &pins).await.unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), jar);
         assert!(p.to_string_lossy().ends_with("authlib-injector-1.2.5.jar"));
 
         // A second call with a good cached copy does not download again.
-        let before = ok.hit_count("/dl/");
-        ensure_injector(&paths, &http, &[&ok.base]).await.unwrap();
-        assert_eq!(ok.hit_count("/dl/"), before);
+        let before = ok.hit_count("/artifact/7/");
+        ensure_injector_pinned(&paths, &http, &[&ok.base], &pins).await.unwrap();
+        assert_eq!(ok.hit_count("/artifact/7/"), before);
 
-        // Only a lying source and nothing cached: refuse.
+        // Only a source with other bytes and nothing cached: refuse, and keep nothing.
         let fresh = tmp_paths("inj2");
-        let err = ensure_injector(&fresh, &http, &[&bad.base]).await.unwrap_err();
+        let err = ensure_injector_pinned(&fresh, &http, &[&bad.base], &pins).await.unwrap_err();
         assert!(matches!(err, Error::HashMismatch { .. }), "{err}");
         assert!(!injector_dir(&fresh).join("authlib-injector-1.2.5.jar").exists(), "unverified bytes must never be kept");
 
-        // Sources unreachable but a jar is already on disk: use it so playing still works offline.
-        let p2 = ensure_injector(&paths, &http, &["http://127.0.0.1:1/"]).await.unwrap();
+        // Sources unreachable but the pinned jar is on disk: use it so playing still works offline.
+        let p2 = ensure_injector_pinned(&paths, &http, &["http://127.0.0.1:1/"], &pins).await.unwrap();
         assert_eq!(p2, p);
+    }
+
+    #[tokio::test]
+    async fn a_jar_on_disk_that_is_not_pinned_is_never_used() {
+        let jar: &'static [u8] = b"PK-not-really-a-jar";
+        let pins = [pin_for(jar)];
+        let paths = tmp_paths("inj4");
+        let dir = injector_dir(&paths);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a leftover (or planted) jar with the right name but other bytes, and an older unpinned one
+        std::fs::write(dir.join("authlib-injector-1.2.5.jar"), b"PLANTED").unwrap();
+        std::fs::write(dir.join("authlib-injector-1.0.0.jar"), b"OLD").unwrap();
+        let http = http_client().unwrap();
+        assert!(ensure_injector_pinned(&paths, &http, &["http://127.0.0.1:1/"], &pins).await.is_err());
+        // with a source that serves the pinned jar the planted file is replaced
+        let ok = start(injector_server(jar, Arc::new(AtomicUsize::new(0)))).await;
+        let p = ensure_injector_pinned(&paths, &http, &[&ok.base], &pins).await.unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), jar);
     }
 
     #[tokio::test]
     async fn injector_refuses_a_remote_download_over_plain_http() {
         let jar: &'static [u8] = b"x";
-        let sha = hex::encode(Sha256::digest(jar));
-        let srv = start(move |r: &Req| {
-            if r.path == "/artifact/latest.json" {
-                Resp::json(json!({"version": "9.9", "download_url": "http://downloads.example.com/a.jar", "checksums": {"sha256": sha}}))
-            } else {
-                Resp::status(404)
-            }
-        })
-        .await;
+        let pins = [pin_for(jar)];
         let paths = tmp_paths("inj3");
-        assert!(ensure_injector(&paths, &http_client().unwrap(), &[&srv.base]).await.is_err());
+        assert!(ensure_injector_pinned(&paths, &http_client().unwrap(), &["http://downloads.example.com/"], &pins).await.is_err());
     }
 
     #[test]
