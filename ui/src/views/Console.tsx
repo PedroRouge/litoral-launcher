@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HelpDialog } from "../components/cf/HelpPanel";
 import { ReportDialog } from "../components/report/ReportDialog";
 import { Button, Segmented } from "../components/glass/Glass";
@@ -60,6 +60,14 @@ export function ConsoleView() {
   }, [logs, filter]);
 
   const { shown: drawn, hidden } = useMemo(() => windowLines(shown, limit), [shown, limit]);
+
+  // Showing older lines adds rows above the view: keep what the player was reading where it was.
+  const grown = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && grown.current !== null) el.scrollTop += el.scrollHeight - grown.current;
+    grown.current = null;
+  }, [limit]);
 
   useEffect(() => {
     const el = box.current;
@@ -131,7 +139,7 @@ export function ConsoleView() {
         ) : (
           <>
             {hidden > 0 && (
-              <button type="button" className="log-more" onClick={() => setLimit((n) => n + LOG_PAGE)}>
+              <button type="button" className="log-more" onClick={() => { grown.current = box.current?.scrollHeight ?? null; setLimit((n) => n + LOG_PAGE); }}>
                 {tx(language, `Show ${Math.min(hidden, LOG_PAGE)} earlier lines (${hidden} hidden)`, `Ver ${Math.min(hidden, LOG_PAGE)} líneas anteriores (${hidden} ocultas)`)}
               </button>
             )}
