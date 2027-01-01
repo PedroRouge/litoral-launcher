@@ -22,12 +22,16 @@ export function ExportInstanceDialog({ inst, onClose }: { inst: Instance; onClos
   const run = async () => {
     setErr(null);
     const safe = inst.name.replace(/[^\w.-]+/g, "_") || "instance";
-    const dest = await ipc.saveAs(`${safe}.litoralpack`).catch(() => null);
-    if (!dest) return;
     resetInstall();
     setPhase("working");
     try {
-      setResult(await ipc.exportInstance(inst.id, dest, worlds, personal));
+      // The system "save as" dialog opens inside the command; null means the player cancelled it.
+      const summary = await ipc.exportInstance(inst.id, `${safe}.litoralpack`, worlds, personal);
+      if (!summary) {
+        setPhase("form");
+        return;
+      }
+      setResult(summary);
       setPhase("done");
     } catch (e) {
       setErr(toAppError(e).message);
