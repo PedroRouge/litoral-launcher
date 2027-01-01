@@ -504,7 +504,17 @@ fn parse_sha1(raw: &[u8]) -> Result<String> {
         .and_then(|t| t.split_whitespace().next())
         .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_ascii_lowercase)
-        .ok_or_else(|| Error::Invalid("the Quilt installer has no valid checksum".into()))
+        .ok_or_else(|| Error::Invalid("the installer has no valid checksum".into()))
+}
+
+/// Checksum of an installer jar that is about to be executed: it must be downloadable and well formed,
+/// otherwise the install stops (a missing check is never a skipped check).
+async fn required_sha1(dl: &Downloader, url: &str, what: &str) -> Result<String> {
+    let raw = dl
+        .fetch_bytes(&format!("{url}.sha1"))
+        .await
+        .map_err(|e| Error::Invalid(format!("the {what} installer checksum could not be downloaded: {e}")))?;
+    parse_sha1(&raw).map_err(|_| Error::Invalid(format!("the {what} installer has no valid checksum")))
 }
 
 /// Sets up a Quilt server in `dir` with the official Quilt installer (Quilt publishes no ready server jar).
@@ -530,11 +540,7 @@ pub(crate) async fn install_quilt_server(
     let jar = paths.loaders().join(&file);
     emit(tx, format!("Downloading Quilt installer {installer}"));
     // The jar is executed, so a missing or malformed checksum is an error, never a skipped check.
-    let raw = dl
-        .fetch_bytes(&format!("{url}.sha1"))
-        .await
-        .map_err(|e| Error::Invalid(format!("the Quilt installer checksum could not be downloaded: {e}")))?;
-    let sha1 = parse_sha1(&raw)?;
+    let sha1 = required_sha1(dl, &url, "Quilt").await?;
     let task = DownloadTask { url, path: jar.clone(), sha1: Some(sha1), size: None };
     dl.download_all(vec![task], Tracker::new("loader", tx.cloned())).await?;
     // The installer joins its arguments with spaces, so a path with spaces would be split: it runs
@@ -555,16 +561,11 @@ pub(crate) async fn fetch_installer(
     let (url, file) = installer_spec(loader, mc, lv)?;
     let jar = paths.loaders().join(&file);
     emit(tx, format!("Downloading {loader} installer {lv}"));
-    // Maven publishes `<file>.sha1`: verify when reachable (best effort).
-    let sha1 = dl
-        .fetch_bytes(&format!("{url}.sha1"))
-        .await
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|t| t.split_whitespace().next().map(str::to_string))
-        .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()));
+    // The jar is executed with `java -jar`: Maven publishes `<file>.sha1` and it is mandatory. With a
+    // hash, a jar already in `loaders/` is re-hashed too, so a tampered cached copy is replaced.
+    let sha1 = required_sha1(dl, &url, &loader.to_string()).await?;
     dl.download_all(
-        vec![DownloadTask { url, path: jar.clone(), sha1, size: None }],
+        vec![DownloadTask { url, path: jar.clone(), sha1: Some(sha1), size: None }],
         Tracker::new("loader", None),
     )
     .await?;
@@ -678,6 +679,23 @@ mod tests {
         assert!(parse_sha1(b"<html>404</html>").is_err());
         assert!(parse_sha1("z".repeat(40).as_bytes()).is_err());
         assert!(parse_sha1(&[0xff, 0xfe]).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_installer_without_a_verifiable_checksum_is_not_run() {
+        use crate::mock::{self, Req, Resp};
+        let good = "b".repeat(40);
+        let g = good.clone();
+        let srv = mock::start(move |r: &Req| match r.path.as_str() {
+            "/ok.jar.sha1" => Resp::bytes(format!("{g}  ok.jar\n").into_bytes()),
+            "/html.jar.sha1" => Resp::bytes(b"<html>nope</html>".to_vec()),
+            _ => Resp::status(404),
+        })
+        .await;
+        let dl = Downloader::new(reqwest::Client::new());
+        assert_eq!(required_sha1(&dl, &format!("{}/ok.jar", srv.base), "Forge").await.unwrap(), good);
+        assert!(required_sha1(&dl, &format!("{}/missing.jar", srv.base), "Forge").await.is_err(), "404");
+        assert!(required_sha1(&dl, &format!("{}/html.jar", srv.base), "NeoForge").await.is_err(), "malformed");
     }
 
     const NEO_XML: &str = r#"<?xml version="1.0"?><metadata><groupId>net.neoforged</groupId>
