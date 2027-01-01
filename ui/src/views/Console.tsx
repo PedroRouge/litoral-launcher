@@ -1,14 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { HelpDialog } from "../components/cf/HelpPanel";
 import { ReportDialog } from "../components/report/ReportDialog";
 import { Button, Segmented } from "../components/glass/Glass";
 import { CopyIcon, TrashIcon } from "../components/glass/Icons";
 import { useLauncher } from "../hooks/useLauncher";
 import { formatClock } from "../lib/format";
-import type { ReportScope } from "../lib/types";
+import { LOG_PAGE, logKey, windowLines } from "../lib/logWindow";
+import type { GameLog, ReportScope } from "../lib/types";
 import { useLanguage, tx } from "../lib/language";
 
 type Filter = "all" | "warn" | "error";
+
+/** One line. Lines are immutable, so a row only ever renders once. */
+const LogRow = memo(function LogRow({ l }: { l: GameLog }) {
+  return (
+    <p className="log-line" data-level={l.level}>
+      <time>{formatClock(l.ts)}</time>
+      <span>{l.line}</span>
+    </p>
+  );
+});
 
 /** Fallback for webviews that block the async clipboard API. */
 function legacyCopy(text: string): boolean {
@@ -39,6 +50,7 @@ export function ConsoleView() {
   const [filter, setFilter] = useState<Filter>("all");
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   const [stick, setStick] = useState(true);
+  const [limit, setLimit] = useState(LOG_PAGE);
   const box = useRef<HTMLDivElement>(null);
 
   const shown = useMemo(() => {
@@ -46,6 +58,8 @@ export function ConsoleView() {
     if (filter === "warn") return logs.filter((l) => l.level === "warn" || l.level === "error");
     return logs.filter((l) => l.level === "error");
   }, [logs, filter]);
+
+  const { shown: drawn, hidden } = useMemo(() => windowLines(shown, limit), [shown, limit]);
 
   useEffect(() => {
     const el = box.current;
@@ -102,7 +116,7 @@ export function ConsoleView() {
         role="log"
         aria-live="off"
         tabIndex={0}
-        aria-label="Game log"
+        aria-label={tx(language, "Game log", "Registro del juego")}
         onScroll={(e) => {
           const el = e.currentTarget;
           setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
@@ -115,12 +129,14 @@ export function ConsoleView() {
               : filter === "warn" ? tx(language, "No warnings or errors in this session.", "No hay avisos ni errores en esta sesión.") : tx(language, "No errors in this session.", "No hay errores en esta sesión.")}
           </p>
         ) : (
-          shown.map((l, i) => (
-            <p key={i} className="log-line" data-level={l.level}>
-              <time>{formatClock(l.ts)}</time>
-              <span>{l.line}</span>
-            </p>
-          ))
+          <>
+            {hidden > 0 && (
+              <button type="button" className="log-more" onClick={() => setLimit((n) => n + LOG_PAGE)}>
+                {tx(language, `Show ${Math.min(hidden, LOG_PAGE)} earlier lines (${hidden} hidden)`, `Ver ${Math.min(hidden, LOG_PAGE)} líneas anteriores (${hidden} ocultas)`)}
+              </button>
+            )}
+            {drawn.map((l) => <LogRow key={logKey(l)} l={l} />)}
+          </>
         )}
       </div>
     </div>

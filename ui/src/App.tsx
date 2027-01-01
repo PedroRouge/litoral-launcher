@@ -41,7 +41,7 @@ function CommunitiesSignedOut() {
 }
 
 function Shell() {
-  const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify } = useLauncher();
+  const { view, toast, accounts, litoral, useLitoral, chooseLitoral, settings, notify, dismissToast, holdToast } = useLauncher();
   const { language } = useLanguage();
   const { noticeVisible } = useUpdater();
   const { status } = useServerState();
@@ -88,8 +88,19 @@ function Shell() {
       {/* One column, so a toast and the update card never cover each other. */}
       <div className="corner">
         {toast && (
-          <div className="toast glass" data-tone={toast.tone} role={toast.tone === "err" ? "alert" : "status"}>
-            {toast.text}
+          <div
+            className="toast glass"
+            data-tone={toast.tone}
+            role={toast.tone === "err" ? "alert" : "status"}
+            onPointerEnter={() => holdToast(true)}
+            onPointerLeave={() => holdToast(false)}
+            onFocus={() => holdToast(true)}
+            onBlur={() => holdToast(false)}
+          >
+            <span>{toast.text}</span>
+            <button type="button" className="toast-x" aria-label={tx(language, "Dismiss message", "Cerrar mensaje")} onClick={dismissToast}>
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6M9 3 3 9" /></svg>
+            </button>
           </div>
         )}
         <UpdateNotice />
