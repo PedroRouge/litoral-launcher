@@ -74,6 +74,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Build and serve
         working-directory: ui
+        env:
+          # The smoke test drives the mock data; production builds strip it (ui/vite.stub-mocks.ts).
+          LITORAL_KEEP_MOCKS: '1'
         run: |
           npm run build
           nohup npx vite preview --port 4173 --host 127.0.0.1 > preview.log 2>&1 &
