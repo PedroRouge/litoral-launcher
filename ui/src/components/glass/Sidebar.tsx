@@ -60,6 +60,7 @@ const PALETTES = [
 
 /** The real head (face plus hat layer) from a 64px skin sheet; the generated head stands in until it can be drawn. */
 function SkinImageHead({ src, name, size, fallback }: { src: string; name: string; size: number; fallback: ReactNode }) {
+  const { language } = useLanguage();
   const ref = useRef<HTMLCanvasElement>(null);
   const img = skinImage(src);
   const [ready, setReady] = useState(() => skinReady(img));
@@ -81,10 +82,11 @@ function SkinImageHead({ src, name, size, fallback }: { src: string; name: strin
     ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
   }, [img, ready]);
   if (!ready) return <>{fallback}</>;
-  return <canvas ref={ref} className="skin skin-real" width={8} height={8} style={{ width: size, height: size }} role="img" aria-label={`${name} skin`} />;
+  return <canvas ref={ref} className="skin skin-real" width={8} height={8} style={{ width: size, height: size }} role="img" aria-label={tx(language, `${name} skin`, `Skin de ${name}`)} />;
 }
 
 export function SkinHead({ name, size = 36, skin }: { name: string; size?: number; skin?: string | null }) {
+  const { language } = useLanguage();
   if (skin) return <SkinImageHead key={skin} src={skin} name={name} size={size} fallback={<SkinHead name={name} size={size} />} />;
   const seed = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
   const pal = PALETTES[seed % PALETTES.length] ?? PALETTES[0]!;
@@ -96,7 +98,7 @@ export function SkinHead({ name, size = 36, skin }: { name: string; size?: numbe
   px[4 * 8 + 3] = "#9a6a4f"; px[4 * 8 + 4] = "#9a6a4f";
   px[5 * 8 + 2] = "#7a3f33"; px[5 * 8 + 3] = "#7a3f33"; px[5 * 8 + 4] = "#7a3f33"; px[5 * 8 + 5] = "#7a3f33";
   return (
-    <svg className="skin" width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" role="img" aria-label={`${name} skin`}>
+    <svg className="skin" width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" role="img" aria-label={tx(language, `${name} skin`, `Skin de ${name}`)}>
       {px.map((c, i) => (
         <rect key={i} x={i % 8} y={Math.floor(i / 8)} width="1.02" height="1.02" fill={c} />
       ))}

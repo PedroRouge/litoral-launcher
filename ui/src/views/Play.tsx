@@ -38,7 +38,7 @@ export function PlayView() {
 
   return (
     <div className="play-view">
-      <section className="hero enter" style={{ "--i": 0 } as CSSProperties} aria-label={`${selected.name} instance`}>
+      <section className="hero enter" style={{ "--i": 0 } as CSSProperties} aria-label={tx(language, `${selected.name} instance`, `Instancia ${selected.name}`)}>
         <div className="hero-banner">
           <Scene key={selected.id} scene={selected.scene} className="hero-art" />
           <div className="hero-shade" />

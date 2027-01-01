@@ -182,7 +182,7 @@ export function ModsView() {
           <p className="page-sub">{source === "modrinth" ? t("Modrinth catalog", "Catálogo de Modrinth") : t("CurseForge catalog", "Catálogo de CurseForge")}</p>
         </div>
         <div className="page-actions">
-          <Segmented label="Catalog type" value={kind} options={KIND_OPTIONS} onChange={setKind} />
+          <Segmented label={t("Catalog type", "Tipo de catálogo")} value={kind} options={KIND_OPTIONS} onChange={setKind} />
         </div>
       </header>
 
