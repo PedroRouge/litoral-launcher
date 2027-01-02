@@ -307,7 +307,7 @@ impl LauncherCore {
             let mut cur = instance::get(&self.paths, &inst.id).await?;
             // A pack may come from anyone: only plain tuning flags are applied (see `sanitize_imported`).
             let (jvm_args, dropped_jvm_args) = match m.jvm_args.as_deref().filter(|a| a.len() <= 4096) {
-                Some(a) => crate::jvm_flags::sanitize_imported(a),
+                Some(a) => crate::jvm_flags::sanitize_imported_for_ram(a, crate::system::total_ram_mb()),
                 None => (None, m.jvm_args.iter().map(|_| "(too long)".to_string()).collect()),
             };
             cur.jvm_args = jvm_args;

@@ -344,7 +344,7 @@ async fn run(app: AppHandle, core: LauncherCore, inst: CoreInstance, who: Who, s
 }
 
 fn wb(b: launcher_core::WorldBackup) -> crate::model::WorldBackup {
-    crate::model::WorldBackup { id: b.id, world: b.world, reason: b.reason, created: b.created, size: b.size }
+    crate::model::WorldBackup { id: b.id, world: b.world, reason: b.reason, created: b.created, size: b.size, partial: b.partial }
 }
 
 pub async fn backup_worlds(app: &AppHandle, id: &str) -> Result<Vec<String>, String> {
@@ -951,9 +951,7 @@ fn classify(l: &LogLine) -> LogLevel {
     let up = l.line.to_ascii_uppercase();
     if up.contains("/ERROR]") || up.contains("[ERROR]") || up.contains("EXCEPTION") || up.contains("FATAL") {
         LogLevel::Error
-    } else if up.contains("/WARN]") || up.contains("[WARN]") {
-        LogLevel::Warn
-    } else if l.stream == LogStream::Stderr {
+    } else if up.contains("/WARN]") || up.contains("[WARN]") || l.stream == LogStream::Stderr {
         LogLevel::Warn
     } else {
         LogLevel::Info

@@ -158,8 +158,11 @@ impl DraftStore {
         map.get(id).cloned()
     }
 
-    fn drop_draft(&self, id: &str) {
-        self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    /// Takes a live draft out of the store: a second send of the same draft finds nothing.
+    fn take(&self, now: u64, id: &str) -> Option<Draft> {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, d| d.expires_at > now);
+        map.remove(id)
     }
 }
 
@@ -179,13 +182,15 @@ fn random_id() -> String {
 /// The last `max` lines, and then the last bytes that fit `budget` (cut at a line, so the end of the log stays).
 fn tail_text(text: &str, max_lines: usize, budget: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let mut kept: Vec<&str> = lines[lines.len().saturating_sub(max_lines)..].to_vec();
-    let mut size: usize = kept.iter().map(|l| l.len() + 1).sum();
-    while size > budget && !kept.is_empty() {
-        size -= kept[0].len() + 1;
-        kept.remove(0);
+    let kept = &lines[lines.len().saturating_sub(max_lines)..];
+    // One pass from the end: how many of the last lines fit the budget (each counts its line break).
+    let mut size = 0usize;
+    let mut from = kept.len();
+    while from > 0 && size + kept[from - 1].len() < budget {
+        from -= 1;
+        size += kept[from].len() + 1;
     }
-    kept.join("\n")
+    kept[from..].join("\n")
 }
 
 fn head_text(text: &str, max_lines: usize, budget: usize) -> String {
@@ -674,7 +679,7 @@ impl LauncherCore {
             let dir = self.paths().game_dir(id)?;
             let d2 = dir.clone();
             let read = tokio::task::spawn_blocking(move || {
-                let log = std::fs::read(d2.join("logs").join("latest.log")).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(MAX_BYTES * 2)..]).into_owned()).unwrap_or_default();
+                let log = crate::help::tail_bytes(&d2.join("logs").join("latest.log"), (MAX_BYTES * 2) as u64);
                 let crash = crate::help::crash_files(&d2).into_iter().next().map(|p| crate::help::crash_text(&p)).unwrap_or_default();
                 (log, crash)
             })
@@ -737,8 +742,16 @@ impl LauncherCore {
         if holds_secret(&full_text(&sections, &comment)) {
             return Err(err("report_unsafe", "something that looks like a secret is still in the report"));
         }
-        let stored = post(base, &draft, &sections, comment).await?;
-        drafts.drop_draft(draft_id);
+        // The draft leaves the store before the request: a double click or a retry cannot send it twice.
+        let taken = drafts.take(now, draft_id).ok_or_else(|| err("report_draft_expired", "the preview is too old; build it again"))?;
+        let stored = match post(base, &taken, &sections, comment).await {
+            Ok(s) => s,
+            Err(e) => {
+                // Not sent: the player can try again with the same preview.
+                drafts.put(now, draft_id.to_string(), taken);
+                return Err(e);
+            }
+        };
         let _guard = RECEIPTS_LOCK.lock().await;
         let mut all = read_receipts(self.paths().root()).await;
         all.reports.insert(0, stored.clone());
@@ -782,6 +795,24 @@ impl LauncherCore {
 mod tests {
     use super::*;
     use crate::mock::{self, Req, Resp};
+
+    #[test]
+    fn tail_text_keeps_the_end_in_one_pass() {
+        let text = (0..50_000).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n");
+        let t = tail_text(&text, usize::MAX, 100);
+        assert!(t.len() <= 100 && t.ends_with("l49999"), "{}", t.len());
+        assert_eq!(tail_text("a\nb\nc", 2, 1000), "b\nc");
+        assert_eq!(tail_text("a\nb\nc", usize::MAX, 0), "");
+    }
+
+    #[test]
+    fn a_draft_can_be_taken_only_once() {
+        let store = DraftStore::default();
+        let d = Draft { system: system(), sections: vec![], expires_at: 1000 };
+        store.put(0, "x".into(), d);
+        assert!(store.take(1, "x").is_some());
+        assert!(store.take(1, "x").is_none(), "a second send finds nothing");
+    }
 
     const TOKEN: &str = "tok-SECRET-0123456789abcdef";
 

@@ -30,7 +30,16 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     let tmp = std::path::PathBuf::from(tmp);
-    if let Err(e) = tokio::fs::write(&tmp, bytes).await {
+    sweep_orphans(path).await;
+    // `sync_all` before the rename: after a power cut the new name must not point at an empty file.
+    let written = async {
+        use tokio::io::AsyncWriteExt;
+        let mut f = tokio::fs::File::create(&tmp).await?;
+        f.write_all(bytes).await?;
+        f.sync_all().await
+    }
+    .await;
+    if let Err(e) = written {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(e.into());
     }
@@ -47,6 +56,35 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
                 let _ = tokio::fs::remove_file(&tmp).await;
                 return Err(e.into());
             }
+        }
+    }
+}
+
+/// Temporaries of `write_atomic` older than this belong to a process that died between write and rename.
+const ORPHAN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Removes the leftover `<name>.<pid>-<n>.tmp` files next to `path`. Once per folder and run, so a write
+/// never pays for a directory scan twice.
+async fn sweep_orphans(path: &Path) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SWEPT: OnceLock<Mutex<HashSet<std::path::PathBuf>>> = OnceLock::new();
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return };
+    let first = SWEPT.get_or_init(Default::default).lock().map(|mut s| s.insert(dir.to_path_buf())).unwrap_or(false);
+    if !first {
+        return;
+    }
+    let prefix = format!("{name}.");
+    let Ok(mut rd) = tokio::fs::read_dir(dir).await else { return };
+    while let Ok(Some(e)) = rd.next_entry().await {
+        let n = e.file_name();
+        let Some(n) = n.to_str() else { continue };
+        if !(n.starts_with(&prefix) && n.ends_with(".tmp")) {
+            continue;
+        }
+        let old = e.metadata().await.ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > ORPHAN_AGE);
+        if old {
+            let _ = tokio::fs::remove_file(e.path()).await;
         }
     }
 }
@@ -74,6 +112,23 @@ pub fn scratch(tag: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn old_orphan_temporaries_are_swept_once() {
+        let dir = scratch("orphans");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("a.json");
+        let orphan = dir.join("a.json.1-0.tmp");
+        std::fs::write(&orphan, "x").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        std::fs::File::options().write(true).open(&orphan).unwrap().set_modified(old).unwrap();
+        let fresh = dir.join("a.json.2-0.tmp");
+        std::fs::write(&fresh, "x").unwrap();
+        write_atomic(&target, b"{}").await.unwrap();
+        assert!(!orphan.exists(), "old orphan removed");
+        assert!(fresh.exists(), "a recent temporary may belong to a live writer");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn concurrent_writers_of_one_file_never_mix_or_leave_temporaries() {

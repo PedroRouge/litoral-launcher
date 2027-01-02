@@ -34,7 +34,7 @@ async fn zip(app: &AppHandle, id: &str, worlds: Worlds, reason: &'static str) ->
         };
         names
             .iter()
-            .map(|w| store.backup_world(w, reason).map(|b| crate::model::WorldBackup { id: b.id, world: b.world, reason: b.reason, created: b.created, size: b.size }))
+            .map(|w| store.backup_world(w, reason).map(|b| crate::model::WorldBackup { id: b.id, world: b.world, reason: b.reason, created: b.created, size: b.size, partial: b.partial }))
             .collect()
     })
     .await

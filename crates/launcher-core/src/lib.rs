@@ -273,12 +273,8 @@ impl LauncherCore {
     ) -> Result<JavaInstall> {
         let required = version.required_java_major();
         if let Some(p) = inst.java_path.as_ref().filter(|p| p.is_file()) {
-            let major = java::detect_installed(&self.paths)
-                .await
-                .into_iter()
-                .find(|j| &j.path == p)
-                .map(|j| j.major)
-                .unwrap_or(required);
+            // Only this Java is asked: no need to scan the whole machine for the one the player chose.
+            let major = java::probe_one(p).await.map(|j| j.major).unwrap_or(required);
             return Ok(JavaInstall { path: p.clone(), major });
         }
         match download {

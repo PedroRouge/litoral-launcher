@@ -39,6 +39,8 @@ export interface WorldBackup {
   /** Unix seconds */
   created: number;
   size: number;
+  /** Some files were open in the game and are not in the copy. */
+  partial?: boolean;
 }
 
 export interface JavaPrefetch {

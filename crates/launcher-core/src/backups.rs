@@ -128,9 +128,12 @@ impl Store {
         let mine: Vec<&WorldBackup> = all.iter().filter(|b| b.world == world).collect();
         let too_old = now_ms().saturating_sub(self.max_age_ms) / 1000;
         for (kind, keep) in [("auto", self.keep_auto), ("before-restore", KEEP_AUTO), ("before-sync", KEEP_BEFORE_SYNC), ("before-update", KEEP_BEFORE_UPDATE)] {
-            for (i, b) in mine.iter().filter(|b| b.reason == kind).enumerate() {
+            let of_kind: Vec<&&WorldBackup> = mine.iter().filter(|b| b.reason == kind).collect();
+            // The newest complete copy is never removed: incomplete ones must not displace it.
+            let last_complete = of_kind.iter().position(|b| !b.partial);
+            for (i, b) in of_kind.iter().enumerate() {
                 let expired = kind == "auto" && self.max_age_ms > 0 && i > 0 && b.created < too_old;
-                if i >= keep || expired {
+                if (i >= keep || expired) && Some(i) != last_complete {
                     let _ = self.delete_backup(&b.id);
                 }
             }
@@ -181,6 +184,13 @@ impl Store {
             let _ = fs::remove_dir_all(&tmp);
             return Err(e);
         }
+        // An incomplete copy left out files that were open in the game: keep the current ones.
+        if meta.partial && target.is_dir() {
+            if let Err(e) = merge_missing(&target, &tmp) {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(e);
+            }
+        }
         let old = self.saves.join(format!(".old-{id}"));
         let _ = fs::remove_dir_all(&old);
         if target.exists() {
@@ -193,6 +203,32 @@ impl Store {
         let _ = fs::remove_dir_all(&old);
         Ok(meta)
     }
+}
+
+/// Copies into `dest` the plain files of `from` that `dest` does not have (links and locks are skipped).
+fn merge_missing(from: &Path, dest: &Path) -> Result<()> {
+    let mut stack = vec![(from.to_path_buf(), dest.to_path_buf())];
+    while let Some((f, d)) = stack.pop() {
+        for e in fs::read_dir(&f)?.flatten() {
+            let name = e.file_name();
+            if name == "session.lock" {
+                continue;
+            }
+            let p = e.path();
+            let meta = fs::symlink_metadata(&p)?;
+            let target = d.join(&name);
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                fs::create_dir_all(&target)?;
+                stack.push((p, target));
+            } else if !target.exists() {
+                fs::copy(&p, &target)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn extract_world(zip_path: &Path, world: &str, tmp: &Path) -> Result<()> {
@@ -535,6 +571,42 @@ mod tests {
         assert!(z.by_name("Mi mundo/level.dat").is_ok());
         assert!(z.by_name("Mi mundo/region/r.0.0.mca").is_err(), "no empty entry for the unreadable file");
         drop(held);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restoring_a_partial_copy_keeps_the_files_it_lacks() {
+        let (root, paths) = setup();
+        let b = backup_world(&paths, "inst1", "Mi mundo", "manual").unwrap();
+        let store = Store::instance(&paths, "inst1").unwrap();
+        // mark it partial and drop one file from the zip's world: simulate with a hand-made meta
+        let w = paths.game_dir("inst1").unwrap().join("saves/Mi mundo");
+        fs::write(w.join("region/r.1.1.mca"), b"open-in-game").unwrap();
+        let mut meta = list_backups(&paths, "inst1").unwrap().remove(0);
+        meta.partial = true;
+        fs::write(dir(&paths, "inst1").unwrap().join(format!("{}.json", b.id)), serde_json::to_vec(&meta).unwrap()).unwrap();
+        store.restore_backup(&b.id).unwrap();
+        assert_eq!(fs::read(w.join("region/r.1.1.mca")).unwrap(), b"open-in-game", "absent file merged back");
+        assert_eq!(fs::read(w.join("level.dat")).unwrap(), b"LEVEL1");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn prune_keeps_the_last_complete_copy() {
+        let (root, paths) = setup();
+        let store = Store::instance(&paths, "inst1").unwrap();
+        let d = dir(&paths, "inst1").unwrap();
+        let made: Vec<WorldBackup> = (0..8).map(|_| backup_world(&paths, "inst1", "Mi mundo", "auto").unwrap()).collect();
+        let oldest_kept = list_backups(&paths, "inst1").unwrap().last().unwrap().id.clone();
+        // every copy but the oldest survivor becomes partial, then the rotation runs again
+        for b in list_backups(&paths, "inst1").unwrap().into_iter().filter(|b| b.id != oldest_kept) {
+            let m = WorldBackup { partial: true, ..b };
+            fs::write(d.join(format!("{}.json", m.id)), serde_json::to_vec(&m).unwrap()).unwrap();
+        }
+        store.prune("Mi mundo");
+        let list = list_backups(&paths, "inst1").unwrap();
+        assert!(list.iter().any(|b| b.id == oldest_kept && !b.partial), "complete copy survives partial ones");
+        assert!(made.len() == 8);
         let _ = fs::remove_dir_all(root);
     }
 }

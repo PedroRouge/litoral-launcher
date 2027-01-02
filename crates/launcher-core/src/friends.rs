@@ -47,6 +47,8 @@ pub struct FriendsState {
 
 /// `https://host` of a Litoral server, taken from the account's Yggdrasil root. Other servers have no friends.
 pub(crate) fn site(account: &Account) -> Result<String> {
+    // The bearer token goes to this address: re-check the transport rule (https, or this computer).
+    crate::yggdrasil::ensure_secure_root(&account.api_root)?;
     account
         .api_root
         .trim_end_matches('/')
@@ -244,6 +246,16 @@ pub async fn skin_remove(http: &Client, account: &Account) -> Result<()> {
 mod tests {
     use super::*;
     use crate::mock::{start, Req, Resp};
+
+    #[test]
+    fn the_token_is_never_sent_to_a_cleartext_remote_server() {
+        let mut a = acct("http://example.com");
+        assert!(site(&a).is_err(), "http to another computer is refused");
+        a.api_root = "https://example.com/yggdrasil/".into();
+        assert_eq!(site(&a).unwrap(), "https://example.com");
+        a.api_root = "http://127.0.0.1:9/yggdrasil/".into();
+        assert!(site(&a).is_ok());
+    }
 
     fn acct(base: &str) -> Account {
         Account { api_root: format!("{base}/yggdrasil/"), name: "Steve".into(), uuid: "710d7094d857474cb966a12fd9f760e0".into(), access_token: "TOKEN".into(), client_token: "C".into() }
