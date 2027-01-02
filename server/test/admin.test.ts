@@ -16,7 +16,7 @@ let admin = "";
 beforeEach(async () => {
   resetSettingsCache();
   admin = "";
-  await env.DB.batch(["settings", "admin_audit", "news", "communities", "calls", "friendships", "banned_identities", "shared_servers", "messages", "attachments", "reactions", "ygg_tokens", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["settings", "admin_audit", "news", "communities", "calls", "friendships", "banned_identities", "shared_servers", "messages", "game_invites", "attachments", "reactions", "ygg_tokens", "invites", "sessions", "users", "rate_limits"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 async function user(name: string): Promise<string> {
@@ -85,6 +85,15 @@ describe("sanctions", () => {
     await api("POST", "/v1/admin/users/other/block", { token: admin, body: { reason: "x" } });
     expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "nope-nope-1", over13: true } })).status).toBe(401);
     expect((await api("POST", "/v1/account/delete", { body: { username: "other", password: "correct-horse", over13: true } })).status).toBe(200);
+  });
+
+  it("removes the game invites of a deleted account", async () => {
+    await user("root");
+    await user("gone");
+    const ids = (await env.DB.prepare("SELECT id FROM users ORDER BY id").all<{ id: number }>()).results.map((r) => r.id);
+    await env.DB.prepare("INSERT INTO game_invites (from_id, to_id, address, created_at, expires_at) VALUES (?1, ?2, 'a.b', 1, 9999999999), (?2, ?1, 'c.d', 1, 9999999999)").bind(ids[0], ids[1]).run();
+    expect((await api("POST", "/v1/account/delete", { body: { username: "gone", password: "correct-horse", over13: true } })).status).toBe(200);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM game_invites").first<{ n: number }>())!.n).toBe(0);
   });
 
   it("keeps a sanctioned name and email taken after the account is deleted", async () => {

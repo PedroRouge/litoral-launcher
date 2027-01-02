@@ -1,7 +1,7 @@
 import { purgeUser } from "./chat/files";
 import { BLOCK_COLUMNS, disconnect, keepBannedIdentity, requireIdentityFree, PASSWORD_COLUMNS, requireNotBlocked, requireUnexpired, sessionStatements } from "./sanctions";
 import { settings } from "./settings";
-import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, rateLimitCheck, rateLimitHit, readJson, sha256Hex, verifyPassword } from "./util";
+import { ApiError, type Env, hashPassword, json, newToken, now, parseEmail, parsePassword, parseUsername, rateLimit, rateLimitCheck, rateLimitHit, readJson, secretEquals, sha256Hex, verifyPassword } from "./util";
 
 const SESSION_TTL = 30 * 24 * 3600;
 
@@ -62,7 +62,7 @@ export async function register(req: Request, env: Env): Promise<Response> {
   // Before anyone exists, the SETUP_CODE secret stands in for an invite and the account becomes admin.
   const first = ((await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>())?.n ?? 0) === 0;
   if (first) {
-    if (!env.SETUP_CODE || body.invite !== env.SETUP_CODE) throw new ApiError(403, "setup_code", "The setup code is wrong or not configured.");
+    if (!env.SETUP_CODE || !(await secretEquals(body.invite, env.SETUP_CODE))) throw new ApiError(403, "setup_code", "The setup code is wrong or not configured.");
   } else if (!open) {
     const inv = await env.DB.prepare("SELECT code FROM invites WHERE code = ? AND used_by IS NULL AND expires_at > ?").bind(invite, now()).first();
     if (!inv) throw new ApiError(403, "bad_invite", "That invite code is invalid, used or expired.");
@@ -208,6 +208,7 @@ async function erase(env: Env, userId: number): Promise<void> {
     ...sessionStatements(env, userId),
     env.DB.prepare("DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?").bind(userId, userId),
     env.DB.prepare("DELETE FROM messages WHERE from_id = ? OR to_id = ?").bind(userId, userId),
+    env.DB.prepare("DELETE FROM game_invites WHERE from_id = ? OR to_id = ?").bind(userId, userId),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
   ]);
 }

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ipc, toAppError } from "../../lib/ipc";
 import { tx, useLanguage } from "../../lib/language";
 import type { Language } from "../../lib/language";
 import type { RestartMode, ServerInfo, ServerSchedule, ServerScheduleView } from "../../lib/types";
-import { pollMs, useLightMode } from "../../lib/lightMode";
+import { usePolling } from "../../lib/lightMode";
 import { Button, Dialog, Field, Segmented } from "../glass/Glass";
 
 /** "today 04:30", "tomorrow 04:30" or a short date with the time. */
@@ -187,18 +187,20 @@ export function ScheduleRow({ s }: { s: ServerInfo }) {
   const [view, setView] = useState<ServerScheduleView | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [lightMode] = useLightMode();
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => ipc.serverScheduleGet(s.id).then(
-      (v) => { if (alive) { setView(v); setFailed(false); } },
-      () => alive && setFailed(true),
+  // Only the newest request may write: an answer for a previous server or an unmounted card is dropped.
+  const latest = useRef(0);
+  const load = useCallback(() => {
+    const mine = ++latest.current;
+    return ipc.serverScheduleGet(s.id).then(
+      (v) => { if (latest.current === mine) { setView(v); setFailed(false); } },
+      () => { if (latest.current === mine) setFailed(true); },
     );
+  }, [s.id]);
+  useEffect(() => {
     void load();
-    const timer = window.setInterval(() => !document.hidden && void load(), pollMs(60_000));
-    return () => { alive = false; window.clearInterval(timer); };
-  }, [s.id, s.status, lightMode]);
+    return () => { latest.current++; };
+  }, [load, s.status]);
+  usePolling(() => void load(), 60_000);
 
   const plan = view?.schedule;
   const summary = () => {

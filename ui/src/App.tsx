@@ -57,6 +57,14 @@ function Shell() {
     ipc.setBackgroundPrefs(settings.closeToTray, settings.serverNotifications, language)
       .catch((e) => notify(toAppError(e).message, "err"));
   }, [settings.closeToTray, settings.serverNotifications, language, notify]);
+  // Esc closes the toast, as the close button does (a toast is not reachable by Tab from everywhere).
+  const hasToast = toast !== null;
+  useEffect(() => {
+    if (!hasToast) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) dismissToast(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasToast, dismissToast]);
   const needsAccount = !accounts.active && !useLitoral && !litoral;
 
   return (

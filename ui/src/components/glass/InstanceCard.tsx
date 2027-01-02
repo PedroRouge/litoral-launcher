@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { useLauncher } from "../../hooks/useLauncher";
 import { formatMods } from "../../lib/format";
-import { useLanguage } from "../../lib/language";
+import { tx, useLanguage } from "../../lib/language";
 import type { Instance } from "../../lib/types";
 import { isRust } from "../../lib/rust";
 import { PlayIcon } from "./Icons";
@@ -13,7 +13,7 @@ export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: numb
   const locked = launch.phase !== "idle";
   return (
     <div className="icard enter" style={{ "--i": index } as CSSProperties}>
-      <button type="button" className="icard-hit" onClick={() => select(inst.id)} aria-label={`Select ${inst.name}`}>
+      <button type="button" className="icard-hit" onClick={() => select(inst.id)} aria-label={tx(language, `Select ${inst.name}`, `Seleccionar ${inst.name}`)}>
         <div className="icard-art">
           <Scene scene={inst.scene} />
         </div>
@@ -26,7 +26,7 @@ export function InstanceCard({ inst, index = 0 }: { inst: Instance; index?: numb
         type="button"
         className="icard-play"
         disabled={locked}
-        aria-label={`Play ${inst.name}`}
+        aria-label={tx(language, `Play ${inst.name}`, `Jugar ${inst.name}`)}
         onClick={() => void play(inst.id)}
       >
         <PlayIcon width={14} height={14} />
