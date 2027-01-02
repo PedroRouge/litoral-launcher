@@ -78,7 +78,7 @@ The source of the client (the patches on top of Pomme and the exact way to rebui
 
 ### Linux (x86_64)
 
-Each release publishes `.deb`, `.rpm` and `.AppImage` (with their `.sig` files and their own updater entries): v0.1.42 is the latest one that carries them. See [docs/LINUX.md](docs/LINUX.md). CI installs and starts each package in a clean container on every pull request; what only a person can check (a real desktop, the in-app update, hosting from an AppImage) is listed there.
+Each release publishes `.deb`, `.rpm` and `.AppImage` (with their `.sig` files and their own updater entries) from v0.1.42 on (see the latest release). See [docs/LINUX.md](docs/LINUX.md). CI installs and starts each package in a clean container on every pull request; what only a person can check (a real desktop, the in-app update, hosting from an AppImage) is listed there.
 
 The installer is not signed with a code-signing certificate yet, so Windows SmartScreen may show "Windows protected your PC" the first time. Choose **More info → Run anyway**.
 
@@ -175,7 +175,7 @@ Launcher de Minecraft Java rápido y liviano, hecho con **Rust + Tauri v2**. Int
 - **Importar:** instancias de Prism, CurseForge y Modrinth. Galería de capturas por instancia y botón **Arreglar** en el diagnóstico (todavía sin probar con instalaciones reales).
 - **Servidores:** alojá uno en tu PC sin abrir puertos: vanilla, con mods, o Paper/Purpur con plugins. Reinicios y copias programados, y puerto LAN detectado solo. Sigue encendido mientras el launcher se actualiza, y se puede compartir para turnarse el mundo con amigos.
 - **Invitar por link:** `litoral://invite/<código>` o `/i/<código>` en la web.
-- **Linux:** cada release publica deb, rpm y AppImage (la v0.1.42 ya los trae); CI los instala y arranca en contenedores limpios. Las instancias con Quilt no abren en launchers viejos (`unknown loader: quilt`).
+- **Linux:** cada release publica deb, rpm y AppImage (desde la v0.1.42); CI los instala y arranca en contenedores limpios. Las instancias con Quilt no abren en launchers viejos (`unknown loader: quilt`).
 - **PC modesta:** el perfil de JVM *Automático* elige **Low** (GC serial, solo C1, heap y stacks chicos) en PCs de 3 GB de RAM o menos, o de 1-2 núcleos; y el **Modo ligero** saca el desenfoque y las animaciones decorativas y espacia las consultas en segundo plano (se activa solo en esas PCs y se cambia en Ajustes).
 - **Cuenta Litoral (opcional):** amigos, chat, llamadas, comunidades y skins.
 - **Compilar:** ver la sección "Build from source" de arriba.

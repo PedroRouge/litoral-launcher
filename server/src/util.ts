@@ -37,12 +37,35 @@ export const now = () => Math.floor(Date.now() / 1000);
 export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "strict-transport-security": "max-age=31536000", "referrer-policy": "no-referrer", ...headers },
   });
 }
 
+/** Reads a body as text, giving up as soon as it passes `maxBytes` instead of buffering all of it. */
+async function readTextCapped(req: Request, maxBytes: number): Promise<string> {
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes * 4) throw new ApiError(413, "too_large", "Request body is too large.");
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    // maxBytes counts characters (as before); a character is at most 4 bytes, so this only stops the clearly too big.
+    if (bytes > maxBytes * 4) {
+      await reader.cancel();
+      throw new ApiError(413, "too_large", "Request body is too large.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 export async function readJson(req: Request, maxBytes = 4096): Promise<Record<string, unknown>> {
-  const text = await req.text();
+  const text = await readTextCapped(req, maxBytes);
   if (text.length > maxBytes) throw new ApiError(413, "too_large", "Request body is too large.");
   try {
     const v = JSON.parse(text || "{}");
@@ -78,6 +101,15 @@ export async function verifyPassword(password: string, stored: string): Promise<
   if (got.length !== want.length) return false;
   let diff = 0;
   for (let i = 0; i < got.length; i++) diff |= got[i]! ^ want[i]!;
+  return diff === 0;
+}
+
+/** Compares a secret in constant time: both sides are hashed first so neither length nor content shows in the timing. */
+export async function secretEquals(given: unknown, secret: string): Promise<boolean> {
+  if (typeof given !== "string") return false;
+  const [a, b] = await Promise.all([sha256Hex(given), sha256Hex(secret)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
 

@@ -242,8 +242,11 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   useLitoralRef.current = useLitoral;
 
   const toastTone = useRef<Toast["tone"]>("ok");
+  // The pointer (or focus) is on the toast: a new message must not start a timer that removes it from under the cursor.
+  const toastHeld = useRef(false);
   const armToast = useCallback(() => {
     window.clearTimeout(toastTimer.current);
+    if (toastHeld.current) return;
     toastTimer.current = window.setTimeout(() => setToast(null), toastTone.current === "err" ? 8000 : 3200);
   }, []);
   const flash = useCallback((text: string, tone: Toast["tone"] = "ok") => {
@@ -253,9 +256,12 @@ export function LauncherProvider({ children }: { children: ReactNode }) {
   }, [armToast]);
   const dismissToast = useCallback(() => {
     window.clearTimeout(toastTimer.current);
+    // The toast unmounts, so its pointerleave will never come.
+    toastHeld.current = false;
     setToast(null);
   }, []);
   const holdToast = useCallback((held: boolean) => {
+    toastHeld.current = held;
     if (held) window.clearTimeout(toastTimer.current);
     else armToast();
   }, [armToast]);

@@ -182,13 +182,20 @@ export default {
     await calls.sweep(env);
     await voiceRooms.sweep(env);
     if (event.cron === PRESENCE_CRON) return;
-    await calls.cleanup(env);
-    await chatFiles.cleanup(env);
-    await sharedCleanup(env);
-    await audit.cleanup(env);
-    await sanctions.cleanup(env);
-    await friendInvites.cleanup(env);
-    await reports.cleanup(env);
-    await purgeExpired(env);
+    // Each task on its own: one that throws must not stop the others, purgeExpired least of all.
+    const tasks = [
+      () => calls.cleanup(env),
+      () => chatFiles.cleanup(env),
+      () => sharedCleanup(env),
+      () => audit.cleanup(env),
+      () => sanctions.cleanup(env),
+      () => friendInvites.cleanup(env),
+      () => reports.cleanup(env),
+      () => purgeExpired(env),
+    ];
+    const done = await Promise.allSettled(tasks.map((run) => run()));
+    // Report the failure (the run shows as failed) only after every task had its turn.
+    const failed = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
   },
 } satisfies ExportedHandler<Env>;

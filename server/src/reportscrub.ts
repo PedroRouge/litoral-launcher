@@ -8,6 +8,8 @@ const PUBLIC_HOSTS = /(?:^|\.)(?:minecraft\.net|mojang\.com|minecraftservices\.c
 
 const EMAIL = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}/g;
 
+const TUNNEL = /\b(?:[a-z0-9-]{1,63}\.){1,6}(?:trycloudflare\.com|playit\.gg|ply\.gg|ngrok(?:-free)?\.(?:io|app|dev)|duckdns\.org|serveo\.net|loca\.lt)\b/gi;
+
 const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   // Secrets first, so nothing below sees a half-cleaned token.
   [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[jwt]"],
@@ -31,8 +33,12 @@ const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?(?![\w:])/gi, "[ip6]"],
   [/(?<![\w:])::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})(?![\w:])/gi, "[ip6]"],
   // Tunnels name the person's own machine.
-  [/\b(?:[a-z0-9-]+\.)+(?:trycloudflare\.com|playit\.gg|ply\.gg|ngrok(?:-free)?\.(?:io|app|dev)|duckdns\.org|serveo\.net|loca\.lt)\b/gi, "[tunnel]"],
+  // Bounded like the email rule (63-char labels, a few of them): `(?:[a-z0-9-]+\.)+` was quadratic on "a.a.a.…".
+  [TUNNEL, "[tunnel]"],
 ];
+
+/** Cheap test that runs before the tunnel rule: without one of these names there is nothing to find. */
+const TUNNEL_HINT = /trycloudflare|playit|ply\.gg|ngrok|duckdns|serveo|loca\.lt/i;
 
 const URL_HOST = /\b((?:https?|wss?|tcp):\/\/)([^\s/:?#"'<>]+)/gi;
 
@@ -40,6 +46,7 @@ export function scrub(text: string): string {
   let out = text;
   for (const [re, to] of RULES) {
     if (re === EMAIL && !out.includes("@")) continue;
+    if (re === TUNNEL && !TUNNEL_HINT.test(out)) continue;
     out = out.replace(re, to as string);
   }
   return out.replace(URL_HOST, (_m, scheme: string, host: string) => (host.startsWith("[") || PUBLIC_HOSTS.test(host) ? `${scheme}${host}` : `${scheme}[host]`));

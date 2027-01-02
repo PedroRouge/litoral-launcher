@@ -59,7 +59,27 @@ export function ConsoleView() {
     return logs.filter((l) => l.level === "error");
   }, [logs, filter]);
 
-  const { shown: drawn, hidden } = useMemo(() => windowLines(shown, limit), [shown, limit]);
+  // While the player reads further up (stick off) the top of the window stays on the same line: new batches grow the
+  // window at the bottom instead of trimming rows above the view, which made the text jump.
+  const frozen = useRef<{ top: object; limit: number } | null>(null);
+  const { shown: drawn, hidden } = useMemo(() => {
+    const base = windowLines(shown, limit);
+    if (stick) {
+      frozen.current = null;
+      return base;
+    }
+    if (!frozen.current || frozen.current.limit !== limit) {
+      const top = base.shown[0];
+      frozen.current = top ? { top: top as object, limit } : null;
+      return base;
+    }
+    const at = shown.indexOf(frozen.current.top as (typeof shown)[number]);
+    if (at < 0) {
+      frozen.current = null;
+      return base;
+    }
+    return { shown: at === 0 ? shown : shown.slice(at), hidden: at };
+  }, [shown, limit, stick]);
 
   // Showing older lines adds rows above the view: keep what the player was reading where it was.
   const grown = useRef<number | null>(null);
